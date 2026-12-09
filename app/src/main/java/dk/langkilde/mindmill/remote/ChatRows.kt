@@ -20,10 +20,10 @@ object ChatRows {
     /** Steps and the app's notes fold; the phone's own notes stay in view. */
     private fun quiet(i: ChatItem) = !i.local && (i.role == "tool" || i.role == "status")
 
-    /** A reply the error or limit right after it repeats word for word: only that one shows. */
+    /** A reply the error or limit right after it repeats word for word: only that one shows, unless it has previews. */
     private fun repeated(items: List<ChatItem>, i: Int): Boolean {
         val next = items.getOrNull(i + 1) ?: return false
-        return items[i].role == "assistant" && (next.role == "error" || next.role == "limit") && next.text.trim() == items[i].text.trim()
+        return items[i].role == "assistant" && items[i].previews == null && (next.role == "error" || next.role == "limit") && next.text.trim() == items[i].text.trim()
     }
 
     /**

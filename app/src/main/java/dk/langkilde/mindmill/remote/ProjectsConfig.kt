@@ -95,6 +95,37 @@ data class FolderListing(val path: String, val parent: String?, val folders: Lis
         /** What `folders.create` answers: the new, empty folder. */
         fun created(o: JsonObject): Folder? = o.obj("folder")?.let(::folder)
 
+        /**
+         * `folders.clone`: [url] cloned into a new folder in [parent], named [name] or as git names it; with [token]
+         * (and [username]) when the server wants a sign-in.
+         */
+        fun cloneParams(url: String, parent: String, name: String, username: String = "", token: String = ""): JsonObject =
+            jsonOf("url" to url.trim(), "parent" to parent, "name" to name.trim().ifEmpty { null },
+                "username" to username.trim().ifEmpty { null }, "token" to token.trim().ifEmpty { null })
+
+        /** Where to make an access token for [url]'s server, when it's one Mindmill knows. */
+        fun tokenPage(url: String): String? {
+            val u = url.trim()
+            val host = Regex("^[a-z]+://(?:[^@/]+@)?([^/:]+)", RegexOption.IGNORE_CASE).find(u)?.groupValues?.get(1)
+                ?: Regex("^[^@]+@([^:]+):").find(u)?.groupValues?.get(1) ?: return null
+            val path = u.substringAfter(host).trimStart(':', '/').split('/').filter { it.isNotEmpty() }
+            return when {
+                host.equals("github.com", true) -> "https://github.com/settings/tokens/new?scopes=repo&description=Mindmill"
+                host.equals("gitlab.com", true) -> "https://gitlab.com/-/user_settings/personal_access_tokens?name=Mindmill&scopes=read_repository,write_repository"
+                host.equals("dev.azure.com", true) -> path.firstOrNull()?.let { "https://dev.azure.com/$it/_usersSettings/tokens" }
+                host.equals("ssh.dev.azure.com", true) -> path.drop(1).firstOrNull()?.let { "https://dev.azure.com/$it/_usersSettings/tokens" }
+                host.endsWith(".visualstudio.com", true) -> "https://dev.azure.com/${host.substringBefore('.')}/_usersSettings/tokens"
+                else -> null
+            }
+        }
+
+        /** The folder git names a clone of [url]: the last part of its path without `.git`; null when there's none. */
+        fun cloneName(url: String): String? {
+            val path = url.trim().trimEnd('/').substringBefore('?').substringBefore('#')
+            val last = path.split('/', ':').lastOrNull().orEmpty().removeSuffix(".git")
+            return last.takeIf { it.isNotEmpty() && !it.startsWith(".") }
+        }
+
         /** `folders.create`: a folder called [name] in [parent]. */
         fun createParams(parent: String, name: String): JsonObject = jsonOf("parent" to parent, "name" to name.trim())
 

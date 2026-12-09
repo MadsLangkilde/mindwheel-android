@@ -19,6 +19,7 @@ import dk.langkilde.mindmill.remote.objects
 import dk.langkilde.mindmill.remote.string
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
@@ -51,10 +52,8 @@ import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material3.Badge
@@ -268,8 +267,8 @@ fun BrandMark(modifier: Modifier = Modifier, mono: Boolean = false, tint: Color 
 }
 
 /**
- * Back on the left when there is something to go back to, otherwise the menu (the drawer); then the screen's
- * headline, and Ask Mindmill at the far right. A session's own menu sits just before Ask Mindmill.
+ * One navigation button on the left ([NavButton]: the menu on a section's root, a back arrow deeper in), the
+ * screen's headline, and Ask Mindmill at the far right. A session's own menu sits just before Ask Mindmill.
  */
 @Composable
 private fun TopBar(navigator: Navigator, openDrawer: (() -> Unit)?) {
@@ -281,16 +280,13 @@ private fun TopBar(navigator: Navigator, openDrawer: (() -> Unit)?) {
         Modifier.fillMaxWidth().padding(start = 4.dp, end = 8.dp, top = 6.dp, bottom = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        if (up) {
-            IconButton(onClick = { navigator.back() }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back") }
-        } else if (openDrawer != null) {
-            IconButton(onClick = openDrawer) { Icon(Icons.Default.Menu, contentDescription = "Open navigation") }
-        }
+        NavButton(up, openDrawer) { navigator.back() }
+        val titleStart by animateDpAsState(if (up || openDrawer != null) 4.dp else 12.dp, label = "titleStart")
         val isStart = !up && current == NavState.startOf(ctx.mode)
         val title = ctx.sections.firstOrNull { !up && it.screen(ctx.mode, ctx.kbSections) == current }?.title
             ?.takeIf { current != Screen.Home } ?: current.title()
         Row(
-            Modifier.weight(1f).padding(start = if (up || openDrawer != null) 4.dp else 12.dp, end = 4.dp),
+            Modifier.weight(1f).padding(start = titleStart, end = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             if (isStart) BrandMark(Modifier.padding(end = 10.dp).size(28.dp))
@@ -304,7 +300,7 @@ private fun TopBar(navigator: Navigator, openDrawer: (() -> Unit)?) {
         (current as? Screen.SessionChat)?.let { SessionMenu(it) { s -> navigator.go(s) } }
         if (current !is Screen.NewSession) {
             FilledTonalIconButton(
-                onClick = { navigator.go(Screen.NewSession(ctx.mode.id)) },
+                onClick = { navigator.go(newSessionFrom(current, ctx.mode)) },
                 colors = IconButtonDefaults.filledTonalIconButtonColors(
                     containerColor = MaterialTheme.colorScheme.primaryContainer,
                     contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
@@ -481,15 +477,23 @@ fun Screen.title(): String = when (this) {
     Screen.Home -> "Mindmill"
     Screen.MyWork -> "Overview"
     Screen.Backlog -> "Backlog"
-    is Screen.Sessions -> "Sessions"
+    is Screen.Sessions -> SessionFilter.of(filter)?.title ?: "Sessions"
     Screen.Voice -> "Voice"
     Screen.More -> "More"
-    is Screen.NewSession -> if (ask) "Ask Mindmill" else "New session"
+    is Screen.NewSession -> when {
+        factory != null -> "New session" + (factoryName?.let { " about $it" } ?: "")
+        ask -> "Ask Mindmill"
+        else -> "New session"
+    }
     is Screen.Facts -> if (proposed) "Proposed facts" else sectionTitle(section)
+    Screen.FactsToApprove -> "Facts to approve"
     is Screen.Followups -> "Follow-ups"
     Screen.Meetings -> "Meetings"
     Screen.MacMeeting -> "Meeting on the Mac"
+    Screen.MeetingNotes -> "Meeting notes"
+    is Screen.MeetingNote -> title
     Screen.Factories -> "Factories"
+    is Screen.FactoriesOnly -> if (filter == "running") "Factories running" else "Factory questions"
     is Screen.FactoryEditor -> if (id == null) "New factory" else if (duplicate) "Duplicate factory" else "Edit factory"
     is Screen.FactoryBoard -> name
     is Screen.FactoryItem -> "#$workItem"
@@ -530,8 +534,8 @@ fun Screen.title(): String = when (this) {
 
 /** Lists whose rows open a detail: on a wide screen the detail opens beside the list. */
 fun Screen.isListScreen(): Boolean = when (this) {
-    is Screen.Sessions, Screen.Backlog, Screen.Meetings, is Screen.Facts, Screen.PullRequests, Screen.Discussions,
-    Screen.Knowledge, Screen.Tags, Screen.MyWork, Screen.Factories, Screen.Projects -> true
+    is Screen.Sessions, Screen.Backlog, Screen.Meetings, Screen.MeetingNotes, is Screen.Facts, Screen.PullRequests, Screen.Discussions,
+    Screen.Knowledge, Screen.Tags, Screen.MyWork, Screen.Factories, is Screen.FactoriesOnly, Screen.Projects -> true
     else -> false
 }
 
@@ -540,8 +544,9 @@ fun Screen.pickHint(): String = when (this) {
     is Screen.Sessions -> "Choose a session to read and answer it here."
     Screen.Backlog -> "Choose a work item to see it here."
     Screen.Meetings -> "Choose a meeting to see its notes here."
+    Screen.MeetingNotes -> "Choose a meeting's notes to read or edit them here."
     Screen.PullRequests -> "Choose a pull request to see it here."
-    Screen.Factories -> "Choose a factory to see its board here."
+    Screen.Factories, is Screen.FactoriesOnly -> "Choose a factory to see its board here."
     Screen.Projects -> "Choose a project to edit it here."
     Screen.MyWork -> "What you open shows here."
     else -> "Choose one to see it here."
@@ -577,6 +582,39 @@ object SessionArchive {
             overrides.remove(id)
             throw e
         }
+    }
+
+    /** Sessions the Mac said it could no longer bring back: they stay out of the lists. */
+    val gone = mutableStateMapOf<String, Boolean>()
+
+    /**
+     * Brings an archived session back: `session.restore`, or on a Mac without it `session.archive` (as for a linked
+     * conversation, which lives in its own place and is only taken out of the archive).
+     */
+    suspend fun restore(app: dk.langkilde.mindmill.MindmillApp, s: SessionInfo): RestoreOutcome {
+        if (s.isLink) {
+            set(app, s.id, false)
+            return RestoreOutcome.Restored(s.copy(archived = false))
+        }
+        overrides[s.id] = false
+        val outcome = try {
+            RestoreOutcome.parse(app.call("session.restore", jsonOf("id" to s.id)))
+        } catch (e: RemoteException) {
+            if (!e.isUnknownMethod) {
+                overrides.remove(s.id)
+                throw e
+            }
+            set(app, s.id, false)
+            RestoreOutcome.Restored(null)
+        } catch (e: Exception) {
+            overrides.remove(s.id)
+            throw e
+        }
+        if (outcome is RestoreOutcome.Gone) {
+            overrides.remove(s.id)
+            gone[s.id] = true
+        }
+        return outcome
     }
 
     /**
@@ -857,15 +895,19 @@ private fun ScreenContent(nav: Nav, screen: Screen) {
         Screen.Home -> HomeScreen(nav)
         Screen.MyWork -> MyWorkScreen(nav)
         Screen.Backlog -> BacklogScreen(nav)
-        is Screen.Sessions -> SessionsScreen(nav, Mode.of(s.space))
+        is Screen.Sessions -> SessionsScreen(nav, Mode.of(s.space), SessionFilter.of(s.filter))
         Screen.Voice -> VoiceScreen(nav)
         Screen.More -> MoreScreen(nav)
-        is Screen.NewSession -> NewSessionScreen(nav, Mode.of(s.space), ask = s.ask)
+        is Screen.NewSession -> NewSessionScreen(nav, Mode.of(s.space), ask = s.ask, factory = s.factory, factoryName = s.factoryName)
         is Screen.Facts -> FactsScreen(nav, s.proposed, s.section)
+        Screen.FactsToApprove -> FactsToApproveScreen(nav)
         is Screen.Followups -> FollowupsScreen(s.filter)
         Screen.Meetings -> MeetingsScreen(nav)
         Screen.MacMeeting -> MacMeetingScreen(nav)
+        Screen.MeetingNotes -> MeetingNotesScreen(nav)
+        is Screen.MeetingNote -> MeetingNoteScreen(nav, s.id, s.title, s.date, s.scope)
         Screen.Factories -> FactoriesScreen(nav)
+        is Screen.FactoriesOnly -> FactoriesScreen(nav, s.filter)
         is Screen.FactoryEditor -> FactoryEditorScreen(nav, s.id, s.duplicate)
         is Screen.FactoryBoard -> FactoryBoardScreen(nav, s.id)
         is Screen.FactoryItem -> FactoryItemScreen(nav, s.factory, s.workItem)
@@ -890,7 +932,7 @@ private fun ScreenContent(nav: Nav, screen: Screen) {
         is Screen.WorkItemDetail -> WorkItemScreen(s.item)
         is Screen.Entry -> EntryScreen(nav, s.id)
         is Screen.SessionChat -> SessionChatScreen(nav, s.id, s.title)
-        is Screen.MeetingDetail -> MeetingDetailScreen(s.id, s.title)
+        is Screen.MeetingDetail -> MeetingDetailScreen(nav, s.id, s.title)
         Screen.LiveMeeting -> LiveMeetingScreen(nav)
         is Screen.Web -> WebScreen(s.title, s.url, s.preview)
         is Screen.BuildLog -> BuildLogScreen(s.delivery, s.title)

@@ -114,7 +114,10 @@ private class RpcVoiceRemote(private val rpc: RpcChannel, private val loadConfig
         val r = rpc.call("voice.start", jsonOf(
             "scope" to scope, "engine" to if (forceKeyless) "keyless" else null, "session" to session,
             "newSession" to newSession?.let {
-                jsonOf("space" to it.space, "assistant" to it.assistant, "ask" to it.ask.takeIf { a -> a }, "incognito" to it.incognito.takeIf { i -> i })
+                jsonOf(
+                    "space" to it.space, "assistant" to it.assistant, "ask" to it.ask.takeIf { a -> a },
+                    "incognito" to it.incognito.takeIf { i -> i }, "factory" to it.factory,
+                )
             },
         ))
         val conv = r.text("conversation") ?: throw RemoteException("failed", "The Mac didn't start a conversation.")
@@ -171,9 +174,6 @@ class MindmillApp : Application() {
     private val _notice = MutableStateFlow<Notice?>(null)
     val notice: StateFlow<Notice?> = _notice
 
-    private val _reviewCards = MutableStateFlow<List<JsonObject>>(emptyList())
-    val reviewCards: StateFlow<List<JsonObject>> = _reviewCards
-
     private var micForVoice = false
     private var micForLive: Pair<Boolean, String?> = false to null
     private var micForMeeting = false
@@ -192,14 +192,14 @@ class MindmillApp : Application() {
         actions = ActionRunner({ m, p -> call(m, p) }, confirmations::ask)
         voiceDevice = AndroidKeylessDevice(this) { settings.value.routeToHeadset }
         voice = VoiceConversation(RpcVoiceRemote(rpc) { fetchVoiceConfig() }, voiceDevice, AndroidApiAudio(this), scope)
-        liveChat = LiveChat({ m, p -> call(m, p) }, AndroidKeylessDevice(this) { settings.value.routeToHeadset }, scope)
+        liveChat = LiveChat({ m, p -> call(m, p) }, AndroidKeylessDevice(this) { settings.value.routeToHeadset }, scope, ::bumpRefresh)
         meeting = LiveMeeting(this, rpc, scope) { on -> micForMeeting = on; updateMic() }
         voice.onSessionFallback = { id, why ->
             liveChat.startInSession(id)
             done(why, error = true)
         }
         voice.onNewSessionFallback = { spec, why ->
-            liveChat.startNew(spec.space, currentScope, spec.assistant, spec.ask, spec.incognito)
+            liveChat.startNew(spec, currentScope)
             done(why, error = true)
         }
         deliveries = Deliveries(this, rpc, scope)
@@ -232,7 +232,6 @@ class MindmillApp : Application() {
                     forgetSkills()
                     _instancesMissing.value = false
                     if (connection.active?.scope == null) s.hello.scope?.let { setScope(it) }
-                    loadReviewCards()
                     scope.launch { runCatching { fetchVoiceConfig() } }
                     scope.launch { loadUsage() }
                 }
@@ -313,16 +312,16 @@ class MindmillApp : Application() {
      * the voice model starts the session with the first thing said and carries on in it; otherwise with the phone's
      * own speech, which does the same.
      */
-    fun startLiveNew(space: String, scopeId: String?, assistant: Boolean, ask: Boolean = false, incognito: Boolean = false) {
+    fun startLiveNew(spec: NewSessionSpec, scopeId: String?) {
         scope.launch {
             val config = runCatching { fetchVoiceConfig() }.getOrNull() ?: _voiceConfig.value
             if (config?.engine == VoiceEngine.API && !settings.value.keylessOnly) {
-                voice.begin(scopeId, keylessOnly = false, newSession = NewSessionSpec(space, assistant, ask, incognito))
+                voice.begin(scopeId, keylessOnly = false, newSession = spec)
                 if (voice.ui.value.active) return@launch
                 voice.ui.value.notice?.let { done("The voice API didn't start, so the phone's own voice is used: $it", error = true) }
                 voice.dismissNotice()
             }
-            liveChat.startNew(space, scopeId, assistant, ask, incognito)
+            liveChat.startNew(spec, scopeId)
         }
     }
 
@@ -340,7 +339,6 @@ class MindmillApp : Application() {
         catalog = null
         _voiceConfig.value = null
         forgetSkills()
-        _reviewCards.value = emptyList()
         _usage.value = null
         _notice.value = null
         deliveries.clear()
@@ -675,19 +673,6 @@ class MindmillApp : Application() {
         return (ActionInfo.list(r) to ActionInfo.areaOrder(r)).also { catalog = it }
     }
 
-    suspend fun loadReviewCards() {
-        runCatching { call("review.list", jsonOf("scope" to currentScope)) }
-            .onSuccess { r ->
-                _reviewCards.value = (r["cards"] as? kotlinx.serialization.json.JsonArray)?.filterIsInstance<JsonObject>().orEmpty()
-                    .filter(Delivery::isForAndroid)
-            }
-    }
-
-    /** A session's or factory's work waits for a verdict; a build someone just asked for is only that build. */
-    fun isForReview(card: JsonObject) = card.string("session") != null || card.string("factory") != null
-
-    fun dropReviewCard(id: String) = _reviewCards.update { list -> list.filter { it.text("id") != id } }
-
     private fun updateMic() = MicService.update(this, micForVoice, micForMeeting, micForLive.first, micForLive.second)
 
     private fun handle(e: RemoteMessage.Event) {
@@ -703,11 +688,7 @@ class MindmillApp : Application() {
                     show("New ${if (d.kind == "apk") "build" else "preview"} to test: ${d.title}", "Open Test", "test")
                 }
             }
-            "review.card" -> if (Delivery.isForAndroid(e.data)) {
-                val id = e.data.text("id")
-                _reviewCards.update { list -> listOf(e.data) + list.filter { it.text("id") != id } }
-                if (!testScreenVisible && isForReview(e.data)) show("Ready for review: ${e.data.string("title") ?: "a change"}", "Review", "test")
-            }
+            "test.removed" -> e.data.text("id")?.let(deliveries::removed)
             "session.changed" -> liveChat.onSessionChanged(e.data.text("id"))
             "voice.changed" -> VoiceConfig.parse(e.data).let { c ->
                 _voiceConfig.value = c

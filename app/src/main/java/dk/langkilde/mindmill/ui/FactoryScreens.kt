@@ -115,10 +115,16 @@ fun FactoryBoardScreen(nav: Nav, id: String) {
     val scope = rememberCoroutineScope()
     val (state, failure, reload) = rememberBoard(id)
     val board = state.value
+    var pending by remember(id) { mutableStateOf<String?>(null) }
     fun run(action: String, params: JsonObject) {
+        if (action in FACTORY_CONTROLS) pending = action
         scope.launch {
-            app.runAndReport(action, params)
-            reload(false)
+            try {
+                app.runAndReport(action, params)
+                reload(false)
+            } finally {
+                pending = null
+            }
         }
     }
 
@@ -127,7 +133,7 @@ fun FactoryBoardScreen(nav: Nav, id: String) {
             LoadStatus(state, { reload(true) }, skeletonRows = 4)
             if (state.value == null && !state.loading && failure != null) ErrorState(failure, { reload(true) })
             if (board != null) {
-                BoardHeader(board, nav, ::run, onRequeueAll = { run("factory.item.requeue", jsonOf("factory" to board.id, "all" to true)) })
+                BoardHeader(board, nav, pending, ::run, onRequeueAll = { run("factory.item.requeue", jsonOf("factory" to board.id, "all" to true)) })
                 MainCard(board)
                 HowItWorks(board)
                 SectionTitle("Board") {
@@ -143,7 +149,7 @@ fun FactoryBoardScreen(nav: Nav, id: String) {
 }
 
 @Composable
-private fun BoardHeader(b: FactoryBoard, nav: Nav, run: (String, JsonObject) -> Unit, onRequeueAll: () -> Unit) {
+private fun BoardHeader(b: FactoryBoard, nav: Nav, pending: String?, run: (String, JsonObject) -> Unit, onRequeueAll: () -> Unit) {
     var menu by remember { mutableStateOf(false) }
     Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.Top) {
         Column(Modifier.weight(1f)) {
@@ -155,6 +161,7 @@ private fun BoardHeader(b: FactoryBoard, nav: Nav, run: (String, JsonObject) -> 
         Box {
             IconButton(onClick = { menu = true }) { Icon(Icons.Default.MoreVert, contentDescription = "More for ${b.name}") }
             DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                DropdownMenuItem(text = { Text("New session about it") }, onClick = { menu = false; nav.go(Screen.NewSession(Mode.BUILD.id, factory = b.id, factoryName = b.name)) })
                 DropdownMenuItem(text = { Text("Edit") }, onClick = { menu = false; nav.go(Screen.FactoryEditor(b.id)) })
                 DropdownMenuItem(text = { Text("Share…") }, onClick = { menu = false; nav.go(Screen.FactorySharing(b.id, b.name)) })
                 DropdownMenuItem(text = { Text("Move all back to Up next…") }, onClick = { menu = false; onRequeueAll() })
@@ -162,21 +169,7 @@ private fun BoardHeader(b: FactoryBoard, nav: Nav, run: (String, JsonObject) -> 
             }
         }
     }
-    val key = jsonOf("factory" to b.id)
-    ChipFlow(Modifier.padding(top = 8.dp)) {
-        when (b.status) {
-            "running" -> {
-                OutlinedButton(onClick = { run("factory.pause", key) }) { Text("Pause") }
-                OutlinedButton(onClick = { run("factory.stop", key) }) { Text("Stop") }
-            }
-            "paused" -> {
-                Button(onClick = { run("factory.resume", key) }) { Text("Resume") }
-                OutlinedButton(onClick = { run("factory.stop", key) }) { Text("Stop") }
-            }
-            "windingDown" -> Unit
-            else -> Button(onClick = { run("factory.start", key) }) { Text("Start") }
-        }
-    }
+    FactoryControls(b.status, pending, { a -> run(a, jsonOf("factory" to b.id)) }, Modifier.padding(top = 8.dp))
 }
 
 /** What testing the default branch gives: the answer to "what's in main?". */
@@ -316,6 +309,60 @@ fun LandingChip(l: FactoryBoard.Landing, modifier: Modifier = Modifier) {
         else -> extras.idle
     }
     StatusChip(l.title, colors, modifier)
+}
+
+/**
+ * Start, pause, resume and stop, as the factory's [status] allows. While it finishes up (`windingDown`), Keep Running
+ * (`factory.start`: the run goes on) and Stop Now (`factory.stop`: it stops at once). [pending] is the action just
+ * asked for: until the Mac has answered, it shows in place of the buttons. [extra] goes after the buttons.
+ */
+@Composable
+internal fun FactoryControls(
+    status: String,
+    pending: String?,
+    run: (String) -> Unit,
+    modifier: Modifier = Modifier,
+    extra: @Composable () -> Unit = {},
+) {
+    Column(modifier) {
+        if (status == "windingDown" && pending == null) {
+            Text(
+                "Finishing the steps it's on, then it stops. Keep it running, or stop it now.",
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(bottom = 4.dp),
+            )
+        }
+        ChipFlow {
+            if (pending != null) {
+                Loading(text = factoryPendingText(pending))
+            } else when (status) {
+                "running" -> {
+                    OutlinedButton(onClick = { run("factory.pause") }) { Text("Pause") }
+                    OutlinedButton(onClick = { run("factory.stop") }) { Text("Stop") }
+                }
+                "paused" -> {
+                    Button(onClick = { run("factory.resume") }) { Text("Resume") }
+                    OutlinedButton(onClick = { run("factory.stop") }) { Text("Stop") }
+                }
+                "windingDown" -> {
+                    Button(onClick = { run("factory.start") }) { Text("Keep Running") }
+                    OutlinedButton(onClick = { run("factory.stop") }) { Text("Stop Now") }
+                }
+                else -> Button(onClick = { run("factory.start") }) { Text("Start") }
+            }
+            extra()
+        }
+    }
+}
+
+internal val FACTORY_CONTROLS = setOf("factory.start", "factory.pause", "factory.resume", "factory.stop")
+
+private fun factoryPendingText(action: String) = when (action) {
+    "factory.start" -> "Starting…"
+    "factory.pause" -> "Pausing…"
+    "factory.resume" -> "Resuming…"
+    "factory.stop" -> "Stopping…"
+    else -> "Working…"
 }
 
 private fun factoryStatus(status: String) = when (status) {

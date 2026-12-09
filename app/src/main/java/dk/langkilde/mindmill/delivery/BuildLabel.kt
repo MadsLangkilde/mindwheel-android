@@ -5,7 +5,7 @@ import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 
-/** How a test build is named on Test, so builds of the same app can be told apart, and what its review asks of you. */
+/** How a test build is named on Test, so builds of the same app can be told apart. */
 object BuildLabel {
     /**
      * "Build 12 · today 14:32", or "Build 12 · 1 Dec 14:32" on another day (with the year when it isn't this one).
@@ -26,25 +26,7 @@ object BuildLabel {
         return listOfNotNull(build, time).joinToString(" · ").ifEmpty { null }
     }
 
-    /** The review part's heading: which build is reviewed. */
-    fun reviewTitle(number: Int?): String = number?.let { "Review build $it" } ?: "Review this version"
-
-    /**
-     * What to do with a build waiting for review, in a sentence or two: try it ([kind] apk: install it; null: not known
-     * here), then the [actions] it offers. [factory]: a factory made it, else a session.
-     */
-    fun reviewHint(kind: String?, actions: List<String>, factory: Boolean): String {
-        val who = if (factory) "factory" else "session"
-        val verdicts = listOfNotNull(
-            "Approve to tell the $who this version is good".takeIf { "approve" in actions },
-            "Ask for a change to send it back to work with your note".takeIf { "change" in actions },
-        )
-        val first = when (kind) {
-            "apk" -> "Install it and try it"
-            null -> "Try it"
-            else -> "Open it and try it"
-        }
-        val sentence = first + (if (verdicts.isEmpty()) "" else ", then " + verdicts.joinToString(", or ")) + "."
-        return if ("pause" in actions) "$sentence Pause stops it from going on." else sentence
-    }
+    /** "Version 1.4.0 · code 52", or whichever of the two is known; null with neither. */
+    fun version(name: String?, code: String?): String? =
+        listOfNotNull(name?.let { "Version $it" }, code?.let { "code $it" }).joinToString(" · ").ifEmpty { null }
 }

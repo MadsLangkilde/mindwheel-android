@@ -5,7 +5,21 @@ import android.content.Intent
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.material.icons.filled.GraphicEq
+import androidx.compose.material.icons.filled.HourglassTop
+import androidx.compose.material.icons.filled.Mic
+import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.RecordVoiceOver
+import androidx.compose.ui.graphics.vector.ImageVector
+import dk.langkilde.mindmill.voice.PhaseDisplay
+import dk.langkilde.mindmill.voice.VoiceUi
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -109,57 +123,69 @@ fun VoiceScreen(nav: Nav) {
 
     val listState = rememberLazyListState()
     val timeline = ui.timeline
-    LaunchedEffect(timeline.size, ui.partial) {
-        if (timeline.isNotEmpty() || ui.partial.isNotBlank()) listState.animateScrollToItem(listState.layoutInfo.totalItemsCount.coerceAtLeast(1) - 1)
-    }
+    LaunchedEffect(timeline.size) { if (timeline.isNotEmpty()) listState.animateScrollToItem(listState.layoutInfo.totalItemsCount.coerceAtLeast(1) - 1) }
+    StickToEnd(listState, enabled = ui.active)
+    val talking = ui.active
+    val notice = rememberLast(ui.notice)
+    val empty = rememberSteady(timeline.isEmpty() && ui.partial.isBlank()) { _, next -> !next }
 
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val optionsMax = maxHeight * 0.6f
         Column(Modifier.fillMaxSize()) {
-            ui.notice?.let { NoticeBar(it, Modifier.padding(vertical = 4.dp), onDismiss = { app.voice.dismissNotice() }) }
-            if (ui.active) {
-                Text("${ui.phase} · ${ui.engineLabel}" + (app.voiceDevice.routedTo?.let { " · $it" } ?: ""),
-                    style = MaterialTheme.typography.titleSmall)
-                ChipFlow(Modifier.padding(vertical = 6.dp)) {
-                    Button(onClick = { app.voice.end() }) { Text("End") }
-                    TextButton(onClick = { nav.go(Screen.NewSession(Mode.PLAN.id)) }) { Text("Type instead") }
-                    if (ui.phase == "Speaking" || ui.phase == "Thinking") OutlinedButton(onClick = { app.voice.stopSpeaking() }) { Text("Stop") }
-                    if (ui.paused) OutlinedButton(onClick = { app.voice.resume() }) { Text("Resume") }
-                }
+            AnimatedVisibility(ui.notice != null, enter = CalmEnter, exit = CalmExit) {
+                notice?.let { NoticeBar(it, Modifier.padding(vertical = 4.dp), onDismiss = { app.voice.dismissNotice() }) }
+            }
+            AnimatedVisibility(talking, enter = CalmEnter, exit = CalmExit) {
+                VoiceStatus(
+                    ui, app.voiceDevice.routedTo,
+                    onEnd = { app.voice.end() },
+                    onType = { nav.go(Screen.NewSession(Mode.PLAN.id)) },
+                    onStop = { app.voice.stopSpeaking() },
+                    onResume = { app.voice.resume() },
+                )
             }
             LazyColumn(
                 Modifier.weight(1f).fillMaxWidth(), state = listState, verticalArrangement = Arrangement.spacedBy(6.dp),
                 contentPadding = PaddingValues(bottom = 8.dp),
             ) {
-                if (!ui.active) item(key = "start") {
-                    Column(Modifier.fillMaxWidth()) {
-                        Button(onClick = ::start, enabled = !ui.starting, modifier = Modifier.fillMaxWidth()) {
-                            Text(if (ui.starting) "Starting…" else "Talk to $brain")
-                        }
-                        VoiceEngineLine(Modifier.padding(top = 6.dp))
-                        Text(
-                            "Talk as you would to a colleague: it can do anything Mindmill on the Mac can. Start speaking while it " +
-                                "answers to interrupt. It keeps going with the screen off.",
-                            style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(vertical = 8.dp),
-                        )
-                        ChipFlow {
-                            OutlinedButton(onClick = { nav.go(Screen.NewSession(Mode.PLAN.id)) }) { Text("Type instead") }
-                            TextButton(onClick = { nav.go(Screen.AllActions()) }) { Text("All actions") }
+                item(key = "start") {
+                    AnimatedVisibility(!talking, enter = CalmEnter, exit = CalmExit) {
+                        Column(Modifier.fillMaxWidth()) {
+                            Button(onClick = ::start, enabled = !ui.starting, modifier = Modifier.fillMaxWidth()) {
+                                Crossfade(ui.starting, animationSpec = tween(180), label = "start") { s -> Text(if (s) "Starting…" else "Talk to $brain") }
+                            }
+                            VoiceEngineLine(Modifier.padding(top = 6.dp))
+                            Text(
+                                "Talk as you would to a colleague: it can do anything Mindmill on the Mac can. Start speaking while it " +
+                                    "answers to interrupt. It keeps going with the screen off.",
+                                style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(vertical = 8.dp),
+                            )
+                            ChipFlow {
+                                OutlinedButton(onClick = { nav.go(Screen.NewSession(Mode.PLAN.id)) }) { Text("Type instead") }
+                                TextButton(onClick = { nav.go(Screen.AllActions()) }) { Text("All actions") }
+                            }
                         }
                     }
                 }
-                if (timeline.isEmpty() && ui.partial.isBlank()) {
-                    item { ListEmptyState(if (ui.active) "Listening. Say something." else "No conversation yet.") }
+                item(key = "empty") {
+                    AnimatedVisibility(empty, enter = CalmEnter, exit = CalmExit) {
+                        Crossfade(talking, animationSpec = tween(220), label = "empty") { t ->
+                            ListEmptyState(if (t) "Listening. Say something." else "No conversation yet.")
+                        }
+                    }
                 }
-                items(timeline) { entry ->
+                itemsIndexed(timeline, key = { i, _ -> "t$i" }) { _, entry ->
+                    val m = Modifier.animateItem(placementSpec = null)
                     when (entry) {
-                        is VoiceEntry.Said -> Said(entry.bubble)
-                        is VoiceEntry.Done -> VoiceCard(entry.card, nav)
+                        is VoiceEntry.Said -> Said(entry.bubble, m)
+                        is VoiceEntry.Done -> VoiceCard(entry.card, nav, m)
                     }
                 }
-                if (ui.partial.isNotBlank()) item { ChatBubble("user", ui.partial, label = "Listening…") }
+                if (ui.partial.isNotBlank()) {
+                    item(key = "t${timeline.size}") { ChatBubble("user", ui.partial, label = "Listening…", modifier = Modifier.animateItem(placementSpec = null)) }
+                }
             }
-            if (!ui.active) {
+            AnimatedVisibility(!talking, enter = CalmEnter, exit = CalmExit) {
                 Column(Modifier.fillMaxWidth().heightIn(max = optionsMax).verticalScroll(rememberScrollState())) {
                     MoreOptions {
                         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -180,21 +206,63 @@ fun VoiceScreen(nav: Nav) {
 
 /** One thing said: the user's on the right, the reply on the left, the phone's own notes quietly. */
 @Composable
-private fun Said(b: Bubble) {
+private fun Said(b: Bubble, modifier: Modifier = Modifier) {
     when {
-        b.role == "user" -> ChatBubble("user", b.text)
-        b.role.startsWith("assistant") -> ChatBubble("assistant", b.text, label = "Speaking…".takeIf { b.role == "assistant" && !b.final })
-        b.role == "error" -> ChatBubble("error", b.text)
+        b.role == "user" -> ChatBubble("user", b.text, modifier = modifier)
+        b.role.startsWith("assistant") ->
+            ChatBubble("assistant", b.text, label = "Speaking…".takeIf { b.role == "assistant" && !b.final }, modifier = modifier)
+        b.role == "error" -> ChatBubble("error", b.text, modifier = modifier)
         else -> Text(b.text, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp))
+            modifier = modifier.fillMaxWidth().padding(horizontal = 4.dp))
     }
 }
 
+/**
+ * Where the conversation is, in a place of fixed shape: the state crossfades (a state that lasts only a moment
+ * doesn't show), the voice and where it plays sit under it, and Stop and Resume share one slot that keeps its room.
+ */
 @Composable
-private fun VoiceCard(card: VoiceActionCard, nav: Nav) {
+private fun VoiceStatus(ui: VoiceUi, routedTo: String?, onEnd: () -> Unit, onType: () -> Unit, onStop: () -> Unit, onResume: () -> Unit) {
+    val kind = rememberSteady(PhaseDisplay.kind(ui.phase), atOnce = PhaseDisplay::showsAtOnce)
+    val cs = MaterialTheme.colorScheme
+    Column(Modifier.fillMaxWidth()) {
+        Box(Modifier.fillMaxWidth().heightIn(min = 32.dp), contentAlignment = Alignment.CenterStart) {
+            Crossfade(kind, animationSpec = tween(220), label = "phase") { k ->
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(phaseIcon(k), contentDescription = null, tint = cs.primary, modifier = Modifier.size(20.dp))
+                    Text(PhaseDisplay.title(k, ui.phase), style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(start = 8.dp))
+                }
+            }
+        }
+        Text(
+            listOfNotNull(ui.engineLabel.takeIf { it.isNotBlank() }, routedTo).joinToString(" · "),
+            style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant,
+        )
+        ChipFlow(Modifier.padding(vertical = 6.dp)) {
+            Button(onClick = onEnd) { Text("End") }
+            TextButton(onClick = onType) { Text("Type instead") }
+            Box {
+                val stoppable = kind == PhaseDisplay.Kind.SPEAKING || kind == PhaseDisplay.Kind.THINKING
+                FadeSlot(stoppable) { on -> OutlinedButton(enabled = on, onClick = onStop) { Text("Stop") } }
+                FadeSlot(!stoppable && ui.paused) { on -> OutlinedButton(enabled = on, onClick = onResume) { Text("Resume") } }
+            }
+        }
+    }
+}
+
+private fun phaseIcon(k: PhaseDisplay.Kind): ImageVector = when (k) {
+    PhaseDisplay.Kind.LISTENING -> Icons.Default.Mic
+    PhaseDisplay.Kind.THINKING -> Icons.Default.HourglassTop
+    PhaseDisplay.Kind.SPEAKING -> Icons.Default.RecordVoiceOver
+    PhaseDisplay.Kind.PAUSED -> Icons.Default.Pause
+    else -> Icons.Default.GraphicEq
+}
+
+@Composable
+private fun VoiceCard(card: VoiceActionCard, nav: Nav, modifier: Modifier = Modifier) {
     val app = LocalApp.current
     val scope = rememberCoroutineScope()
-    Card(Modifier.fillMaxWidth()) {
+    Card(modifier.fillMaxWidth()) {
         Column(Modifier.padding(12.dp)) {
             Text(dk.langkilde.mindmill.remote.humanize(card.name.replace('.', ' ')), style = MaterialTheme.typography.labelMedium,
                 color = if (card.status == "failed") MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary)

@@ -206,4 +206,21 @@ class ProjectsConfigTest {
         val ios = d.forSave().obj("project").objects("scopes")[2]
         assertEquals(listOf("~/src/acme-ios"), ios.strings("paths"))
     }
+
+    @Test fun aCloneIsNamedAsGitNamesIt() {
+        org.junit.Assert.assertEquals("app", FolderListing.cloneName("https://github.com/me/app.git"))
+        org.junit.Assert.assertEquals("mobile", FolderListing.cloneName("git@ssh.dev.azure.com:v3/o/p/mobile/"))
+        org.junit.Assert.assertNull(FolderListing.cloneName(""))
+        val p = FolderListing.cloneParams(" https://x/y.git ", "~", " ")
+        org.junit.Assert.assertEquals("https://x/y.git", p.text("url"))
+        org.junit.Assert.assertNull(p.text("name"))
+    }
+
+    @Test fun aTokenIsMadeOnTheServersOwnPage() {
+        assertEquals("https://dev.azure.com/acme/_usersSettings/tokens", FolderListing.tokenPage("https://acme@dev.azure.com/acme/Mobile/_git/app"))
+        assertEquals("https://dev.azure.com/acme/_usersSettings/tokens", FolderListing.tokenPage("git@ssh.dev.azure.com:v3/acme/Mobile/app"))
+        assertTrue(FolderListing.tokenPage("git@github.com:me/app.git")!!.startsWith("https://github.com/settings/tokens"))
+        assertNull(FolderListing.tokenPage("https://git.example.com/x.git"))
+        assertEquals("tok", FolderListing.cloneParams("https://x/y.git", "~", "", "me", " tok ").text("token"))
+    }
 }

@@ -172,4 +172,20 @@ class TestSourcesTest {
         assertTrue(FixAsked.parse(parseJsonObject("""{"session": "s1", "continued": true}""")!!)!!.speech.contains("the session"))
         assertNull(FixAsked.parse(parseJsonObject("""{"speech": "x"}""")!!))
     }
+
+    @Test
+    fun theMacNamesWhatItBuildsWithoutASession() {
+        val latest = TestSources.parse(parseJsonObject("""{"local": {"branch": "main", "latest": true, "title": "Latest main"}, "sessions": []}""")!!)
+        assertEquals("Latest main", latest.localLabel)
+        assertEquals("Latest main", latest.localFullLabel)
+        assertFalse(latest.isLocalShortened)
+        assertTrue(latest.localLatest)
+        val folder = TestSources.parse(parseJsonObject("""{"local": {"latest": false, "title": "The folder as it is"}, "sessions": []}""")!!)
+        assertEquals("The folder as it is", folder.localLabel)
+        assertFalse(folder.localLatest)
+        val long = TestSources(null, emptyList(), localTitle = "Latest release/2026-11/the-big-winter-update-for-everyone")
+        assertTrue(long.isLocalShortened)
+        assertEquals(long.localTitle, long.localFullLabel)
+        assertEquals("The project's own copy (main)", TestSources.parse(parseJsonObject("""{"local": {"branch": "main"}}""")!!).localLabel)
+    }
 }

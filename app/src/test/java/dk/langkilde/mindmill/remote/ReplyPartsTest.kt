@@ -74,4 +74,48 @@ class ReplyPartsTest {
         assertNull(ReplyParts.activeIndex(items + ChatItem("error", "Failed"), busy = false))
         assertNull(ReplyParts.activeIndex(listOf(ChatItem("assistant", "No question.")), busy = false))
     }
+
+    @Test fun aPreviewsBlockIsForTheMacAndNeverShowsAsText() {
+        val text = "Which look?\n\n```previews\nOption A | /abs/a.png\nOption B | /abs/b.html\n```\n```choices\nOption A (Recommended)\nOption B\n```"
+        val parts = ReplyParts.parse(text)
+        assertEquals(2, parts.size)
+        assertEquals("Which look?", (parts[0] as ReplyPart.Text).markdown)
+        assertFalse(parts.any { it is ReplyPart.Text && it.markdown.contains("/abs/") })
+        assertEquals(listOf("Option A", "Option B"), ReplyParts.trailing(text)!!.options.map { it.label })
+        val alone = ReplyParts.parse("```previews\nA | /a.png\n```")
+        assertTrue(alone.isEmpty())
+    }
+
+    @Test fun choicesStayActiveOnlyWhileTheReplyIsTheLastRealItem() {
+        val reply = ChatItem("assistant", "Pick:\n```choices\nA\nB\n```")
+        assertEquals(1, ReplyParts.activeIndex(listOf(ChatItem("user", "hi"), reply, ChatItem("tool", "Read\tx"), ChatItem("status", "note")), busy = false))
+        assertNull(ReplyParts.activeIndex(listOf(reply, ChatItem("error", "failed")), busy = false))
+        assertNull(ReplyParts.activeIndex(listOf(reply), busy = true))
+        assertNull(ReplyParts.activeIndex(listOf(reply, ChatItem("user", "B", pending = true)), busy = false))
+    }
+
+    @Test fun aReplyWithPreviewsShowsTheSlideshowWithOrWithoutChoices() {
+        val pv = ChatPreviews("pv1", listOf("A", "B"))
+        val choosing = ChatItem("assistant", "Which?\n```previews\nA | /a.png\nB | /b.png\n```\n```choices\nA\nB\n```", previews = pv)
+        val showing = ChatItem("assistant", "Here is the new button.\n```previews\nButton | /b.png\n```", previews = pv)
+        val plainText = ChatItem("assistant", "No block in the text, but the Mac attached some.", previews = pv)
+        assertEquals(ReplyPreviews.Slideshow(pv), ReplyParts.previewsOf(choosing))
+        assertEquals(ReplyPreviews.Slideshow(pv), ReplyParts.previewsOf(showing))
+        assertEquals(ReplyPreviews.Slideshow(pv), ReplyParts.previewsOf(plainText))
+    }
+
+    @Test fun aPreviewsBlockWithoutTheMacsPreviewsSaysTheMacNeedsUpdating() {
+        val old = ChatItem("assistant", "Which look?\n\n```previews\nOption A | /abs/a.png\n- /abs/b.html\n```\n```choices\nOption A\nOption B\n```")
+        assertEquals(ReplyPreviews.MacTooOld(listOf("Option A", "b.html")), ReplyParts.previewsOf(old))
+        val single = ChatItem("assistant", "```preview\nIcon | /x/icon.svg\n```")
+        assertEquals(ReplyPreviews.MacTooOld(listOf("Icon")), ReplyParts.previewsOf(single))
+    }
+
+    @Test fun nothingShowsForRepliesWithoutPreviewsOrForOtherRoles() {
+        assertNull(ReplyParts.previewsOf(ChatItem("assistant", "Pick:\n```choices\nA\nB\n```")))
+        assertNull(ReplyParts.previewsOf(ChatItem("assistant", "```previews\n\n```")))
+        assertNull(ReplyParts.previewsOf(ChatItem("assistant", "```kotlin\nval previews = 1\n```")))
+        assertNull(ReplyParts.previewsOf(ChatItem("user", "```previews\nA | /a.png\n```")))
+        assertNull(ReplyParts.previewsOf(ChatItem("error", "x", previews = ChatPreviews("pv", listOf("A")))))
+    }
 }

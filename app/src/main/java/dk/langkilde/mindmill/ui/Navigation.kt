@@ -13,19 +13,34 @@ sealed interface Screen {
     @Serializable data object Home : Screen
     @Serializable data object MyWork : Screen
     @Serializable data object Backlog : Screen
-    @Serializable data class Sessions(val space: String = "plan") : Screen
+    /** A mode's sessions; with [filter] (a [SessionFilter] id), only those a dashboard tile counted. */
+    @Serializable data class Sessions(val space: String = "plan", val filter: String? = null) : Screen
     @Serializable data object Voice : Screen
     @Serializable data object More : Screen
     /**
      * Ask Mindmill: the description and suggestions; a session is made from the first thing written or said. [ask]:
-     * a question, kept apart from the work sessions; false for a work session started from a sessions list.
+     * a question, kept apart from the work sessions; false for a work session started from a sessions list. With
+     * [factory], a Build session about that software factory.
      */
-    @Serializable data class NewSession(val space: String = "plan", val ask: Boolean = true) : Screen
+    @Serializable data class NewSession(
+        val space: String = "plan",
+        val ask: Boolean = true,
+        val factory: String? = null,
+        val factoryName: String? = null,
+    ) : Screen
     @Serializable data class Facts(val proposed: Boolean = false, val section: String = "facts") : Screen
+    /** Facts proposed in every scope, to approve or decline (`facts.pending`). */
+    @Serializable data object FactsToApprove : Screen
     @Serializable data class Followups(val filter: String = "mine") : Screen
     @Serializable data object Meetings : Screen
     @Serializable data object MacMeeting : Screen
+    /** Every meeting's summary and notes, by kind and date (`meetings.notes`). */
+    @Serializable data object MeetingNotes : Screen
+    /** One meeting's summary and notes, to read and edit; [date] and [scope] help find it when known. */
+    @Serializable data class MeetingNote(val id: String, val title: String, val date: String? = null, val scope: String? = null) : Screen
     @Serializable data object Factories : Screen
+    /** Only the factories a Home tile counted: `running`, or those with `questions`. */
+    @Serializable data class FactoriesOnly(val filter: String) : Screen
     @Serializable data class FactoryEditor(val id: String?, val duplicate: Boolean = false) : Screen
     /** One factory's board: its lanes, what's in main, and what it does now. */
     @Serializable data class FactoryBoard(val id: String, val name: String) : Screen
@@ -76,6 +91,18 @@ sealed interface Screen {
     @Serializable data class Diagram(val title: String, val source: String) : Screen
     /** On the phone's Mac: who else may see and use a factory. */
     @Serializable data class FactorySharing(val id: String, val name: String) : Screen
+}
+
+/**
+ * Where a new session starts when the user asks from [on]: on one of the phone's Mac's factories, a Build session
+ * about it; elsewhere, one in [mode], a question from Ask Mindmill with [ask] or a work session without.
+ */
+fun newSessionFrom(on: Screen, mode: Mode, ask: Boolean = true): Screen.NewSession = when (on) {
+    is Screen.FactoryBoard -> Screen.NewSession(Mode.BUILD.id, factory = on.id, factoryName = on.name)
+    is Screen.FactoryItem -> Screen.NewSession(Mode.BUILD.id, factory = on.factory)
+    is Screen.FactorySharing -> Screen.NewSession(Mode.BUILD.id, factory = on.id, factoryName = on.name)
+    is Screen.FactoryEditor -> if (on.id != null && !on.duplicate) Screen.NewSession(Mode.BUILD.id, factory = on.id) else Screen.NewSession(mode.id, ask = ask)
+    else -> Screen.NewSession(mode.id, ask = ask)
 }
 
 /** One screen on a back stack; [id] tells two visits of the same screen apart and keys its saved state. */

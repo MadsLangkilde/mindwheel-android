@@ -20,7 +20,13 @@ import kotlinx.serialization.json.JsonObject
 import java.util.Locale
 
 /** A session live voice starts with the first thing the user asks (`voice.start` with `newSession`). */
-data class NewSessionSpec(val space: String, val assistant: Boolean, val ask: Boolean = false, val incognito: Boolean = false)
+data class NewSessionSpec(
+    val space: String,
+    val assistant: Boolean,
+    val ask: Boolean = false,
+    val incognito: Boolean = false,
+    val factory: String? = null,
+)
 
 /** What `voice.say` answered: the [turn] the reply comes under, and [queued] when it waits for the answer under way (null from older Macs). */
 data class SayResult(val turn: String?, val queued: Boolean? = null)

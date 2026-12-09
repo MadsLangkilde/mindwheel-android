@@ -25,6 +25,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.LinearProgressIndicator
 import dk.langkilde.mindmill.remote.ActionOutcome
+import dk.langkilde.mindmill.remote.MeetingNote
 import dk.langkilde.mindmill.remote.bool
 import dk.langkilde.mindmill.remote.int
 import dk.langkilde.mindmill.remote.objects
@@ -72,8 +73,10 @@ fun MeetingsScreen(nav: Nav) {
         app.runAction("meetings.list", jsonOf("day" to day, "scope" to app.currentScope))
     }
     val entries = state.value?.let { EntrySummary.list(it.data) }.orEmpty()
+    val notes = rememberMeetingNotesSupport()
     RefreshList(state.refreshing, retry) {
         item {
+            if (notes == true) MeetingNotesEntry(nav)
             SectionCard("Start a meeting") {
                 Text(
                     "On the Mac, it records the Mac's microphone and the call's audio and writes the notes there. " +
@@ -279,7 +282,7 @@ private fun macStageTitle(stage: String) = when (stage) {
 }
 
 @Composable
-fun MeetingDetailScreen(id: String, title: String) {
+fun MeetingDetailScreen(nav: Nav, id: String, title: String) {
     val app = LocalApp.current
     var tick by remember { mutableIntStateOf(0) }
     LaunchedEffect(id) {
@@ -302,6 +305,13 @@ fun MeetingDetailScreen(id: String, title: String) {
         if (pair.second) {
             Text(o.string("body").orEmpty(), style = MaterialTheme.typography.bodyMedium)
             return@Column
+        }
+        if (rememberMeetingNotesSupport() == true && MeetingNote.scopeOf(id) != null &&
+            o.string("state") !in setOf("live", "summarising") && o.string("stage") !in setOf("prepare", "live", "summarizing", "review")
+        ) {
+            ChipFlow {
+                OutlinedButton(onClick = { nav.go(Screen.MeetingNote(id, o.string("title") ?: title)) }) { Text("Edit notes") }
+            }
         }
         when (o.string("state")) {
             "live" -> NoticeBar("This meeting is live.")

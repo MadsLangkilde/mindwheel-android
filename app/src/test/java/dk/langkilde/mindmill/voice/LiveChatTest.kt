@@ -18,6 +18,8 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
+import org.junit.After
+import org.junit.Before
 import org.junit.Test
 import java.util.Locale
 import kotlin.random.Random
@@ -384,6 +386,13 @@ class LiveChatTest {
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class LiveChatInSessionTest {
+    private val deviceLocale = Locale.getDefault()
+
+    /** The phrases the phone says follow the device's language; these expect English whatever the machine's is. */
+    @Before fun speakEnglish() = Locale.setDefault(Locale.US)
+
+    @After fun restoreLocale() = Locale.setDefault(deviceLocale)
+
     private class Mac {
         val items = mutableListOf<JsonObject>()
         var busy = false

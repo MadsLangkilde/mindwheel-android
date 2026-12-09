@@ -4,7 +4,12 @@ import android.Manifest
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.Crossfade
 import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -39,14 +44,17 @@ import androidx.compose.material.icons.filled.PanTool
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PhoneAndroid
 import androidx.compose.material.icons.filled.PrecisionManufacturing
+import androidx.compose.material.icons.filled.QuestionAnswer
 import androidx.compose.material.icons.filled.RadioButtonUnchecked
 import androidx.compose.material.icons.filled.RecordVoiceOver
+import androidx.compose.material.icons.filled.Slideshow
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.Terminal
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledIconButton
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButtonDefaults
@@ -87,13 +95,16 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
+import dk.langkilde.mindmill.delivery.PreviewWebViewClient
 import dk.langkilde.mindmill.remote.ChatItem
+import dk.langkilde.mindmill.remote.ChatPreviews
 import dk.langkilde.mindmill.remote.ChatRow
 import dk.langkilde.mindmill.remote.ChatRows
 import dk.langkilde.mindmill.remote.ChoiceOption
 import dk.langkilde.mindmill.remote.ConnectionState
 import dk.langkilde.mindmill.remote.ReplyPart
 import dk.langkilde.mindmill.remote.ReplyParts
+import dk.langkilde.mindmill.remote.ReplyPreviews
 import dk.langkilde.mindmill.remote.SkillInfo
 import dk.langkilde.mindmill.remote.SlashSkills
 import dk.langkilde.mindmill.remote.ToolSteps
@@ -108,6 +119,7 @@ import dk.langkilde.mindmill.voice.VoiceConversation
 import dk.langkilde.mindmill.voice.LivePhase
 import dk.langkilde.mindmill.voice.LiveUi
 import kotlinx.coroutines.CancellationException
+import dk.langkilde.mindmill.voice.PhaseDisplay
 import kotlinx.coroutines.launch
 import java.util.Locale
 
@@ -266,14 +278,19 @@ private fun ComposerRow(
             draft, setDraft, placeholder = { Text(placeholder) },
             modifier = Modifier.weight(1f), maxLines = 6, shape = RoundedCornerShape(20.dp),
         )
-        Box(Modifier.padding(start = 6.dp)) {
-            when {
-                draft.text.isNotBlank() -> FilledIconButton(enabled = !locked, onClick = {
+        val button = when {
+            draft.text.isNotBlank() -> 0
+            liveHere -> 1
+            else -> 2
+        }
+        Crossfade(button, Modifier.padding(start = 6.dp), animationSpec = tween(180), label = "composer") { b ->
+            when (b) {
+                0 -> FilledIconButton(enabled = !locked, onClick = {
                     val text = draft.text.trim()
                     setDraft(TextFieldValue(""))
-                    onSend(text)
+                    if (text.isNotEmpty()) onSend(text)
                 }) { Icon(Icons.AutoMirrored.Filled.Send, contentDescription = "Send") }
-                liveHere -> FilledIconButton(
+                1 -> FilledIconButton(
                     onClick = onEndLive,
                     colors = IconButtonDefaults.filledIconButtonColors(
                         containerColor = MaterialTheme.colorScheme.error, contentColor = MaterialTheme.colorScheme.onError,
@@ -310,37 +327,52 @@ private fun SlashList(skills: List<SkillInfo>, onPick: (SkillInfo) -> Unit) {
     }
 }
 
+private enum class LiveShow { STARTING, HEARD, LISTENING, THINKING, WORKING, SPEAKING, PAUSED }
+
+/** What the user must see at once: their own words, a reply being read, and listening once it has started. */
+private fun liveAtOnce(shown: LiveShow, next: LiveShow) =
+    next == LiveShow.HEARD || next == LiveShow.SPEAKING || (next == LiveShow.LISTENING && shown == LiveShow.STARTING)
+
 /**
  * Live chat inside the conversation: what is heard so far shows as the next message of yours, with "Listening…";
  * once sent it is in the chat like a typed message. While the session works or a reply is read out, a quiet line
- * says how to stop it. A problem shows as a notice. Ending live chat is the message box's stop button.
+ * says how to stop it. A problem shows as a notice. Ending live chat is the message box's stop button. Each state
+ * fades into the next in a place of its own, and one that lasts only a moment doesn't show.
  */
 @Composable
 fun LiveTurn(live: LiveChat, ui: LiveUi) {
     val cs = MaterialTheme.colorScheme
     val heard = listOf(ui.draft, ui.partial).filter { it.isNotBlank() }.joinToString(" ")
+    val now = when {
+        heard.isNotEmpty() -> LiveShow.HEARD
+        ui.phase == LivePhase.SPEAKING -> LiveShow.SPEAKING
+        ui.phase == LivePhase.PAUSED -> LiveShow.PAUSED
+        ui.working -> LiveShow.WORKING
+        ui.phase == LivePhase.LISTENING -> LiveShow.LISTENING
+        else -> LiveShow.STARTING
+    }
+    val show = rememberSteady(now, atOnce = ::liveAtOnce)
+    val words = rememberLast(heard.takeIf { it.isNotEmpty() }).orEmpty()
     Column(Modifier.fillMaxWidth()) {
-        ui.notice?.let { NoticeBar(it, Modifier.padding(bottom = 4.dp), error = true, onDismiss = { live.dismissNotice() }) }
-        when {
-            heard.isNotEmpty() -> Box(Modifier.fillMaxWidth(), contentAlignment = BiasAlignment(1f, 0f)) {
-                Surface(color = cs.primaryContainer, shape = RoundedCornerShape(14.dp), modifier = Modifier.padding(start = 40.dp)) {
-                    Column(Modifier.padding(start = 12.dp, end = 4.dp, top = 8.dp, bottom = 2.dp)) {
-                        Text(heard, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(end = 8.dp))
-                        ChipFlow {
-                            LiveLabel(if (ui.partial.isBlank()) "Sends when you pause" else "Listening…", cs.onPrimaryContainer)
-                            TextButton(onClick = { live.sendHeard() }) { Text("Send now") }
-                            if (ui.draft.isNotEmpty()) TextButton(onClick = { live.clearHeard() }) { Text("Clear") }
-                        }
+        LiveNotice(ui.notice) { live.dismissNotice() }
+        LiveArea(show) { s ->
+            when (s) {
+                LiveShow.HEARD -> HeardBubble(words) {
+                    ChipFlow {
+                        LiveLabel(if (ui.partial.isBlank()) "Sends when you pause" else "Listening…", cs.onPrimaryContainer)
+                        TextButton(onClick = { live.sendHeard() }) { Text("Send now") }
+                        FadeSlot(ui.draft.isNotEmpty()) { on -> TextButton(enabled = on, onClick = { live.clearHeard() }) { Text("Clear") } }
                     }
                 }
+                LiveShow.SPEAKING -> LiveLine("Reading the reply. Talk to interrupt.", "Stop reading") { live.stopSpeaking() }
+                LiveShow.PAUSED -> LiveLine("Paused while another app has the audio.", "Resume") { live.resume() }
+                LiveShow.WORKING, LiveShow.THINKING ->
+                    LiveLine("It's working. Say “stop” to stop it; what else you say waits until it's done.", "Stop") { live.stopWork() }
+                LiveShow.LISTENING -> Box(Modifier.fillMaxWidth(), contentAlignment = BiasAlignment(1f, 0f)) {
+                    LiveLabel("Listening… · ${VoiceConfig.ON_PHONE}", cs.primary)
+                }
+                LiveShow.STARTING -> LiveLine("Starting…")
             }
-            ui.phase == LivePhase.SPEAKING -> LiveLine("Reading the reply. Talk to interrupt.", "Stop reading") { live.stopSpeaking() }
-            ui.phase == LivePhase.PAUSED -> LiveLine("Paused while another app has the audio.", "Resume") { live.resume() }
-            ui.working -> LiveLine("It's working. Say “stop” to stop it; what else you say waits until it's done.", "Stop") { live.stopWork() }
-            ui.phase == LivePhase.LISTENING -> Box(Modifier.fillMaxWidth(), contentAlignment = BiasAlignment(1f, 0f)) {
-                LiveLabel("Listening… · ${VoiceConfig.ON_PHONE}", cs.primary)
-            }
-            else -> LiveLine("Starting…")
         }
     }
 }
@@ -349,41 +381,74 @@ fun LiveTurn(live: LiveChat, ui: LiveUi) {
  * Live voice in the session through the Mac's voice API: only what is being said right now, since the Mac writes
  * what was said into the session's transcript. What the voice model hears shows as your next message with
  * "Listening…", what it says as its reply so far, then a line for the state. With [showSaid] (no session yet, or a
- * Mac that doesn't write live voice into the transcript) what was said shows here too.
+ * Mac that doesn't write live voice into the transcript) what was said shows here too. States that last only a
+ * moment (the voice API bounces between them) don't show.
  */
 @Composable
 fun ApiLiveTurn(voice: VoiceConversation, ui: VoiceUi, showSaid: Boolean = true) {
     val cs = MaterialTheme.colorScheme
-    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        ui.notice?.let { NoticeBar(it, error = true, onDismiss = { voice.dismissNotice() }) }
+    val kind = PhaseDisplay.kind(ui.phase)
+    val speaking = ui.speaking.takeIf { !ui.starting }
+    val now = when {
+        ui.starting -> LiveShow.STARTING
+        ui.partial.isNotBlank() -> LiveShow.HEARD
+        ui.paused -> LiveShow.PAUSED
+        kind == PhaseDisplay.Kind.SPEAKING || speaking != null -> LiveShow.SPEAKING
+        kind == PhaseDisplay.Kind.THINKING -> LiveShow.THINKING
+        else -> LiveShow.LISTENING
+    }
+    val show = rememberSteady(now, atOnce = ::liveAtOnce)
+    val words = rememberLast(ui.partial.takeIf { it.isNotBlank() }).orEmpty()
+    val said = rememberLast(speaking).orEmpty()
+    Column(Modifier.fillMaxWidth()) {
+        LiveNotice(ui.notice) { voice.dismissNotice() }
         if (showSaid) {
             ui.bubbles.filter { it.final && (it.role == "user" || it.role.startsWith("assistant")) }.forEach { b ->
-                ChatBubble(if (b.role == "user") "user" else "assistant", b.text)
+                ChatBubble(if (b.role == "user") "user" else "assistant", b.text, modifier = Modifier.padding(bottom = 8.dp))
             }
         }
-        if (ui.starting) {
-            LiveLine("Starting ${ui.engineLabel.takeIf { it.isNotBlank() } ?: "the voice"}…")
-            return@Column
+        AnimatedVisibility(speaking != null, enter = CalmEnter, exit = CalmExit) {
+            ChatBubble("assistant", said, label = "Speaking…", modifier = Modifier.padding(bottom = 8.dp))
         }
-        val phase = ui.phase.lowercase()
-        val speaking = ui.speaking
-        speaking?.let { ChatBubble("assistant", it, label = "Speaking…") }
-        if (ui.partial.isNotBlank()) {
-            Box(Modifier.fillMaxWidth(), contentAlignment = BiasAlignment(1f, 0f)) {
-                Surface(color = cs.primaryContainer, shape = RoundedCornerShape(14.dp), modifier = Modifier.padding(start = 40.dp)) {
-                    Column(Modifier.padding(start = 12.dp, end = 4.dp, top = 8.dp, bottom = 2.dp)) {
-                        Text(ui.partial, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(end = 8.dp))
-                        LiveLabel("Listening…", cs.onPrimaryContainer)
-                    }
+        LiveArea(show) { s ->
+            when (s) {
+                LiveShow.STARTING -> LiveLine("Starting ${ui.engineLabel.takeIf { it.isNotBlank() } ?: "the voice"}…")
+                LiveShow.HEARD -> HeardBubble(words) { LiveLabel("Listening…", cs.onPrimaryContainer) }
+                LiveShow.SPEAKING -> LiveLine("Speaking. Talk to interrupt.", "Stop") { voice.stopSpeaking() }
+                LiveShow.THINKING, LiveShow.WORKING -> LiveLine("Thinking…")
+                LiveShow.PAUSED -> LiveLine("Paused while another app has the audio.")
+                LiveShow.LISTENING -> Box(Modifier.fillMaxWidth(), contentAlignment = BiasAlignment(1f, 0f)) {
+                    LiveLabel("Listening… · ${ui.engineLabel}", cs.primary)
                 }
             }
         }
-        when {
-            ui.paused -> LiveLine("Paused while another app has the audio.")
-            phase.startsWith("speaking") || speaking != null -> LiveLine("Speaking. Talk to interrupt.", "Stop") { voice.stopSpeaking() }
-            phase.startsWith("thinking") -> LiveLine("Thinking…")
-            ui.partial.isBlank() -> Box(Modifier.fillMaxWidth(), contentAlignment = BiasAlignment(1f, 0f)) {
-                LiveLabel("Listening… · ${ui.engineLabel}", cs.primary)
+    }
+}
+
+/** A live state's place: never shorter than one line, each state fading into the next, its height changing calmly. */
+@Composable
+private fun LiveArea(show: LiveShow, content: @Composable (LiveShow) -> Unit) {
+    Box(Modifier.fillMaxWidth().heightIn(min = 48.dp).animateContentSize(tween(240))) {
+        Crossfade(show, animationSpec = tween(220), label = "live") { content(it) }
+    }
+}
+
+@Composable
+private fun LiveNotice(notice: String?, onDismiss: () -> Unit) {
+    val text = rememberLast(notice)
+    AnimatedVisibility(notice != null, enter = CalmEnter, exit = CalmExit) {
+        text?.let { NoticeBar(it, Modifier.padding(bottom = 4.dp), error = true, onDismiss = onDismiss) }
+    }
+}
+
+/** What is heard so far, drawn exactly as the message it becomes, so nothing jumps when it is sent. */
+@Composable
+private fun HeardBubble(text: String, below: @Composable () -> Unit) {
+    Box(Modifier.fillMaxWidth(), contentAlignment = BiasAlignment(1f, 0f)) {
+        Surface(color = MaterialTheme.colorScheme.primaryContainer, shape = RoundedCornerShape(14.dp), modifier = Modifier.padding(start = 40.dp)) {
+            Column(Modifier.padding(start = 12.dp, end = 4.dp, top = 8.dp, bottom = 2.dp)) {
+                Text(text, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(end = 8.dp))
+                below()
             }
         }
     }
@@ -421,6 +486,7 @@ fun ChatPane(
     modifier: Modifier = Modifier,
     placeholder: String = "Message",
     onTitle: (String) -> Unit = {},
+    openScreen: (Screen) -> Unit = {},
     header: @Composable ColumnScope.(session: SessionInfo?) -> Unit = {},
 ) {
     val app = LocalApp.current
@@ -435,14 +501,18 @@ fun ChatPane(
     val log = chat.log
     var giveBack by remember(id) { mutableStateOf<String?>(null) }
     val listState = rememberLazyListState()
+    var answered by remember(id) { mutableStateOf<SessionAsk?>(null) }
 
     fun send(text: String) {
+        val asked = log.session?.let(SessionInfo::parse)?.asks
+        if (asked != null) answered = asked
         scope.launch {
             try {
                 chat.send(text)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
+                if (asked != null) answered = null
                 giveBack = text
                 app.notSent(e)
             }
@@ -495,25 +565,17 @@ fun ChatPane(
     val apiHere = (voiceUi.active || voiceUi.starting) && voiceUi.session == id
     val liveHere = (live.active && live.session == id) || apiHere
     val liveHeard = live.draft.isNotEmpty() || live.partial.isNotEmpty() || voiceUi.partial.isNotEmpty()
-    LaunchedEffect(liveHere, liveHeard, live.phase, voiceUi.phase) {
+    LaunchedEffect(liveHere) {
         if (liveHere) listState.animateScrollToItem((listState.layoutInfo.totalItemsCount - 1).coerceAtLeast(0))
     }
+    StickToEnd(listState, enabled = liveHere)
+    val asks = session?.asks?.takeIf { it != answered && !log.busy }
+    val shownAsk = rememberLast(asks)
 
     val keeping = remember(version) { log.session.text("keeping") }
 
     Column(modifier.fillMaxSize()) {
-        KeepSessionBar(keeping) { k ->
-            scope.launch {
-                try {
-                    app.call("session.keeping", jsonOf("id" to id, "keeping" to k))
-                    chat.fetch()
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    app.done(e.userMessage(), error = true)
-                }
-            }
-        }
+        IncognitoLine(keeping)
         LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = listState, verticalArrangement = Arrangement.spacedBy(8.dp)) {
             item(key = "head") { Column(Modifier.fillMaxWidth()) { header(session) } }
             if (!loaded) item(key = "loading") { SkeletonRows(3) }
@@ -526,7 +588,16 @@ fun ChatPane(
                         when {
                             item.local -> PhoneNote(item.text)
                             item.from != null -> SenderMessage(item)
-                            item.role == "assistant" -> AssistantMessage(item.text, if (row.index == active && !locked) ::send else null)
+                            item.role == "assistant" -> Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                AssistantMessage(item.text, if (row.index == active && !locked) ::send else null)
+                                when (val p = ReplyParts.previewsOf(item)) {
+                                    is ReplyPreviews.Slideshow -> PreviewsCard(p.previews) {
+                                        openScreen(Screen.Web("Options", PreviewWebViewClient.url(p.previews.id), preview = true))
+                                    }
+                                    is ReplyPreviews.MacTooOld -> PreviewsNeedNewerMac(p.titles)
+                                    null -> Unit
+                                }
+                            }
                             item.role == "status" -> QuietLine(item.text)
                             item.role == "limit" -> LimitLine(item.text)
                             item.role == "user" -> UserMessage(item, onResend = ::resend, onDiscard = chat::discard)
@@ -551,6 +622,9 @@ fun ChatPane(
         }
         problem?.let { ErrorState(it, onRetry = { scope.launch { chat.fetch() } }, compact = true) }
         if (log.state == "blocked" && !busy) PermissionCard(id, log.denials)
+        AnimatedVisibility(asks != null, enter = CalmEnter, exit = CalmExit) {
+            shownAsk?.let { a -> AskCard(a, enabled = !locked && asks != null, onAnswer = ::send) }
+        }
         if (queued > 0) QueuedLine(queued)
         Composer(
             placeholder = placeholder, draftKey = id, slash = SlashSource(id, null),
@@ -561,6 +635,93 @@ fun ChatPane(
             giveBack = giveBack,
             onGivenBack = { giveBack = null },
         )
+    }
+}
+
+/**
+ * A question the session put to the overview session, above the message box: the user may answer it too, with one
+ * of its options or in their own words below. The Mac tells both the session and the overview.
+ */
+@Composable
+private fun AskCard(ask: SessionAsk, enabled: Boolean, onAnswer: (String) -> Unit) {
+    val colors = statusColors(Status.NEEDS_YOU)
+    Surface(
+        color = colors.container, contentColor = colors.content, shape = RoundedCornerShape(14.dp),
+        modifier = Modifier.fillMaxWidth().padding(top = 6.dp).heightAtMost(0.45f),
+    ) {
+        Column(Modifier.verticalScroll(rememberScrollState()).padding(12.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Default.QuestionAnswer, contentDescription = null, modifier = Modifier.size(18.dp))
+                Text("It asks the overview, and you can answer", style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(start = 8.dp))
+            }
+            SelectionContainer {
+                Text(markdownish(ask.question), style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = 6.dp))
+            }
+            if (ask.options.isNotEmpty()) {
+                ChipFlow(Modifier.padding(top = 8.dp)) {
+                    ask.options.forEach { o ->
+                        val label: @Composable () -> Unit = {
+                            Column {
+                                Text(o.label)
+                                if (o.recommended) Text("Recommended", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold)
+                            }
+                        }
+                        if (o.recommended) Button(enabled = enabled, onClick = { onAnswer(o.label) }) { label() }
+                        else OutlinedButton(enabled = enabled, onClick = { onAnswer(o.label) }) { label() }
+                    }
+                }
+            }
+            Text("Or write your own answer below.", style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(top = 6.dp))
+        }
+    }
+}
+
+/** Previews the session made of the options it asks about: how many, their titles, and a button to look at them. */
+@Composable
+private fun PreviewsCard(previews: ChatPreviews, onOpen: () -> Unit) {
+    val cs = MaterialTheme.colorScheme
+    val n = previews.titles.size
+    Surface(color = cs.surfaceContainer, shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth().padding(end = 24.dp)) {
+        Column(Modifier.padding(12.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Default.Slideshow, contentDescription = null, tint = cs.primary, modifier = Modifier.size(18.dp))
+                Text(
+                    when (n) { 0 -> "Review the options"; 1 -> "Review 1 option"; else -> "Review $n options" },
+                    style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(start = 8.dp),
+                )
+            }
+            previews.titles.forEach { t ->
+                Text(t, style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant, modifier = Modifier.padding(top = 2.dp))
+            }
+            FilledTonalButton(onClick = onOpen, modifier = Modifier.padding(top = 8.dp)) { Text("Look at them") }
+        }
+    }
+}
+
+/**
+ * In place of [PreviewsCard] when the reply has options to look at but the Mac's Mindmill is too old to serve them:
+ * what they are, and that they show here once the Mac is updated.
+ */
+@Composable
+private fun PreviewsNeedNewerMac(titles: List<String>) {
+    val cs = MaterialTheme.colorScheme
+    Surface(color = cs.surfaceContainer, shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth().padding(end = 24.dp)) {
+        Column(Modifier.padding(12.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Default.Slideshow, contentDescription = null, tint = cs.onSurfaceVariant, modifier = Modifier.size(18.dp))
+                Text(
+                    if (titles.size == 1) "1 option to look at" else "${titles.size} options to look at",
+                    style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(start = 8.dp),
+                )
+            }
+            titles.forEach { t ->
+                Text(t, style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant, modifier = Modifier.padding(top = 2.dp))
+            }
+            Text(
+                "They can be viewed here once Mindmill on the Mac is updated.",
+                style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 6.dp),
+            )
+        }
     }
 }
 
@@ -857,7 +1018,7 @@ fun ChatBubble(m: ChatItem) = ChatBubble(m.role, m.body, m.pending)
 
 /** A plain message bubble: the user's on the right, anything else on the left; [label] under it (else "Sending…" while [pending]). */
 @Composable
-fun ChatBubble(role: String, text: String, pending: Boolean = false, label: String? = null) {
+fun ChatBubble(role: String, text: String, pending: Boolean = false, label: String? = null, modifier: Modifier = Modifier) {
     val mine = role == "user"
     val quiet = role == "status" || role == "tool"
     val color = when {
@@ -866,7 +1027,7 @@ fun ChatBubble(role: String, text: String, pending: Boolean = false, label: Stri
         quiet -> MaterialTheme.colorScheme.surfaceVariant
         else -> MaterialTheme.colorScheme.surfaceContainerHigh
     }
-    Box(Modifier.fillMaxWidth(), contentAlignment = if (mine) BiasAlignment(1f, 0f) else BiasAlignment(-1f, 0f)) {
+    Box(modifier.fillMaxWidth(), contentAlignment = if (mine) BiasAlignment(1f, 0f) else BiasAlignment(-1f, 0f)) {
         Surface(
             color = color, shape = RoundedCornerShape(14.dp),
             modifier = Modifier.padding(start = if (mine) 40.dp else 0.dp, end = if (mine) 0.dp else 24.dp),

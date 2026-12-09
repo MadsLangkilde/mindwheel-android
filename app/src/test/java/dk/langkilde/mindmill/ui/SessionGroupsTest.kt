@@ -211,4 +211,51 @@ class SessionGroupsTest {
         val plan = SessionGroups.plan(listOf(s("pq", kind = "questions").copy(ask = true), s("pa", role = "assistant", kind = "assistant").copy(ask = true)))
         assertEquals("Plan keeps grouping by kind", listOf("assistant", "questions"), plan.groups.map { it.id })
     }
+
+    @Test fun aSessionCanAskTheOverviewAndTheUserCanAnswer() {
+        val p = SessionInfo.parse(parseJsonObject(
+            """{"id":"a","title":"T","space":"build","state":"waiting","asks":{"question":"Merge now?","options":["Yes (Recommended)","Not yet",""]}}""",
+        )!!)
+        val asks = p.asks!!
+        assertEquals("Merge now?", asks.question)
+        assertEquals(listOf("Yes", "Not yet"), asks.options.map { it.label })
+        assertTrue(asks.options[0].recommended)
+        assertTrue(p.needsYou)
+        assertEquals(null, SessionInfo.parse(parseJsonObject("""{"id":"b","asks":{"question":"","options":["x"]}}""")!!).asks)
+        assertEquals(null, SessionInfo.parse(parseJsonObject("""{"id":"c"}""")!!).asks)
+    }
+
+    @Test fun aTileOpensExactlyTheSessionsItCounts() {
+        fun b(id: String, state: String = "idle", busy: Boolean = false, scope: String? = "app", role: String = "solo",
+              lead: String? = null, archived: Boolean = false, needs: Boolean? = null) =
+            SessionInfo(id, id, "build", role, state, busy, 1.0, 0, scope, archived = archived, lead = lead, needsYouFlag = needs,
+                aboutFactoryId = if (id == "fx") "f1" else null)
+        val all = listOf(
+            b("w1", state = "waiting"), b("w2", state = "blocked", scope = "web"), b("w3", needs = true, scope = null),
+            b("ov", state = "waiting", role = "overseer"), b("ovw", state = "working", role = "overseer"),
+            b("r1", state = "working"), b("r2", busy = true, scope = "web"), b("h1", state = "working", lead = "r1"),
+            b("fx", state = "waiting"), b("gone", state = "waiting", archived = true), b("idle"),
+            SessionInfo("plan", "plan", "plan", "solo", "waiting", false, 1.0, 0),
+        )
+        val scopes = listOf("web" to "Web", "app" to "App")
+        for (filter in SessionFilter.entries) {
+            val counted = filter.pick(all, Mode.BUILD).map { it.id }.toSet()
+            val g = SessionGroups.filtered(all, filter, Mode.BUILD, scopes)
+            val listed = g.groups.flatMap { it.rows }.map { it.session.id }
+            assertEquals(filter.name, counted, listed.toSet())
+            assertEquals(filter.name, listed.size, listed.toSet().size)
+            assertTrue(g.archived.isEmpty() && g.older.isEmpty() && g.factories.isEmpty())
+        }
+        val needs = SessionGroups.filtered(all, SessionFilter.NEEDS_YOU, Mode.BUILD, scopes)
+        assertEquals(listOf("Overview", "Web", "App", "No project"), needs.groups.map { it.title })
+        assertEquals(setOf("w1", "fx"), needs.groups.first { it.title == "App" }.rows.map { it.session.id }.toSet())
+        val working = SessionGroups.filtered(all, SessionFilter.WORKING, Mode.BUILD, scopes)
+        assertEquals(listOf("ovw"), working.groups.first().rows.map { it.session.id })
+        assertEquals(listOf(SessionRow(b("r1", state = "working"), 0), SessionRow(b("h1", state = "working", lead = "r1"), 1)),
+            working.groups.first { it.title == "App" }.rows)
+        assertTrue(SessionGroups.filtered(listOf(b("idle")), SessionFilter.WORKING, Mode.BUILD, scopes).isEmpty)
+        assertEquals(listOf("plan"), SessionGroups.filtered(all, SessionFilter.NEEDS_YOU, Mode.PLAN, scopes).groups.flatMap { it.rows }.map { it.session.id })
+        assertEquals(SessionFilter.WORKING, SessionFilter.of("working"))
+        assertEquals(null, SessionFilter.of(null))
+    }
 }

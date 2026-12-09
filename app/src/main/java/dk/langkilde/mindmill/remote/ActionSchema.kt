@@ -92,7 +92,7 @@ data class ActionInfo(
             "backlog", "workitem" -> "backlog"
             "factories", "factory" -> "factories"
             "sessions", "session" -> "sessions"
-            "test", "review" -> "test"
+            "test" -> "test"
             "prs", "pr" -> "prs"
             else -> name.substringBefore('.')
         }

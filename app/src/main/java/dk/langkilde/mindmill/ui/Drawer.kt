@@ -19,7 +19,6 @@ import androidx.compose.material.icons.automirrored.filled.Chat
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Code
 import androidx.compose.material.icons.filled.Map
-import androidx.compose.material3.Badge
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -58,9 +57,17 @@ object DrawerModel {
     /** Shown elsewhere in the drawer: its own sessions part, and the Project picker. */
     private val OWN_PARTS = setOf("sessions", "project", "projects", "more")
 
-    /** The mode's sections from `app.structure`, in the user's order, then More. */
-    fun destinations(sections: List<NavSection>): List<NavSection> =
-        sections.filter { it.id !in OWN_PARTS } + NavSection("more", "More", "ellipsis")
+    /**
+     * The mode's sections from `app.structure`, in the user's order, then More. With [meetingNotes] (the Mac has them),
+     * Meeting notes follows Meetings under the same heading, unless the Mac lists it itself.
+     */
+    fun destinations(sections: List<NavSection>, meetingNotes: Boolean = false): List<NavSection> {
+        val shown = sections.filter { it.id !in OWN_PARTS }
+        val at = shown.indexOfFirst { it.id == "meetings" }
+        val withNotes = if (!meetingNotes || at < 0 || shown.any { it.id == "meetingNotes" }) shown
+        else shown.take(at + 1) + NavSection("meetingNotes", "Meeting notes", group = shown[at].group) + shown.drop(at + 1)
+        return withNotes + NavSection("more", "More", "ellipsis")
+    }
 
     /**
      * The mode's sessions for the drawer: every one that needs the user first (newest first), then the [recent] most
@@ -73,10 +80,28 @@ object DrawerModel {
         return needs + mine.filter { !it.needsYou }.take(recent)
     }
 
-    /** How many of the mode's live sessions the drawer leaves out (the Sessions screen has them all). */
-    fun hidden(all: List<SessionInfo>, mode: Mode, recent: Int = 8): Int =
-        all.count { !it.archived && (if (mode == Mode.BUILD) it.space == "build" && (it.role != "overseer" || it.needsYou) else it.space != "build") } -
-            sessions(all, mode, recent).size
+    /**
+     * A row's badge: how many things in it wait for the user, counted the way its screen lists them, so opening it
+     * shows exactly those. The Mac's other counts (today's plan, open items, sessions in all) are totals, not things
+     * that wait, so they get none; nor do due reminders or facts to approve, which the screen a row opens doesn't
+     * pick out. [inbox] is the Inbox screen's own list size: everything in the inbox waits to be sorted.
+     */
+    fun badge(s: NavSection, mode: Mode, inbox: Int? = null): Int = when (s.id) {
+        "sessions", "factories" -> s.needsYou
+        "overview", "myWork" -> if (mode == Mode.BUILD) s.needsYou else 0
+        "inbox" -> if (mode == Mode.PLAN) inbox ?: 0 else 0
+        else -> 0
+    }
+
+    /**
+     * What the Plan | Build switch shows for [mode]: its rows' badges together, sessions that wait for the user
+     * included (the drawer lists those first, each marked).
+     */
+    fun modeBadge(sections: List<NavSection>, mode: Mode, inbox: Int? = null): Int =
+        sections.distinctBy { it.id }.sumOf { badge(it, mode, inbox) }
+
+    /** A badge's text: the count, or 99+. */
+    fun badgeText(n: Int): String = if (n > 99) "99+" else "$n"
 
     private fun inDrawer(s: SessionInfo, mode: Mode): Boolean = !s.archived && when (mode) {
         Mode.BUILD -> s.space == "build" && (s.needsYou || (s.role != "overseer" && !s.ask))
@@ -117,7 +142,7 @@ fun DrawerContent(
     val shown by rememberUpdatedState(visible)
     LaunchedEffect(Unit) {
         app.events.collectLatest { e ->
-            if (e.name == "session.changed" && shown) {
+            if ((e.name == "session.changed" || e.name == "index.changed") && shown) {
                 delay(1_000)
                 tick++
             }
@@ -130,29 +155,34 @@ fun DrawerContent(
     }
     val all = SessionGroups.withOverrides(loaded.value.orEmpty(), SessionArchive.overrides)
     val sessions = DrawerModel.sessions(all, mode)
-    val more = DrawerModel.hidden(all, mode)
+    val hasInbox = structure.sections(Mode.PLAN).any { it.id == "inbox" }
+    val (inboxLoad, _) = rememberLoad(scopeId, hasInbox, trigger = tick) {
+        if (!hasInbox) null
+        else app.call("entries.list", jsonOf("scope" to scopeId, "section" to "inbox", "limit" to 200)).objects("entries").size
+    }
+    val inbox = inboxLoad.value
 
     Column(modifier.fillMaxHeight().verticalScroll(rememberScrollState()).padding(horizontal = 12.dp, vertical = 12.dp)) {
         Row(Modifier.padding(start = 12.dp, bottom = 10.dp, top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             BrandMark(Modifier.size(28.dp))
             Text("Mindmill", style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(start = 10.dp))
         }
-        DrawerModeSwitch(mode, Mode.entries.associateWith { structure.needsYou(it) }) { navigator.switchMode(it) }
+        DrawerModeSwitch(mode, Mode.entries.associateWith { DrawerModel.modeBadge(structure.sections(it), it, inbox) }) { navigator.switchMode(it) }
 
         var heading: String? = null
-        DrawerModel.destinations(sections).forEach { s ->
+        DrawerModel.destinations(sections, meetingNotes = rememberMeetingNotesSupport() == true).forEach { s ->
             if (s.group != null && s.group != heading) DrawerHeading(s.group)
             heading = s.group
             val screen = s.screen(mode, kb)
             DrawerRow(
                 s.title, sectionIcon(s.id, s.icon), selected = selected == screen && !state.canGoUp,
-                needs = s.needsYou, count = s.count,
+                badge = DrawerModel.badge(s, mode, inbox),
             ) { navigator.selectTab(screen); close() }
         }
 
         HorizontalDivider(Modifier.padding(vertical = 8.dp, horizontal = 12.dp), color = MaterialTheme.colorScheme.outlineVariant)
         DrawerRow("New session", Icons.Default.Add, selected = state.top is Screen.NewSession) {
-            nav.go(Screen.NewSession(mode.id, ask = false)); close()
+            nav.go(newSessionFrom(state.top, mode, ask = false)); close()
         }
         Row(
             Modifier.fillMaxWidth().padding(start = 16.dp, top = 12.dp, bottom = 2.dp),
@@ -161,7 +191,7 @@ fun DrawerContent(
             Text("${mode.title} sessions", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.weight(1f).semantics { heading() })
             TextButton(onClick = { navigator.selectTab(Screen.Sessions(mode.id)); close() }) {
-                Text(if (more > 0) "All · ${sessions.size + more}" else "All")
+                Text("All")
             }
         }
         when {
@@ -212,20 +242,16 @@ private fun drawerItemColors() = NavigationDrawerItemDefaults.colors(
 )
 
 @Composable
-private fun DrawerRow(title: String, icon: androidx.compose.ui.graphics.vector.ImageVector, selected: Boolean, needs: Int = 0, count: Int? = null, onClick: () -> Unit) {
+private fun DrawerRow(title: String, icon: androidx.compose.ui.graphics.vector.ImageVector, selected: Boolean, badge: Int = 0, onClick: () -> Unit) {
     NavigationDrawerItem(
         label = { Text(title, style = MaterialTheme.typography.labelLarge) },
         selected = selected,
         onClick = onClick,
         icon = { Icon(icon, contentDescription = null) },
-        badge = {
-            when {
-                needs > 0 -> Badge(containerColor = extras.needsYou.dot, contentColor = Color.White) { Text("$needs") }
-                (count ?: 0) > 0 -> Text("$count", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-        },
+        badge = { AttentionBadge(badge) },
         colors = drawerItemColors(),
-        modifier = Modifier.heightIn(min = 48.dp),
+        modifier = Modifier.heightIn(min = 48.dp)
+            .semantics { if (badge > 0) contentDescription = "$title, ${DrawerModel.badgeText(badge)} waiting for you" },
     )
 }
 
@@ -267,7 +293,7 @@ private fun DrawerSessionRow(s: SessionInfo, open: Boolean, onClick: () -> Unit)
     )
 }
 
-/** Plan | Build at the top of the drawer, as at the top of the Mac's window, each with how many wait for you. */
+/** Plan | Build at the top of the drawer, as at the top of the Mac's window; the other mode with its rows' badges together. */
 @Composable
 private fun DrawerModeSwitch(mode: Mode, needs: Map<Mode, Int>, onPick: (Mode) -> Unit) {
     val cs = MaterialTheme.colorScheme
@@ -290,7 +316,7 @@ private fun DrawerModeSwitch(mode: Mode, needs: Map<Mode, Int>, onPick: (Mode) -
                         modifier = Modifier.size(18.dp))
                     Text(m.title, style = MaterialTheme.typography.labelLarge, color = fg, maxLines = 1,
                         modifier = Modifier.padding(start = 6.dp))
-                    if (n > 0) Badge(Modifier.padding(start = 6.dp), containerColor = extras.needsYou.dot, contentColor = Color.White) { Text("$n") }
+                    AttentionBadge(n, Modifier.padding(start = 6.dp))
                 }
             }
         }

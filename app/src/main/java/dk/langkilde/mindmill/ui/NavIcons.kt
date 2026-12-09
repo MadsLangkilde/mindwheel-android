@@ -4,6 +4,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Chat
 import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.automirrored.filled.MenuBook
+import androidx.compose.material.icons.automirrored.filled.Notes
 import androidx.compose.material.icons.filled.AccountBalance
 import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.Bookmark
@@ -51,6 +52,7 @@ fun sectionIcon(id: String, sfSymbol: String = ""): ImageVector = when (id) {
     "sharing" -> Icons.Default.Lock
     "decisions" -> Icons.Default.Verified
     "meetings" -> Icons.Default.Groups
+    "meetingNotes" -> Icons.AutoMirrored.Filled.Notes
     "discussions" -> Icons.Default.Forum
     "ideas" -> Icons.Default.TipsAndUpdates
     "research" -> Icons.Default.TravelExplore

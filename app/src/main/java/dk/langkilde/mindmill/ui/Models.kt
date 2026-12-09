@@ -2,6 +2,7 @@ package dk.langkilde.mindmill.ui
 
 import dk.langkilde.mindmill.remote.FactoryBoard
 import dk.langkilde.mindmill.remote.TimeText
+import dk.langkilde.mindmill.remote.array
 import dk.langkilde.mindmill.remote.bool
 import dk.langkilde.mindmill.remote.double
 import dk.langkilde.mindmill.remote.int
@@ -116,6 +117,11 @@ data class SessionInfo(
     val keeping: String? = null,
     /** Messages waiting for the turn running now. */
     val queued: Int = 0,
+    /** The software factory the user started it about (`aboutFactory`), not one a factory started. */
+    val aboutFactoryId: String? = null,
+    val aboutFactoryName: String? = null,
+    /** A question the session put to the overview session, which the user may answer too (`session.send`). */
+    val asks: SessionAsk? = null,
 ) {
     /** "Limit · carries on 14:32", for a session a usage limit stopped. */
     fun limitText(now: Instant = Instant.now(), zone: ZoneId = ZoneId.systemDefault()): String? =
@@ -157,7 +163,41 @@ data class SessionInfo(
             ask = o.bool("ask") == true,
             keeping = o.string("keeping") ?: if (o.bool("incognito") == true) "incognito" else null,
             queued = o.int("queued")?.coerceAtLeast(0) ?: 0,
+            aboutFactoryId = o.obj("aboutFactory")?.text("id")?.takeIf { it.isNotBlank() },
+            aboutFactoryName = o.obj("aboutFactory")?.string("name"),
+            asks = SessionAsk.parse(o.obj("asks")),
         )
+    }
+}
+
+/** `asks` on a session: the question, and the answers offered (a "(Recommended)" one marked, as in ```choices). */
+data class SessionAsk(val question: String, val options: List<dk.langkilde.mindmill.remote.ChoiceOption>) {
+    companion object {
+        fun parse(o: JsonObject?): SessionAsk? {
+            val question = o.string("question")?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+            val options = o.strings("options").map(dk.langkilde.mindmill.remote.ReplyParts::option).filter { it.label.isNotEmpty() }
+            return SessionAsk(question, options)
+        }
+    }
+}
+
+/** What `session.restore` answered: the session is back (as `sessions.list` lists it), or the Mac deleted it. */
+sealed interface RestoreOutcome {
+    data class Restored(val session: SessionInfo?) : RestoreOutcome
+    data class Gone(val message: String) : RestoreOutcome
+
+    companion object {
+        fun parse(o: JsonObject): RestoreOutcome =
+            if (o.bool("gone") == true) Gone(o.string("message")?.takeIf { it.isNotBlank() } ?: "It couldn't be brought back: the Mac no longer has it.")
+            else Restored(o.obj("session")?.let(SessionInfo::parse))
+
+        /** Where a linked conversation lives once it's back, in a sentence: it opens there, not as a session. */
+        fun linkHome(s: SessionInfo): String = when (s.linkScreen ?: s.id.removePrefix("link:").substringBefore(':')) {
+            "meeting" -> "It lives with its meeting."
+            "goals" -> "It lives with your goals."
+            "ask" -> "It lives in Ask on the Mac."
+            else -> "It lives in its own place on the Mac."
+        }
     }
 }
 
@@ -173,6 +213,8 @@ data class Factory(
     val lanes: Map<String, Int> = emptyMap(),
     /** What's in the default branch, once its board has been looked at. */
     val mainText: String? = null,
+    /** The scopes it works in; empty from a Mac older than that. */
+    val scopes: List<String> = emptyList(),
 ) {
     data class FactoryTask(val workItem: Int?, val title: String, val session: String?, val milestone: String?)
     data class FactoryQuestion(val id: String, val text: String, val options: List<String>, val workItem: Int?)
@@ -189,7 +231,34 @@ data class Factory(
             },
             lanes = o.obj("lanes")?.keys?.associateWith { k -> o.obj("lanes").int(k) ?: 0 }.orEmpty(),
             mainText = o.string("mainText")?.takeIf { it.isNotBlank() },
+            scopes = scopeIds(o),
         )
+
+        /** `scopes[]` as ids, or as `{id, title}` objects. */
+        fun scopeIds(o: JsonObject): List<String> =
+            o.array("scopes").mapNotNull { e ->
+                ((e as? kotlinx.serialization.json.JsonPrimitive)?.takeIf { it.isString }?.content
+                    ?: (e as? JsonObject)?.text("id"))?.takeIf { it.isNotBlank() }
+            }
+
+        /**
+         * The factories that matter in [scope]: those that work in it, in a scope of its project when it is the
+         * project-wide one, or in its project-wide scope. A factory that doesn't say where it works counts
+         * everywhere (an older Mac), and so does every factory when no scope is picked.
+         */
+        fun relevant(factories: List<Factory>, scope: String?, allScopes: List<dk.langkilde.mindmill.remote.Scope>): List<Factory> {
+            if (scope == null) return factories
+            val picked = allScopes.firstOrNull { it.id == scope }
+            val project = picked?.project
+            val sameProject = allScopes.filter { project != null && it.project == project }
+            val wideOfProject = sameProject.filter { it.wide }.map { it.id }.toSet()
+            val inProject = sameProject.map { it.id }.toSet()
+            return factories.filter { f ->
+                f.scopes.isEmpty() || scope in f.scopes ||
+                    (picked?.wide == true && f.scopes.any { it in inProject }) ||
+                    f.scopes.any { it in wideOfProject }
+            }
+        }
     }
 }
 

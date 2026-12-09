@@ -57,44 +57,77 @@ import dk.langkilde.mindmill.remote.userMessage
 import kotlinx.coroutines.launch
 
 @Composable
-fun SessionsScreen(nav: Nav, mode: Mode) {
+fun SessionsScreen(nav: Nav, mode: Mode, filter: SessionFilter? = null) {
     val app = LocalApp.current
     val scope = rememberCoroutineScope()
     var tick by remember { mutableIntStateOf(0) }
     var showArchived by rememberSaveable { mutableStateOf(false) }
     var showOlder by rememberSaveable { mutableStateOf(false) }
     var query by rememberSaveable { mutableStateOf("") }
-    LaunchedEffect(Unit) { app.events.collect { if (it.name == "session.changed") tick++ } }
-    val (state, retry) = rememberLoad(rememberCurrentScope(), trigger = tick) {
+    var factoryTick by remember { mutableIntStateOf(0) }
+    var bringBack by remember { mutableStateOf<SessionInfo?>(null) }
+    LaunchedEffect(Unit) {
+        app.events.collect {
+            if (it.name == "session.changed") tick++
+            if (it.name == "factory.changed") factoryTick++
+        }
+    }
+    val scopeId = rememberCurrentScope()
+    val (state, retry) = rememberLoad(scopeId, trigger = tick) {
         app.call("sessions.list", jsonOf("archived" to true, "scope" to if (mode == Mode.PLAN) app.currentScope else null))
+    }
+    val (factoryState, retryFactories) = rememberLoad(scopeId, mode, trigger = factoryTick) {
+        if (mode == Mode.BUILD && filter == null) runCatching { loadFactories(app, scopeId) }.getOrDefault(emptyList()) else emptyList()
     }
     val fromMac = state.value?.objects("sessions")?.map(SessionInfo::parse).orEmpty()
     LaunchedEffect(fromMac) {
         fromMac.forEach { s -> if (SessionArchive.overrides[s.id] == s.archived) SessionArchive.overrides.remove(s.id) }
     }
     val all = SessionGroups.withOverrides(fromMac, SessionArchive.overrides)
+        .filter { it.id !in SessionArchive.gone }
         .filter { query.isBlank() || it.title.contains(query.trim(), ignoreCase = true) }
     val scopes = app.connection.hello?.scopes.orEmpty().map { it.id to it.title }
-    val grouped = if (mode == Mode.BUILD) SessionGroups.build(all, scopes) else SessionGroups.plan(all)
+    val factories = factoryState.value.orEmpty().filter { f ->
+        query.isBlank() || f.name.contains(query.trim(), ignoreCase = true) || all.any { it.aboutFactoryId == f.id }
+    }
+    val grouped = when {
+        filter != null -> SessionGroups.filtered(all, filter, mode, scopes)
+        mode == Mode.BUILD -> SessionGroups.build(all, scopes, factories)
+        else -> SessionGroups.plan(all)
+    }
     val toggle: (SessionInfo) -> Unit = { s -> SessionArchive.toggle(app, scope, s.id, s.title, !s.archived, incognito = s.incognito) }
-    val open: (SessionInfo) -> Unit = { s -> openSession(app, scope, nav, s) }
+    val open: (SessionInfo) -> Unit = { s -> if (s.archived) bringBack = s else openSession(app, scope, nav, s) }
 
-    RefreshList(state.refreshing, retry) {
+    RefreshList(state.refreshing, { retry(); retryFactories() }) {
         item(key = "head") {
-            ChipFlow(Modifier.padding(top = 4.dp)) {
-                Button(onClick = { nav.go(Screen.NewSession(mode.id, ask = false)) }) { Text("New session") }
+            if (filter == null) {
+                ChipFlow(Modifier.padding(top = 4.dp)) {
+                    Button(onClick = { nav.go(Screen.NewSession(mode.id, ask = false)) }) { Text("New session") }
+                }
             }
-            if (fromMac.size > 8 || query.isNotBlank()) {
+            if ((filter == null && fromMac.size > 8) || query.isNotBlank()) {
                 SearchField(query, { query = it }, "Search sessions", Modifier.padding(top = 4.dp))
             }
             LoadStatus(state, retry)
             if (state.value != null && grouped.isEmpty) {
                 if (query.isNotBlank()) EmptyState("No session matches “$query”.")
+                else if (filter != null) ListEmptyState(filter.empty)
                 else EmptyState(
                     "No ${mode.title} sessions yet.",
                     detail = if (mode == Mode.PLAN) "Sessions started here, from Research, Ideas or anywhere else in Plan, show here."
                     else "A Build session writes the code; factories start them too.",
                 )
+            }
+        }
+        if (grouped.factories.isNotEmpty()) {
+            item(key = "factories") {
+                SessionGroupHeader("Software factories", grouped.factories.size, grouped.factories.sumOf { it.needsYou })
+            }
+            grouped.factories.forEach { fg ->
+                item(key = "f-" + fg.factory.id) { FactoryRowView(fg.factory, nav) }
+                items(fg.rows, key = { "fs-" + it.session.id }) { r ->
+                    SessionRowView(r.session, r.indent, nav, onOpen = { open(r.session) }, onToggle = toggle)
+                }
             }
         }
         grouped.groups.forEach { g ->
@@ -118,6 +151,67 @@ fun SessionsScreen(nav: Nav, mode: Mode) {
             }
         }
     }
+    bringBack?.let { s -> BringBackDialog(s, nav) { bringBack = null } }
+}
+
+/** A software factory in Build's session list: tap opens its board; its sessions follow, indented. */
+@Composable
+private fun FactoryRowView(f: Factory, nav: Nav) {
+    Column(Modifier.fillMaxWidth()) {
+        Row(
+            Modifier.fillMaxWidth()
+                .clickable(onClickLabel = "Open ${f.name}", role = Role.Button) { nav.go(Screen.FactoryBoard(f.id, f.name)) }
+                .heightIn(min = 56.dp)
+                .padding(start = 4.dp, end = 4.dp, top = 10.dp, bottom = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(sectionIcon("factories"), contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(end = 12.dp).size(20.dp))
+            Column(Modifier.weight(1f)) {
+                Text(f.name, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium)
+                Text(factoryStatusTitle(f.status), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            val needs = maxOf(f.lanes["needsYou"] ?: 0, f.questions.size)
+            if (needs > 0) NeedsYouChip(if (needs == 1) "1 needs you" else "$needs need you")
+            else if (f.status == "running") StatusChip("Running", Status.RUNNING, Modifier.padding(start = 8.dp))
+        }
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
+    }
+}
+
+/**
+ * Bringing an archived session back, asked first. A linked conversation is only taken out of the archive (it lives
+ * in its own place); a session the Mac deleted leaves the list with the Mac's words.
+ */
+@Composable
+private fun BringBackDialog(s: SessionInfo, nav: Nav, onDismiss: () -> Unit) {
+    val app = LocalApp.current
+    val scope = app.scope
+    ConfirmDialog(
+        "Bring “${s.title}” back?",
+        if (s.isLink) "It comes out of the archive. ${RestoreOutcome.linkHome(s)}" else "It comes out of the archive and opens.",
+        "Bring Back",
+        onConfirm = {
+            scope.launch {
+                try {
+                    when (val r = SessionArchive.restore(app, s)) {
+                        is RestoreOutcome.Gone -> app.done(r.message)
+                        is RestoreOutcome.Restored -> if (s.isLink) {
+                            val back = s.copy(archived = false)
+                            app.done("“${s.title}” is back. ${RestoreOutcome.linkHome(s)}", "Open", { openSession(app, scope, nav, back) })
+                        } else {
+                            nav.go(Screen.SessionChat(s.id, r.session?.title ?: s.title))
+                        }
+                    }
+                    app.bumpRefresh()
+                } catch (e: Exception) {
+                    app.done(e.userMessage(), error = true)
+                }
+            }
+        },
+        onDismiss = onDismiss,
+        destructive = false,
+    )
 }
 
 @Composable
@@ -274,7 +368,7 @@ fun IncognitoMark(modifier: Modifier = Modifier) {
 @Composable
 fun SessionChatScreen(nav: Nav, id: String, title: String) {
     var sessionTitle by remember(id) { mutableStateOf(title) }
-    ChatPane(id, emptyText = "No messages yet.", onTitle = { sessionTitle = it }) { s ->
+    ChatPane(id, emptyText = "No messages yet.", onTitle = { sessionTitle = it }, openScreen = { nav.go(it) }) { s ->
         Column {
             Row(Modifier.padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                 if (s?.incognito == true) IncognitoMark(Modifier.padding(end = 8.dp).size(20.dp))

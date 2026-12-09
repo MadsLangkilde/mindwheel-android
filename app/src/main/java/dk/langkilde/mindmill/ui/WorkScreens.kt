@@ -182,19 +182,33 @@ fun WorkItemScreen(raw: JsonObject) {
 }
 
 @Composable
-fun FactoriesScreen(nav: Nav) {
+fun FactoriesScreen(nav: Nav, only: String? = null) {
     val app = LocalApp.current
     val scope = rememberCoroutineScope()
     var tick by remember { mutableIntStateOf(0) }
     LaunchedEffect(Unit) { app.events.collect { if (it.name == "factory.changed") tick++ } }
-    val (state, retry) = rememberLoad(trigger = tick) { app.runAction("factories.status") }
-    val factories = state.value?.data?.objects("factories")?.map(Factory::parse).orEmpty()
+    val scopeId = rememberCurrentScope()
+    val (state, retry) = rememberLoad(scopeId, trigger = tick) { loadFactories(app, scopeId) }
+    val factories = state.value.orEmpty().filter { f ->
+        when (only) {
+            "running" -> f.status == "running"
+            "questions" -> f.questions.isNotEmpty()
+            else -> true
+        }
+    }
     var deleting by remember { mutableStateOf<Factory?>(null) }
+    var pending by remember { mutableStateOf<Pair<String, String>?>(null) }
 
     fun run(action: String, params: JsonObject) {
+        val id = params.text("factory")
+        if (id != null && action in FACTORY_CONTROLS) pending = id to action
         scope.launch {
-            app.runAndReport(action, params)
-            retry()
+            try {
+                app.runAndReport(action, params)
+                retry()
+            } finally {
+                pending = null
+            }
         }
     }
 
@@ -210,11 +224,18 @@ fun FactoriesScreen(nav: Nav) {
                 TextButton(onClick = { nav.go(Screen.AllActions("Factories")) }) { Text("Factory actions") }
             }
             LoadStatus(state, retry)
-            if (state.value != null && factories.isEmpty()) {
-                EmptyState("No factories yet.", "Create one", { nav.go(Screen.FactoryEditor(null)) })
+            if (state.value != null && factories.isEmpty() && only != null) {
+                ListEmptyState(if (only == "running") "No factory is running right now." else "No factory asks you anything right now.")
+            } else if (state.value != null && factories.isEmpty()) {
+                EmptyState(
+                    if (scopeId == null) "No factories yet." else "No factory works in this project yet.", "Create one",
+                    { nav.go(Screen.FactoryEditor(null)) },
+                )
             }
         }
-        items(factories, key = { it.id }) { f -> FactoryCard(f, nav, ::run, onDelete = { deleting = f }) }
+        items(factories, key = { it.id }) { f ->
+            FactoryCard(f, nav, pending?.takeIf { it.first == f.id }?.second, ::run, onDelete = { deleting = f })
+        }
     }
     deleting?.let { f ->
         ConfirmDialog(
@@ -228,7 +249,7 @@ fun FactoriesScreen(nav: Nav) {
 }
 
 @Composable
-private fun FactoryCard(f: Factory, nav: Nav, run: (String, JsonObject) -> Unit, onDelete: () -> Unit) {
+private fun FactoryCard(f: Factory, nav: Nav, pending: String?, run: (String, JsonObject) -> Unit, onDelete: () -> Unit) {
     var menu by remember { mutableStateOf(false) }
     val open = { nav.go(Screen.FactoryBoard(f.id, f.name)) }
     Card(onClick = open, modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
@@ -269,23 +290,21 @@ private fun FactoryCard(f: Factory, nav: Nav, run: (String, JsonObject) -> Unit,
                     Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 3,
                         modifier = Modifier.padding(top = 6.dp))
                 }
-                val key = jsonOf("factory" to f.id)
-                ChipFlow(Modifier.padding(top = 4.dp)) {
-                    when (f.status) {
-                        "running" -> {
-                            OutlinedButton(onClick = { run("factory.pause", key) }) { Text("Pause") }
-                            OutlinedButton(onClick = { run("factory.stop", key) }) { Text("Stop") }
-                        }
-                        "paused" -> {
-                            Button(onClick = { run("factory.resume", key) }) { Text("Resume") }
-                            OutlinedButton(onClick = { run("factory.stop", key) }) { Text("Stop") }
-                        }
-                        "windingDown" -> Text("Finishing the steps it's on.", style = MaterialTheme.typography.bodySmall)
-                        else -> Button(onClick = { run("factory.start", key) }) { Text("Start") }
-                    }
+                FactoryControls(f.status, pending, { a -> run(a, jsonOf("factory" to f.id)) }, Modifier.padding(top = 4.dp)) {
                     TextButton(onClick = open) { Text("Open the board") }
                 }
             }
         }
     }
+}
+
+/**
+ * The software factories that work in [scopeId] (`factories.status` with `scope`; every one without). A Mac that
+ * ignores `scope` sends them all, so they are also picked here by the scopes each says it works in.
+ */
+suspend fun loadFactories(app: dk.langkilde.mindmill.MindmillApp, scopeId: String?): List<Factory> {
+    val o = app.runAction("factories.status", jsonOf("scope" to scopeId))
+    if (!o.ok) throw IllegalStateException(o.speech.ifBlank { "The Mac couldn't list its factories." })
+    val all = o.data.objects("factories").map(Factory::parse)
+    return Factory.relevant(all, scopeId, app.connection.hello?.scopes.orEmpty())
 }

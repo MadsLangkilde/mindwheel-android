@@ -28,19 +28,11 @@ class BuildLabelTest {
         assertNull(Delivery.parse(jsonOf("id" to "d2", "kind" to "apk"))!!.number)
     }
 
-    @Test fun theReviewSaysWhatToDo() {
-        assertEquals("Review build 12", BuildLabel.reviewTitle(12))
-        assertEquals("Review this version", BuildLabel.reviewTitle(null))
-        val all = listOf("approve", "pause", "change")
-        assertEquals(
-            "Install it and try it, then Approve to tell the session this version is good, or Ask for a change to send it " +
-                "back to work with your note. Pause stops it from going on.",
-            BuildLabel.reviewHint("apk", all, factory = false),
-        )
-        assertEquals(
-            "Open it and try it, then Approve to tell the factory this version is good.",
-            BuildLabel.reviewHint("preview", listOf("approve"), factory = true),
-        )
-        assertEquals("Try it.", BuildLabel.reviewHint(null, emptyList(), factory = false))
+    @Test fun anApkShowsItsVersionNameAndCode() {
+        val d = Delivery.parse(jsonOf("id" to "d1", "kind" to "apk", "title" to "App", "versionName" to "1.4.0", "versionCode" to "52"))!!
+        assertEquals("Version 1.4.0 · code 52", d.versionLabel)
+        assertEquals("code 52", BuildLabel.version(null, "52"))
+        assertNull(Delivery.parse(jsonOf("id" to "d2", "kind" to "apk"))!!.versionLabel)
+        assertNull(Delivery.parse(jsonOf("id" to "d3", "kind" to "preview", "versionName" to "1.0", "versionCode" to "1"))!!.versionLabel)
     }
 }

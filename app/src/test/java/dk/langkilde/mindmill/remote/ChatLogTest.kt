@@ -183,4 +183,20 @@ class ChatLogTest {
         log.reset()
         assertTrue(log.suggestions.isEmpty())
     }
+
+    @Test fun aReplyCarriesThePreviewsTheMacAttached() {
+        val log = ChatLog()
+        log.apply(jsonOf(
+            "session" to jsonOf("id" to "s1"),
+            "items" to listOf(
+                jsonOf("role" to "assistant", "text" to "Which?", "previews" to jsonOf("id" to "pv1", "titles" to listOf("A", "B"))),
+                jsonOf("role" to "assistant", "text" to "No id", "previews" to jsonOf("titles" to listOf("A"))),
+                jsonOf("role" to "user", "text" to "A"),
+            ),
+            "count" to 3,
+        ), 0)
+        assertEquals(ChatPreviews("pv1", listOf("A", "B")), log.items[0].previews)
+        assertEquals(null, log.items[1].previews)
+        assertEquals(null, log.items[2].previews)
+    }
 }

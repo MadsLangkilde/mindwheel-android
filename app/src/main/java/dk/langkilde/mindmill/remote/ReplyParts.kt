@@ -3,6 +3,15 @@ package dk.langkilde.mindmill.remote
 /** One option of a ```choices block: its text without "(Recommended)", and whether Claude recommends it. */
 data class ChoiceOption(val label: String, val recommended: Boolean)
 
+/** What a reply shows of its options to look at; see [ReplyParts.previewsOf]. */
+sealed interface ReplyPreviews {
+    /** The Mac made a slideshow of them: open it in the preview web view. */
+    data class Slideshow(val previews: ChatPreviews) : ReplyPreviews
+
+    /** The reply has a ```previews block but the Mac sent no `previews`: its Mindmill is too old to serve them. */
+    data class MacTooOld(val titles: List<String>) : ReplyPreviews
+}
+
 /** A Claude reply cut into what the phone draws differently: Markdown text, and the options to answer with. */
 sealed interface ReplyPart {
     data class Text(val markdown: String) : ReplyPart
@@ -14,7 +23,8 @@ sealed interface ReplyPart {
 /**
  * Claude asks the user with a fenced ```choices block, one option per line, the recommended one first and marked
  * "(Recommended)"; the Mac shows them as buttons (`MarkdownBlocks` in the kb repo). This is the phone's reading of
- * the same text, as `session.get` sends it.
+ * the same text, as `session.get` sends it. A ```previews block (`title | path` per line) is for the Mac: the phone
+ * shows the previews from the item's `previews`, so the block itself is left out.
  */
 object ReplyParts {
     private val fence = Regex("^\\s*```")
@@ -43,13 +53,52 @@ object ReplyParts {
                     flush()
                     parts += ReplyPart.Choices(multi = kind == "choices" && "multi" in words, options = options, strategies = kind != "choices")
                 }
-            } else {
+            } else if (kind != "previews" && kind != "preview") {
                 text += lines.subList(i, minOf(end + 1, lines.size))
             }
             i = end + 1
         }
         flush()
         return parts
+    }
+
+    /**
+     * What a reply shows of the things it asks the user to look at: the Mac's slideshow when the item carries
+     * `previews` (whether or not the reply also has choices, and on older replies too); when the text has a
+     * ```previews block but the item has no `previews`, the Mac's Mindmill is older than the phone, so a note in its
+     * place says so. Null for everything else.
+     */
+    fun previewsOf(item: ChatItem): ReplyPreviews? {
+        if (item.role != "assistant") return null
+        item.previews?.let { return ReplyPreviews.Slideshow(it) }
+        val titles = previewBlocks(item.text) ?: return null
+        return ReplyPreviews.MacTooOld(titles)
+    }
+
+    /** The titles in a reply's ```previews blocks (`Title | path`, or a bare path titled by its file name); null without one. */
+    fun previewBlocks(markdown: String): List<String>? {
+        val lines = markdown.replace("\r\n", "\n").split("\n")
+        val titles = mutableListOf<String>()
+        var i = 0
+        while (i < lines.size) {
+            if (!fence.containsMatchIn(lines[i])) { i++; continue }
+            val kind = lines[i].trim().removePrefix("```").trim().lowercase().split(Regex("\\s+")).firstOrNull()
+            var end = i + 1
+            while (end < lines.size && !fence.containsMatchIn(lines[end])) end++
+            if (kind == "previews" || kind == "preview") titles += lines.subList(i + 1, minOf(end, lines.size)).mapNotNull(::previewTitle)
+            i = end + 1
+        }
+        return titles.takeIf { it.isNotEmpty() }
+    }
+
+    private fun previewTitle(raw: String): String? {
+        var line = raw.trim()
+        for (marker in listOf("- ", "* ", "• ")) if (line.startsWith(marker)) line = line.removePrefix(marker)
+        if (line.isEmpty()) return null
+        val parts = line.split("|").map { it.trim() }
+        val path = (if (parts.size > 1) parts.drop(1).joinToString("|") else parts[0]).trim(' ', '`', '"', '\'')
+        if (path.isEmpty()) return null
+        return parts[0].takeIf { parts.size > 1 && it.isNotEmpty() } ?: path.substringAfterLast('/')
     }
 
     /**

@@ -7,9 +7,11 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
@@ -23,9 +25,12 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import dk.langkilde.mindmill.remote.EntryIds
 import dk.langkilde.mindmill.remote.NoteText
+import dk.langkilde.mindmill.remote.PendingFact
+import dk.langkilde.mindmill.remote.PendingFacts
 import dk.langkilde.mindmill.remote.Sharing
 import dk.langkilde.mindmill.remote.Suggestion
 import dk.langkilde.mindmill.remote.jsonOf
@@ -105,6 +110,102 @@ fun FactsScreen(nav: Nav, startProposed: Boolean, startSection: String = "facts"
                         Button(enabled = !busy, onClick = { decide(e, true) }) { Text("Approve") }
                         OutlinedButton(enabled = !busy, onClick = { decide(e, false) }) { Text("Decline") }
                     }
+                }
+            }
+        }
+    }
+}
+
+/** `facts.pending` across every scope, loaded again with the other lists (`index.changed`, a decision here). */
+@Composable
+fun rememberPendingFacts(): Pair<Loaded<PendingFacts>, () -> Unit> {
+    val app = LocalApp.current
+    return rememberLoad { PendingFacts.load { m, p -> app.call(m, p) } }
+}
+
+/**
+ * Every fact waiting for the user's yes or no, in every scope, grouped by scope. A decided card goes at once; the
+ * Mac's words say what became of it. A Mac without `facts.pending` gets the proposed facts of the current scope.
+ */
+@Composable
+fun FactsToApproveScreen(nav: Nav) {
+    val app = LocalApp.current
+    val scope = rememberCoroutineScope()
+    val (state, retry) = rememberPendingFacts()
+    if (state.value?.supported == false) {
+        FactsScreen(nav, startProposed = true)
+        return
+    }
+    var decided by remember { mutableStateOf(setOf<String>()) }
+    val pending = state.value?.let { p -> p.copy(entries = p.entries.filter { it.id !in decided }) }
+    val scopes = app.connection.hello?.scopes.orEmpty()
+    val titles = scopes.associate { it.id to it.title }
+    val groups = pending?.byScope(scopes.map { it.id }).orEmpty()
+
+    fun decide(f: PendingFact, approve: Boolean) {
+        decided = decided + f.id
+        scope.launch {
+            try {
+                app.done(PendingFacts.decide(f, approve) { m, p -> app.call(m, p) })
+            } catch (e: Exception) {
+                decided = decided - f.id
+                app.done(e.userMessage(), error = true)
+            }
+            app.bumpRefresh()
+        }
+    }
+
+    RefreshList(state.refreshing, retry) {
+        item(key = "head") {
+            Column(Modifier.fillMaxWidth()) {
+                Text(
+                    "Sessions and meetings propose new facts and changes to facts. Nothing goes into the knowledge base until you approve it.",
+                    style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(vertical = 4.dp),
+                )
+                LoadStatus(state, retry)
+                if (pending != null && pending.entries.isEmpty()) ListEmptyState("No facts wait for your approval.")
+            }
+        }
+        groups.forEach { (scopeId, list) ->
+            item(key = "s-$scopeId") {
+                Text(
+                    "${titles[scopeId] ?: scopeId.ifEmpty { "No project" }} · ${list.size}",
+                    style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.animateItem().fillMaxWidth().padding(top = 12.dp, bottom = 2.dp),
+                )
+            }
+            items(list, key = { "f-" + it.id }) { f ->
+                PendingFactCard(f, nav, onDecide = { decide(f, it) }, Modifier.animateItem())
+            }
+        }
+    }
+}
+
+@Composable
+private fun PendingFactCard(f: PendingFact, nav: Nav, onDecide: (approve: Boolean) -> Unit, modifier: Modifier = Modifier) {
+    val cs = MaterialTheme.colorScheme
+    Surface(color = cs.surfaceContainerLow, shape = MaterialTheme.shapes.large, modifier = modifier.fillMaxWidth().padding(vertical = 6.dp)) {
+        Column(Modifier.padding(16.dp)) {
+            ChipFlow {
+                StatusChip(if (f.isChange) "Change to a fact" else "New fact", Status.NEEDS_YOU)
+                f.proposedBy?.let { InfoChip("From $it") }
+            }
+            Text(f.title, style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 8.dp))
+            if (f.isChange) {
+                Text(
+                    "Changes “${f.updatesTitle ?: "a fact"}”. Approve updates it as proposed; Decline keeps it as it is.",
+                    style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant, modifier = Modifier.padding(top = 2.dp),
+                )
+            }
+            f.text?.let { SelectionContainer { Text(markdownish(it), style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = 6.dp)) } }
+            f.reason?.let { Text("Why: $it", style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant, modifier = Modifier.padding(top = 6.dp)) }
+            f.question?.let { Text(it, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium, modifier = Modifier.padding(top = 6.dp)) }
+            ChipFlow(Modifier.padding(top = 10.dp)) {
+                Button(onClick = { onDecide(true) }) { Text("Approve") }
+                OutlinedButton(onClick = { onDecide(false) }) { Text("Decline") }
+                if (f.isChange && f.updates != null) {
+                    TextButton(onClick = { nav.go(Screen.Entry(f.updates)) }) { Text("See the fact now") }
                 }
             }
         }
@@ -354,7 +455,6 @@ fun MoreScreen(nav: Nav) {
                             subtitle = list.take(4).joinToString(", ") { it.title.lowercase() } + if (list.size > 4) "…" else "",
                             onClick = { nav.go(Screen.AllActions(area)) },
                             divider = i < areas.lastIndex,
-                            trailing = { CountBadge(list.size) },
                         )
                     }
                 }

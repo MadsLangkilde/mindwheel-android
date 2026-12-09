@@ -67,9 +67,15 @@ data class Delivery(
     val fixes: String? = null,
     /** Why a failed build failed and what to try. */
     val diagnosis: Diagnosis? = null,
+    /** The app's versionName and versionCode as the build says; only an APK has them. */
+    val versionName: String? = null,
+    val versionCode: String? = null,
 ) {
     /** "Build 12 · today 14:32": tells this build from the others of its target. */
     val label: String? get() = BuildLabel.of(number, created)
+
+    /** "Version 1.4.0 · code 52"; null for a website or preview, or when the Mac didn't say. */
+    val versionLabel: String? get() = if (kind == "apk") BuildLabel.version(versionName, versionCode) else null
 
     val isBuilding get() = state == "building"
     val hasFailed get() = state == "failed"
@@ -92,6 +98,8 @@ data class Delivery(
                 step = o.string("step")?.takeIf { it.isNotBlank() }, fix = o.obj("fix")?.let(DeliveryFix::parse),
                 fixes = o.text("fixes")?.takeIf { it.isNotBlank() },
                 diagnosis = Diagnosis.parse(o.obj("diagnosis")),
+                versionName = o.text("versionName")?.takeIf { it.isNotBlank() },
+                versionCode = o.text("versionCode")?.takeIf { it.isNotBlank() },
             )
         }
 
@@ -201,9 +209,33 @@ class Deliveries(private val context: Context, private val rpc: RpcChannel, priv
 
     fun canInstall(): Boolean = context.packageManager.canRequestPackageInstalls()
 
-    fun merge(items: List<Delivery>) {
-        _list.update { old -> (items + old).distinctBy { it.id } }
+    /**
+     * What `test.status` lists for [scope]: the Mac's list stands, so a build removed or replaced there goes here too.
+     * Other projects' builds stay.
+     */
+    fun replaceScope(scope: String?, items: List<Delivery>) {
+        val listed = items.map { it.id }.toSet()
+        _list.update { old -> items + old.filter { it.id !in listed && it.scope != null && it.scope != scope } }
         installPending()
+    }
+
+    /** A `test.removed` event: the Mac removed the build, or a newer one took its place. */
+    fun removed(id: String) {
+        _list.update { old -> old.filter { it.id != id } }
+        _steps.update { it - id }
+        pending -= id
+    }
+
+    /** Removes [d] at once and asks the Mac to drop it (`test.remove`); it comes back when the Mac can't. */
+    suspend fun remove(d: Delivery) {
+        val at = _list.value.indexOfFirst { it.id == d.id }
+        removed(d.id)
+        try {
+            rpc.call("test.remove", jsonOf("delivery" to d.id))
+        } catch (e: Exception) {
+            _list.update { old -> if (old.any { it.id == d.id }) old else old.toMutableList().apply { add(at.coerceIn(0, size), d) } }
+            throw e
+        }
     }
 
     /** A `test.delivery` event: a build is ready. It says less than `test.status`, so what the list knew stays. */
@@ -351,7 +383,7 @@ class Deliveries(private val context: Context, private val rpc: RpcChannel, priv
 
     private fun set(id: String, step: InstallStep) = _steps.update { it + (id to step) }
 
-    /** One file of a preview page or a review card's image, from `preview.get`. */
+    /** One file of a preview page, from `preview.get`. */
     suspend fun previewFile(delivery: String, path: String): Pair<String, ByteArray> {
         val r = rpc.call("preview.get", jsonOf("delivery" to delivery, "path" to path), 20_000)
         val bytes = Base64.getMimeDecoder().decode(r.string("base64").orEmpty())
@@ -411,14 +443,16 @@ class InstallResultReceiver : BroadcastReceiver() {
 
 /**
  * Serves `https://preview.mindmill/<delivery>/<path>` from the Mac with `preview.get`, query included (a backend
- * preview's "try a call" panel asks for `try?method=…&path=…&body=…`). Everything else loads normally.
+ * preview's "try a call" panel asks for `try?method=…&path=…&body=…`), at any depth, so a page's relative URLs (a
+ * slideshow's slides, its styles and fonts) load the same way. The Mac's mime type is used; when it gives none, or
+ * only a generic one, the file's extension decides. Everything else loads normally.
  */
 class PreviewWebViewClient(private val deliveries: Deliveries) : WebViewClient() {
     override fun shouldInterceptRequest(view: WebView?, request: WebResourceRequest?): WebResourceResponse? {
         val (delivery, path) = request?.url?.toString()?.let(::split) ?: return null
         return try {
             val (mime, bytes) = runBlocking { withTimeout(25_000) { deliveries.previewFile(delivery, path) } }
-            val base = mime.substringBefore(';').trim()
+            val base = mimeOf(mime, path)
             val charset = if (base.startsWith("text/") || base.contains("javascript") || base.contains("json")) "utf-8" else null
             WebResourceResponse(base, charset, 200, "OK", mapOf("Cache-Control" to "no-store"), ByteArrayInputStream(bytes))
         } catch (_: Exception) {
@@ -430,6 +464,21 @@ class PreviewWebViewClient(private val deliveries: Deliveries) : WebViewClient()
 
     companion object {
         const val PREVIEW_HOST = "preview.mindmill"
+
+        private val BY_EXTENSION = mapOf(
+            "html" to "text/html", "htm" to "text/html", "css" to "text/css", "js" to "text/javascript", "mjs" to "text/javascript",
+            "json" to "application/json", "png" to "image/png", "jpg" to "image/jpeg", "jpeg" to "image/jpeg",
+            "gif" to "image/gif", "webp" to "image/webp", "svg" to "image/svg+xml", "woff" to "font/woff", "woff2" to "font/woff2",
+            "ttf" to "font/ttf", "otf" to "font/otf", "ico" to "image/x-icon", "txt" to "text/plain",
+        )
+
+        /** The type to serve [path] as: the Mac's [mime] (without its parameters), unless it is missing or generic. */
+        fun mimeOf(mime: String?, path: String): String {
+            val given = mime?.substringBefore(';')?.trim()?.lowercase().orEmpty()
+            if (given.isNotEmpty() && given != "application/octet-stream") return given
+            val ext = path.substringBefore('?').substringAfterLast('/').substringAfterLast('.', "").lowercase()
+            return BY_EXTENSION[ext] ?: given.ifEmpty { "application/octet-stream" }
+        }
         fun url(delivery: String, path: String = "index.html") = "https://$PREVIEW_HOST/$delivery/$path"
 
         /** The delivery and the `preview.get` path of a preview URL, or null when it isn't one. */

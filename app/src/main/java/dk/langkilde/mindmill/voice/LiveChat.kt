@@ -46,6 +46,8 @@ class LiveChat(
     private val call: suspend (String, JsonObject) -> JsonObject,
     private val device: KeylessDevice,
     private val scope: CoroutineScope,
+    /** A session was just started here, so lists of sessions can show it. */
+    private val onCreated: () -> Unit = {},
 ) : DeviceEvents {
     private val _ui = MutableStateFlow(LiveUi())
     val ui: StateFlow<LiveUi> = _ui
@@ -57,11 +59,8 @@ class LiveChat(
     private val onChat: () -> Unit = { onChatChanged() }
     private val follower = ReplyFollower()
     private val sendLock = Mutex()
-    private var newSpace = "plan"
+    private var newSpec = NewSessionSpec("plan", assistant = false)
     private var newScope: String? = null
-    private var newAssistant = false
-    private var newAsk = false
-    private var newIncognito = false
     private var config = VoiceConfig()
     private var sendTimer: Job? = null
     private var confirmTimer: Job? = null
@@ -123,16 +122,10 @@ class LiveChat(
     /** Talks live in the session [id]. */
     fun startInSession(id: String) = begin(LiveUi(active = true, session = id))
 
-    /**
-     * Listens for the first thing to say, which starts a new session in [space] and [scopeId] (Plan's [assistant],
-     * from Ask Mindmill with [ask], kept nowhere with [incognito]).
-     */
-    fun startNew(space: String, scopeId: String?, assistant: Boolean, ask: Boolean = false, incognito: Boolean = false) {
-        newSpace = space
+    /** Listens for the first thing to say, which starts a new session as [spec] says, in [scopeId]. */
+    fun startNew(spec: NewSessionSpec, scopeId: String?) {
+        newSpec = spec
         newScope = scopeId
-        newAssistant = assistant
-        newAsk = ask
-        newIncognito = incognito
         begin(LiveUi(active = true, fromNew = true))
     }
 
@@ -279,11 +272,13 @@ class LiveChat(
     private suspend fun startSession(text: String) {
         if (!active) return
         val r = call("session.new", jsonOf(
-            "space" to newSpace, "scope" to newScope, "message" to text, "spoken" to true,
-            "assistant" to (if (newAssistant) true else null),
-            "ask" to (if (newAsk) true else null),
-            "incognito" to (if (newIncognito) true else null),
+            "space" to newSpec.space, "scope" to newScope, "message" to text, "spoken" to true,
+            "assistant" to (if (newSpec.assistant) true else null),
+            "ask" to (if (newSpec.ask) true else null),
+            "incognito" to (if (newSpec.incognito) true else null),
+            "factory" to newSpec.factory,
         ))
+        onCreated()
         val made = r.text("id") ?: throw IllegalStateException("The Mac didn't start a session.")
         if (!active) return
         _ui.update { it.copy(session = made) }

@@ -72,7 +72,8 @@ data class Sender(val name: String, val kind: String) {
  * One message of a session. [from] says who sent it when that wasn't the user or Claude, and [body] is the message
  * without the sender line older Macs start [text] with. [spoken] was said out loud. [local] is the phone's own (what
  * live chat said besides Claude's replies) and never reaches the Mac. A [pending] message is on its way; a [failed]
- * one didn't get there and can be sent again by its [key].
+ * one didn't get there and can be sent again by its [key]. [previews]: what the Mac made to show the options of a
+ * reply that asks the user to choose.
  */
 data class ChatItem(
     val role: String,
@@ -84,6 +85,7 @@ data class ChatItem(
     val local: Boolean = false,
     val failed: Boolean = false,
     val key: Long? = null,
+    val previews: ChatPreviews? = null,
 ) {
     companion object {
         fun parse(o: JsonObject): ChatItem {
@@ -97,7 +99,21 @@ data class ChatItem(
                 from = sent ?: line?.let { Sender.of(it.first) },
                 body = o.string("body") ?: line?.second ?: text,
                 spoken = o.bool("spoken") == true,
+                previews = ChatPreviews.parse(o.obj("previews")),
             )
+        }
+    }
+}
+
+/**
+ * Previews the Mac attached to a reply that asks the user to choose (`previews` on a `session.get` item): a slideshow
+ * served as the preview [id]'s `index.html` through `preview.get`, one slide per title.
+ */
+data class ChatPreviews(val id: String, val titles: List<String>) {
+    companion object {
+        fun parse(o: JsonObject?): ChatPreviews? {
+            val id = o.text("id")?.takeIf { it.isNotBlank() } ?: return null
+            return ChatPreviews(id, o.strings("titles").filter { it.isNotBlank() })
         }
     }
 }

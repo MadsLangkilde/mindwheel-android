@@ -34,6 +34,8 @@ object Brand {
     val Cream = Color(0xFFFBF1E8)
     val Night = Color(0xFF10141D)
     val Coral = Color(0xFFD9473A)
+    /** The badge on a place with things that are new or wait for the user ([AttentionBadge]), in light and dark. */
+    val Attention = Color(0xFFE65100)
 
     val Light = lightColorScheme(
         primary = Navy, onPrimary = Color.White,

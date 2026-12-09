@@ -20,8 +20,8 @@ enum class Mode(val id: String, val title: String) {
 }
 
 /**
- * One row of a mode's sidebar on the Mac. [count] is how many there are (shown quietly); [needsYou] how many wait
- * for the user (shown as a badge), 0 when none.
+ * One row of a mode's sidebar on the Mac. [count] is how many there are (a total, never shown on the phone);
+ * [needsYou] how many wait for the user, 0 when none ([DrawerModel.badge] says where that shows as a badge).
  */
 data class NavSection(
     val id: String,
@@ -51,6 +51,7 @@ data class NavSection(
             "myWork" -> "My Work"
             "factories" -> "Factories"
             "testing" -> "Testing"
+            "meetingNotes" -> "Meeting notes"
             else -> sectionTitle(id)
         }
     }
@@ -143,6 +144,7 @@ fun NavSection.screen(mode: Mode, kbSections: Collection<String> = emptyList()):
     "sessions" -> Screen.Sessions(mode.id)
     "backlog" -> Screen.Backlog
     "meetings" -> Screen.Meetings
+    "meetingNotes" -> Screen.MeetingNotes
     "discussions" -> Screen.Discussions
     "followups" -> Screen.Followups()
     "pullRequests", "prs" -> Screen.PullRequests
@@ -185,13 +187,39 @@ data class SessionGroup(val id: String, val title: String, val rows: List<Sessio
     val needsYou: Int get() = rows.count { it.session.needsYou }
 }
 
+/** A software factory in Build's session list, with the sessions started about it. */
+data class FactoryGroup(val factory: Factory, val rows: List<SessionRow>) {
+    val needsYou: Int get() = rows.count { it.session.needsYou }
+}
+
+/** The part of a mode's sessions a dashboard tile names; the tile's count and the list it opens use the same rule. */
+enum class SessionFilter(val id: String, val title: String, val empty: String) {
+    NEEDS_YOU("needsYou", "Need you", "Nothing needs you right now."),
+    WORKING("working", "Working now", "Nothing is working right now.");
+
+    /** Working now is the work: a question from Ask Mindmill that is answering doesn't count. */
+    fun matches(s: SessionInfo): Boolean = !s.archived && when (this) {
+        NEEDS_YOU -> s.needsYou
+        WORKING -> !s.ask && (s.busy || s.state == "working")
+    }
+
+    fun pick(all: List<SessionInfo>, space: Mode): List<SessionInfo> =
+        all.filter { (it.space == "build") == (space == Mode.BUILD) && matches(it) }
+
+    companion object {
+        fun of(id: String?): SessionFilter? = entries.firstOrNull { it.id == id }
+    }
+}
+
 data class GroupedSessions(
     val groups: List<SessionGroup>,
     val archived: List<SessionInfo>,
     /** Plan sessions not touched for two weeks, folded as on the Mac. */
     val older: List<SessionInfo> = emptyList(),
+    /** Build: the selected project's software factories, each with the sessions about it. */
+    val factories: List<FactoryGroup> = emptyList(),
 ) {
-    val isEmpty get() = groups.isEmpty() && archived.isEmpty() && older.isEmpty()
+    val isEmpty get() = groups.isEmpty() && archived.isEmpty() && older.isEmpty() && factories.isEmpty()
 }
 
 object SessionGroups {
@@ -244,17 +272,24 @@ object SessionGroups {
      * Build sessions by scope, in the order of the Mac's projects, then scopes it doesn't list, then those without
      * one. A helper goes under its lead when the Mac says which. Questions asked from Ask Mindmill go in their own
      * section after the scopes' sessions, never among them. The overview session (the overseer) stays out, except at
-     * the top while it needs the user: "Need you" counts it, so it must be findable.
+     * the top while it needs the user: "Need you" counts it, so it must be findable. A session started about one of
+     * [factories] goes under that factory instead of its scope; about another factory, in its scope.
      */
-    fun build(all: List<SessionInfo>, scopes: List<Pair<String, String>>): GroupedSessions {
+    fun build(all: List<SessionInfo>, scopes: List<Pair<String, String>>, factories: List<Factory> = emptyList()): GroupedSessions {
         val overview = all.filter { it.space == "build" && it.role == "overseer" && !it.archived && it.needsYou }
         val build = all.filter { it.space == "build" && it.role != "overseer" }.sortedByDescending { it.updated }
         val live = build.filter { !it.archived }
         val ids = live.map { it.id }.toSet()
         val leading = live.filter { it.lead == null || it.lead !in ids }
         val members = live.filter { it.lead != null && it.lead in ids }.groupBy { it.lead }
-        val top = leading.filter { !it.ask }
-        val asks = leading.filter { it.ask }
+        val factoryIds = factories.map { it.id }.toSet()
+        val (aboutFactory, rest) = leading.partition { it.aboutFactoryId in factoryIds }
+        val top = rest.filter { !it.ask }
+        val asks = rest.filter { it.ask }
+        fun withHelpers(list: List<SessionInfo>, indent: Int) =
+            list.flatMap { s -> listOf(SessionRow(s, indent)) + members[s.id].orEmpty().map { SessionRow(it, indent + 1) } }
+        val byFactory = aboutFactory.groupBy { it.aboutFactoryId }
+        val factoryGroups = factories.map { f -> FactoryGroup(f, withHelpers(byFactory[f.id].orEmpty(), 1)) }
         val order = scopes.map { it.first }
         val titles = scopes.toMap()
         val buckets = linkedMapOf<String?, MutableList<SessionInfo>>()
@@ -262,14 +297,35 @@ object SessionGroups {
         buckets[null] = mutableListOf()
         top.forEach { s -> buckets.getValue(s.scope?.takeIf(String::isNotBlank)).add(s) }
         val first = if (overview.isEmpty()) emptyList() else listOf(SessionGroup("overview", "Overview", overview.map { SessionRow(it) }))
-        fun rows(list: List<SessionInfo>) = list.flatMap { s -> listOf(SessionRow(s)) + members[s.id].orEmpty().map { SessionRow(it, indent = 1) } }
         val groups = first + buckets.filterValues { it.isNotEmpty() }.map { (scope, list) ->
-            SessionGroup(scope ?: "-", scope?.let { titles[it] ?: it } ?: "No project", rows(list))
+            SessionGroup(
+                scope ?: "-",
+                scope?.let { titles[it] ?: it } ?: "No project",
+                withHelpers(list, 0),
+            )
         }
         val questions = if (asks.isEmpty()) emptyList() else listOf(
-            SessionGroup(QUESTIONS, asks.firstNotNullOfOrNull { it.kindTitle?.takeIf(String::isNotBlank) } ?: "Questions", rows(asks)),
+            SessionGroup(QUESTIONS, asks.firstNotNullOfOrNull { it.kindTitle?.takeIf(String::isNotBlank) } ?: "Questions", withHelpers(asks, 0)),
         )
-        return GroupedSessions(groups + questions, build.filter { it.archived })
+        return GroupedSessions(groups + questions, build.filter { it.archived }, factories = factoryGroups)
+    }
+
+    /**
+     * Only the sessions of [space] that [filter] picks, as a dashboard tile counts them: the overview session first
+     * when it is one of them, then by scope as [build] groups them, helpers under their lead. Nothing is folded away
+     * or moved under a factory, so every session the tile counts is listed.
+     */
+    fun filtered(all: List<SessionInfo>, filter: SessionFilter, space: Mode, scopes: List<Pair<String, String>>): GroupedSessions {
+        val picked = filter.pick(all, space)
+        if (space == Mode.PLAN) {
+            val p = plan(picked)
+            val older = if (p.older.isEmpty()) emptyList() else listOf(SessionGroup("older", "Older", p.older.map { SessionRow(it) }))
+            return GroupedSessions(p.groups + older, emptyList())
+        }
+        val overview = picked.filter { it.role == "overseer" }
+        val rest = build(picked.filter { it.role != "overseer" }, scopes)
+        val first = if (overview.isEmpty()) emptyList() else listOf(SessionGroup("overview", "Overview", overview.map { SessionRow(it) }))
+        return GroupedSessions(first + rest.groups, emptyList())
     }
 
     /** Build's section for what was asked from Ask Mindmill; an id no scope has. */

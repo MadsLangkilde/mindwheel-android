@@ -91,28 +91,31 @@ private data class Stat(val label: String, val count: Int, val icon: ImageVector
 @Composable
 fun HomeScreen(nav: Nav) {
     val app = LocalApp.current
-    val cards by app.reviewCards.collectAsState()
     val (state, retry) = rememberLoad(rememberCurrentScope()) { app.runAction("overview", jsonOf("scope" to app.currentScope)) }
     val (meetings, retryMeetings) = rememberLoad(rememberCurrentScope()) {
         runCatching { app.runAction("calendar.upcoming", jsonOf("days" to 1)) }.getOrNull()?.takeIf { it.ok }
     }
     val (sessions, retrySessions) = rememberSessions()
+    val (pending, retryPending) = rememberPendingFacts()
     val outcome = state.value
     val d = outcome?.data
     fun count(k: String) = d?.int(k) ?: 0
     val stats = buildList {
-        if (count("proposedFacts") > 0) add(Stat("Proposed facts", count("proposedFacts"), Icons.Default.Lightbulb, Status.NEEDS_YOU, Screen.Facts(proposed = true)))
+        when (pending.value?.supported) {
+            true -> pending.value?.entries?.size?.takeIf { it > 0 }?.let { add(factsToApprove(it)) }
+            false -> if (count("proposedFacts") > 0) add(Stat("Proposed facts", count("proposedFacts"), Icons.Default.Lightbulb, Status.NEEDS_YOU, Screen.Facts(proposed = true)))
+            null -> Unit
+        }
         if (count("followupsMine") > 0) add(Stat("Follow-ups on you", count("followupsMine"), Icons.Default.Checklist, Status.NEEDS_YOU, Screen.Followups("mine")))
         if (count("workItems") > 0) add(Stat("Your work items", count("workItems"), Icons.AutoMirrored.Filled.List, Status.NEEDS_YOU, Screen.Backlog))
-        if (count("factoryQuestions") > 0) add(Stat("Factory questions", count("factoryQuestions"), Icons.Default.QuestionAnswer, Status.NEEDS_YOU, Screen.Factories))
-        if (cards.isNotEmpty()) add(Stat("Ready for review", cards.size, Icons.Default.Science, Status.NEEDS_YOU, Screen.Test))
+        if (count("factoryQuestions") > 0) add(Stat("Factory questions", count("factoryQuestions"), Icons.Default.QuestionAnswer, Status.NEEDS_YOU, Screen.FactoriesOnly("questions")))
         if (count("followupsWaiting") > 0) add(Stat("Waiting on others", count("followupsWaiting"), Icons.Default.HourglassTop, Status.IDLE, Screen.Followups("waiting")))
-        if (count("factoriesRunning") > 0) add(Stat("Factories running", count("factoriesRunning"), Icons.Default.PrecisionManufacturing, Status.RUNNING, Screen.Factories))
+        if (count("factoriesRunning") > 0) add(Stat("Factories running", count("factoriesRunning"), Icons.Default.PrecisionManufacturing, Status.RUNNING, Screen.FactoriesOnly("running")))
     }
     val waiting = d?.objects("sessionsWaiting")?.map(SessionInfo::parse).orEmpty()
     val running = sessions.value.orEmpty().filter { !it.archived && (it.busy || it.state == "working") }
 
-    RefreshList(state.refreshing || sessions.refreshing, { retry(); retryMeetings(); retrySessions() }) {
+    RefreshList(state.refreshing || sessions.refreshing, { retry(); retryMeetings(); retrySessions(); retryPending() }) {
         item(key = "hero") {
             Greeting(
                 outcome?.takeIf { it.status != ActionOutcome.Status.FAILED && stats.isEmpty() }?.speech,
@@ -161,10 +164,12 @@ fun MyWorkScreen(nav: Nav) {
         app.call("tracker.items", jsonOf("scope" to app.currentScope, "mine" to true)).objects("items").map(WorkItem::parse)
     }
     val (reviews, retryReviews) = rememberLoad { (app.readAction("prs.reviews") { null } as? kotlinx.serialization.json.JsonObject)?.objects("reviews").orEmpty() }
-    val build = sessions.value.orEmpty().filter { it.space == "build" && !it.archived }
-    val waiting = build.filter { it.needsYou }
-    val running = build.filter { !it.ask && (it.busy || it.state == "working") }
-    RefreshList(sessions.refreshing || work.refreshing, { retrySessions(); retryWork(); retryReviews() }) {
+    val (pending, retryPending) = rememberPendingFacts()
+    val all = SessionGroups.withOverrides(sessions.value.orEmpty(), SessionArchive.overrides).filter { it.id !in SessionArchive.gone }
+    val waiting = SessionFilter.NEEDS_YOU.pick(all, Mode.BUILD)
+    val running = SessionFilter.WORKING.pick(all, Mode.BUILD)
+    val toApprove = pending.value?.takeIf { it.supported }?.entries?.size ?: 0
+    RefreshList(sessions.refreshing || work.refreshing, { retrySessions(); retryWork(); retryReviews(); retryPending() }) {
         item(key = "hero") {
             val loaded = sessions.value != null
             Greeting(
@@ -172,7 +177,7 @@ fun MyWorkScreen(nav: Nav) {
                     when (waiting.size) { 0 -> "No Build session waits for you"; 1 -> "1 session waits for you"; else -> "${waiting.size} sessions wait for you" },
                     when (running.size) { 0 -> "none is working"; 1 -> "1 is working"; else -> "${running.size} are working" },
                 ).joinToString(", ") + ".",
-                waiting.size,
+                waiting.size + toApprove,
             )
         }
         item(key = "quick") {
@@ -188,9 +193,12 @@ fun MyWorkScreen(nav: Nav) {
         item(key = "stats") {
             if (sessions.value != null) {
                 StatGrid(
-                    listOf(
-                        Stat("Need you", waiting.size, Icons.AutoMirrored.Filled.Chat, if (waiting.isEmpty()) Status.IDLE else Status.NEEDS_YOU, Screen.Sessions(Mode.BUILD.id)),
-                        Stat("Working now", running.size, Icons.Default.PrecisionManufacturing, if (running.isEmpty()) Status.IDLE else Status.RUNNING, Screen.Sessions(Mode.BUILD.id)),
+                    listOfNotNull(
+                        Stat("Need you", waiting.size, Icons.AutoMirrored.Filled.Chat, if (waiting.isEmpty()) Status.IDLE else Status.NEEDS_YOU,
+                            Screen.Sessions(Mode.BUILD.id, SessionFilter.NEEDS_YOU.id)),
+                        factsToApprove(toApprove).takeIf { toApprove > 0 },
+                        Stat("Working now", running.size, Icons.Default.PrecisionManufacturing, if (running.isEmpty()) Status.IDLE else Status.RUNNING,
+                            Screen.Sessions(Mode.BUILD.id, SessionFilter.WORKING.id)),
                         Stat("Your work items", work.value?.size ?: 0, Icons.AutoMirrored.Filled.List, Status.IDLE, Screen.Backlog),
                         Stat("To review", reviews.value?.size ?: 0, Icons.AutoMirrored.Filled.MergeType,
                             if (reviews.value.isNullOrEmpty()) Status.IDLE else Status.NEEDS_YOU, Screen.PullRequests),
@@ -223,6 +231,8 @@ fun MyWorkScreen(nav: Nav) {
         }
     }
 }
+
+private fun factsToApprove(n: Int) = Stat("Facts to approve", n, Icons.Default.Lightbulb, Status.NEEDS_YOU, Screen.FactsToApprove)
 
 /** Every session, reloaded when one changes. */
 @Composable
@@ -431,11 +441,3 @@ private fun LazyListScope.meetingsToday(data: JsonObject, nav: Nav) {
         }
     }
 }
-
-@Composable
-fun CountBadge(n: Int) {
-    Surface(color = MaterialTheme.colorScheme.secondaryContainer, contentColor = MaterialTheme.colorScheme.onSecondaryContainer, shape = CircleShape) {
-        Text("$n", style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp))
-    }
-}
-

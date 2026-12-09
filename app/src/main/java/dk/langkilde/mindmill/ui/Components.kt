@@ -10,6 +10,7 @@ import androidx.compose.ui.layout.layout
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.Inbox
@@ -369,6 +370,21 @@ fun ListRow(
 fun IconBadge(icon: ImageVector, container: Color = MaterialTheme.colorScheme.secondaryContainer, content: Color = MaterialTheme.colorScheme.onSecondaryContainer, size: Dp = 40.dp) {
     Box(Modifier.size(size).background(container, CircleShape), contentAlignment = Alignment.Center) {
         Icon(icon, contentDescription = null, tint = content, modifier = Modifier.size(size * 0.5f))
+    }
+}
+
+/**
+ * How many things in a place are new or wait for the user: white on orange, a circle that grows into a pill, 99+ at
+ * most. Nothing for 0. Only for those counts: a plain total gets no number at all.
+ */
+@Composable
+fun AttentionBadge(n: Int, modifier: Modifier = Modifier) {
+    if (n <= 0) return
+    Box(
+        modifier.heightIn(min = 20.dp).widthIn(min = 20.dp).background(Brand.Attention, CircleShape).padding(horizontal = 6.dp, vertical = 1.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(DrawerModel.badgeText(n), color = Color.White, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, maxLines = 1)
     }
 }
 

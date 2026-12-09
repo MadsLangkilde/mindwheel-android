@@ -342,7 +342,7 @@ fun GuestMindmillScreen(nav: Nav, id: String) {
                 ListRow(f.name, subtitle = "${factoryStatusTitle(f.status)} · you: ${f.role}",
                     onClick = { nav.go(Screen.GuestFactory(id, f.id, f.name)) },
                     leading = { IconBadge(sectionIcon("factories"), size = 36.dp) },
-                    trailing = { if (f.questions.isNotEmpty() && f.may(FactoryPermission.ANSWER)) StatusChip("${f.questions.size}", Status.NEEDS_YOU) })
+                    trailing = { if (f.may(FactoryPermission.ANSWER)) AttentionBadge(f.questions.size) })
             }
         }
     }
@@ -369,10 +369,12 @@ fun GuestFactoryScreen(nav: Nav, mindmill: String, factoryId: String) {
         if (!f.may(FactoryPermission.VIEW)) null
         else c.run("factory.board", jsonOf("factory" to factoryId)).let { FactoryBoard.parse(it.data) }
     }
+    var pending by remember(factoryId) { mutableStateOf<String?>(null) }
     fun run(action: String, params: kotlinx.serialization.json.JsonObject) {
         problem = null
+        if (action in FACTORY_CONTROLS) pending = action
         scope.launch {
-            try { c.run(action, params); app.done("Done.") } catch (e: Exception) { problem = e.userMessage() }
+            try { c.run(action, params); app.done("Done.") } catch (e: Exception) { problem = e.userMessage() } finally { pending = null }
             reload()
         }
     }
@@ -383,14 +385,7 @@ fun GuestFactoryScreen(nav: Nav, mindmill: String, factoryId: String) {
             style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 8.dp))
         StatusChip(factoryStatusTitle(f.status), if (f.running) Status.RUNNING else Status.IDLE, Modifier.padding(top = 8.dp))
         if (f.may(FactoryPermission.CONTROL)) {
-            ChipFlow(Modifier.padding(top = 8.dp)) {
-                when (f.status) {
-                    "running" -> { OutlinedButton(onClick = { run("factory.pause", key) }) { Text("Pause") }; OutlinedButton(onClick = { run("factory.stop", key) }) { Text("Stop") } }
-                    "paused" -> { Button(onClick = { run("factory.resume", key) }) { Text("Resume") }; OutlinedButton(onClick = { run("factory.stop", key) }) { Text("Stop") } }
-                    "windingDown" -> Unit
-                    else -> Button(onClick = { run("factory.start", key) }) { Text("Start") }
-                }
-            }
+            FactoryControls(f.status, pending, { a -> run(a, key) }, Modifier.padding(top = 8.dp))
         }
         problem?.let { Text(it, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(top = 6.dp)) }
         if (f.questions.isNotEmpty()) {

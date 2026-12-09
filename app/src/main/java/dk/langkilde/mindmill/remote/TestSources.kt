@@ -30,12 +30,22 @@ data class BuildSource(val id: String, val title: String, val branch: String? = 
 
 /**
  * What `test.sources` answers: the branch this Mac's own copy is on, and the sessions whose version can be built
- * instead. [supported] is false for a Mac older than it, which only builds its own copy.
+ * instead. [supported] is false for a Mac older than it, which only builds its own copy. [localTitle] is how the Mac
+ * names what it builds without a session ("Latest main": it fetches the newest commit of the default branch first,
+ * [localLatest]); a Mac older than that names nothing, and the phone says "the project's own copy".
  */
-data class TestSources(val localBranch: String?, val sessions: List<BuildSource>, val supported: Boolean = true) {
-    val localLabel: String get() = LOCAL + (localBranch?.let { " (${BuildSource.shorten(it, 30)})" } ?: "")
-    val localFullLabel: String get() = LOCAL + (localBranch?.let { ", on $it" } ?: "")
-    val isLocalShortened: Boolean get() = localBranch != null && BuildSource.shorten(localBranch, 30) != localBranch
+data class TestSources(
+    val localBranch: String?,
+    val sessions: List<BuildSource>,
+    val supported: Boolean = true,
+    val localTitle: String? = null,
+    val localLatest: Boolean = false,
+) {
+    val localLabel: String get() = localTitle?.let { BuildSource.shorten(it, 40) }
+        ?: (LOCAL + (localBranch?.let { " (${BuildSource.shorten(it, 30)})" } ?: ""))
+    val localFullLabel: String get() = localTitle ?: (LOCAL + (localBranch?.let { ", on $it" } ?: ""))
+    val isLocalShortened: Boolean get() = localTitle?.let { BuildSource.shorten(it, 40) != it }
+        ?: (localBranch != null && BuildSource.shorten(localBranch, 30) != localBranch)
 
     fun find(id: String?): BuildSource? = sessions.firstOrNull { it.id == id }
 
@@ -43,8 +53,13 @@ data class TestSources(val localBranch: String?, val sessions: List<BuildSource>
         const val LOCAL = "The project's own copy"
         val MISSING = TestSources(null, emptyList(), supported = false)
 
-        fun parse(o: JsonObject): TestSources =
-            TestSources(o.obj("local").string("branch")?.takeIf { it.isNotBlank() }, o.objects("sessions").mapNotNull(BuildSource::parse))
+        fun parse(o: JsonObject): TestSources {
+            val local = o.obj("local")
+            return TestSources(
+                local.string("branch")?.takeIf { it.isNotBlank() }, o.objects("sessions").mapNotNull(BuildSource::parse),
+                localTitle = local.string("title")?.trim()?.takeIf { it.isNotEmpty() }, localLatest = local.bool("latest") == true,
+            )
+        }
 
         /** `test.sources` for [scope], or [MISSING] from a Mac older than it. */
         suspend fun load(scope: String?, call: suspend (method: String, params: JsonObject) -> JsonObject): TestSources = try {

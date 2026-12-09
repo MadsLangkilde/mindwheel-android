@@ -17,6 +17,8 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.FolderSpecial
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
@@ -156,6 +158,7 @@ fun ProjectEditorScreen(nav: Nav, id: String?) {
     var saveError by remember { mutableStateOf<String?>(null) }
     var showLocal by remember { mutableStateOf(false) }
     var picking by remember { mutableStateOf(false) }
+    var cloning by remember { mutableStateOf(false) }
     var confirmDeletes by remember { mutableStateOf<List<ProjectScope>>(emptyList()) }
     val (instancesState, _) = rememberLoad(id) {
         if (id != null) null else try { app.instances() } catch (_: RemoteException) { null }
@@ -269,7 +272,10 @@ fun ProjectEditorScreen(nav: Nav, id: String?) {
                     )
                 }
             }
-            OutlinedButton(onClick = { picking = true }, modifier = Modifier.padding(top = 10.dp)) { Text("Add a location") }
+            ChipFlow(Modifier.padding(top = 10.dp)) {
+                OutlinedButton(onClick = { picking = true }) { Text("Choose a folder on the Mac") }
+                OutlinedButton(onClick = { cloning = true }) { Text("Clone from Git") }
+            }
         }
 
         SectionCard("Scopes") {
@@ -310,6 +316,12 @@ fun ProjectEditorScreen(nav: Nav, id: String?) {
         FolderPickerDialog(
             onPick = { path, repository -> draft = draft?.addLocation(path, repository = repository); picking = false },
             onDismiss = { picking = false },
+        )
+    }
+    if (cloning) {
+        CloneDialog(
+            onCloned = { f -> draft = draft?.addLocation(f.path, repository = true); cloning = false },
+            onDismiss = { cloning = false },
         )
     }
     if (confirmDeletes.isNotEmpty()) {
@@ -385,6 +397,95 @@ private fun ScopeEditor(d: ProjectDraft, s: ProjectScope, cfg: ProjectsConfig, s
                 Choice(label, r.id in s.related) { set(d.toggleRelated(s.key, r.id)) }
             }
         }
+    }
+}
+
+/**
+ * Clones a git repository on the Mac into a folder picked there (`folders.clone`), for a new location. Git never asks
+ * for a password; the Mac's `bad_params` message shows as it is.
+ */
+@Composable
+private fun CloneDialog(onCloned: (FolderListing.Folder) -> Unit, onDismiss: () -> Unit) {
+    val app = LocalApp.current
+    val ui = rememberCoroutineScope()
+    var url by rememberSaveable { mutableStateOf("") }
+    var parent by rememberSaveable { mutableStateOf("~") }
+    var name by rememberSaveable { mutableStateOf("") }
+    var picking by remember { mutableStateOf(false) }
+    var running by remember { mutableStateOf(false) }
+    var problem by remember { mutableStateOf<String?>(null) }
+    var signIn by remember { mutableStateOf(false) }
+    var username by rememberSaveable { mutableStateOf("") }
+    var token by remember { mutableStateOf("") }
+    val context = androidx.compose.ui.platform.LocalContext.current
+
+    fun clone() {
+        running = true
+        problem = null
+        ui.launch {
+            try {
+                val made = FolderListing.created(app.call("folders.clone", FolderListing.cloneParams(url, parent, name, username, token), 15 * 60_000L))
+                if (made != null) onCloned(made) else problem = "The Mac didn't say where it cloned it."
+            } catch (e: RemoteException) {
+                if (e.code == "sign_in") signIn = true
+                problem = if (e.code == ErrorCodes.BAD_PARAMS || e.code == "sign_in") e.message?.takeIf { it.isNotBlank() } ?: "The Mac couldn't clone it." else e.userMessage()
+            } catch (e: Exception) {
+                problem = e.userMessage()
+            } finally {
+                running = false
+            }
+        }
+    }
+
+    AlertDialog(
+        onDismissRequest = { if (!running) onDismiss() },
+        title = { Text("Clone from Git") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                OutlinedTextField(url, { url = it; problem = null }, label = { Text("Git URL") }, singleLine = true, enabled = !running,
+                    placeholder = { Text("https://github.com/owner/repo.git") }, modifier = Modifier.fillMaxWidth())
+                Text("Into", style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(top = 10.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(parent, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+                    TextButton(enabled = !running, onClick = { picking = true }) { Text("Change") }
+                }
+                OutlinedTextField(name, { name = it; problem = null }, label = { Text("Folder name") }, singleLine = true, enabled = !running,
+                    placeholder = { Text(FolderListing.cloneName(url) ?: "named after the repository") }, modifier = Modifier.fillMaxWidth())
+                problem?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(top = 6.dp)) }
+                if (signIn) {
+                    Text("Sign in with an access token. Git on the Mac keeps it for later pulls. Signing the GitHub or Azure CLI in on the Mac works too.",
+                        style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 8.dp))
+                    OutlinedTextField(username, { username = it }, label = { Text("User name") }, singleLine = true, enabled = !running,
+                        modifier = Modifier.fillMaxWidth().padding(top = 4.dp))
+                    OutlinedTextField(token, { token = it }, label = { Text("Access token or password") }, singleLine = true, enabled = !running,
+                        visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(), modifier = Modifier.fillMaxWidth())
+                    FolderListing.tokenPage(url)?.let { page ->
+                        TextButton(onClick = { runCatching { context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(page))) } }) {
+                            Text("Make a token")
+                        }
+                    }
+                }
+                if (running) {
+                    Text("Cloning on ${app.connection.pairedMacName ?: "the Mac"}…", style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 8.dp))
+                    LinearProgressIndicator(Modifier.fillMaxWidth().padding(top = 4.dp))
+                }
+                Text("The Mac clones it with git and adds the folder as a location, using its git sign-in or the GitHub or Azure CLI's.",
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 8.dp))
+            }
+        },
+        confirmButton = {
+            TextButton(enabled = !running && url.isNotBlank() && (!signIn || token.isNotBlank()), onClick = ::clone) {
+                Text(if (running) "Cloning…" else if (signIn) "Clone with token" else "Clone and add")
+            }
+        },
+        dismissButton = { TextButton(enabled = !running, onClick = onDismiss) { Text("Cancel") } },
+    )
+    if (picking) {
+        FolderPickerDialog(
+            onPick = { path, _ -> parent = path; picking = false },
+            onDismiss = { picking = false },
+            title = "Clone into",
+        )
     }
 }
 
