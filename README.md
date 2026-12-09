@@ -127,9 +127,18 @@ Manage projects… opens Projects.
   pages of the options, for the Mac) isn't shown as text; when the Mac attaches the previews to the reply
   (`previews{id, titles}` on a `session.get` item), a card under it says "Review n options" with their titles and
   opens them as one slideshow in the in-app web view (`preview.get`, `index.html` and the slides it links to; pinch
-  to zoom). That goes for every reply with `previews`, whether or not it has choices, older ones too. A reply with a
-  previews block but no `previews` (the Mac's Mindmill is older) gets a card naming the options and saying they can
-  be viewed here once Mindmill on the Mac is updated (`ReplyParts.previewsOf`, tested). A session that put a question to the overview session (`asks{question, options}`) shows it in a card
+  to zoom). That goes for every reply with `previews`, whether or not it has choices, older ones too. Without
+  `previews` (an older Mac, or a reply that only links), the phone previews what the reply links to itself: Markdown
+  links and images, `<…>` and bare http(s) URLs, each titled by its text (or a label before it, else the file or
+  site name) and taken as a picture, a video or a page (`ReplyLinks`, tested). A "Preview n links" card under the
+  reply lists them and opens an in-app slideshow (Preview screen): swipe or use the arrows, pictures pinch and
+  double-tap to zoom and pan, videos play, pages open in a web view with a loading bar and, when one fails, why and
+  "Open in browser"; the bar on top has the title, n/N and Open in browser. A slide that shows one of the reply's
+  options (an option's name in its title or file name) says which, and while the reply waits for an answer offers
+  "Choose <option>", sent like the reply's own buttons. Tapping a link in a reply opens the viewer on its slide.
+  Files the reply names on the Mac (`/Users/…/x.png`, `~/…/x.html`, or a previews block's paths) are listed in the
+  same card as "On the Mac: <file>", with a note that they can be viewed here once Mindmill on the Mac is updated
+  (`ReplyParts.previewsOf`, tested). A session that put a question to the overview session (`asks{question, options}`) shows it in a card
   above the message box: an option's button, or anything typed, answers it (`session.send`); the card goes once the
   Mac no longer lists the question. When Claude was refused a tool, a card says
   what and offers **Allow for this session** (`session.allow`). The session's ⋮ menu archives it or shows it on the

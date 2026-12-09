@@ -71,6 +71,8 @@ sealed interface Screen {
     @Serializable data class MeetingDetail(val id: String, val title: String) : Screen
     @Serializable data object LiveMeeting : Screen
     @Serializable data class Web(val title: String, val url: String, val preview: Boolean) : Screen
+    /** What a reply in [session] links to, as slides; the reply is the one whose text hashes to [reply]. */
+    @Serializable data class LinkViewer(val session: String, val reply: Int, val start: Int = 0) : Screen
     /** What building and testing [delivery] printed (`test.log`). */
     @Serializable data class BuildLog(val delivery: String, val title: String) : Screen
     /** What the session's AI can use: skills, plugins and tools (MCP servers). */

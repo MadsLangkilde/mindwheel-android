@@ -8,8 +8,12 @@ sealed interface ReplyPreviews {
     /** The Mac made a slideshow of them: open it in the preview web view. */
     data class Slideshow(val previews: ChatPreviews) : ReplyPreviews
 
-    /** The reply has a ```previews block but the Mac sent no `previews`: its Mindmill is too old to serve them. */
-    data class MacTooOld(val titles: List<String>) : ReplyPreviews
+    /**
+     * The Mac sent no `previews`, so the phone shows what the reply links to itself ([links], in its own viewer) and
+     * names the [files] on the Mac it can't fetch. [macTooOld]: the reply has a ```previews block, so the Mac's
+     * Mindmill is too old to serve them.
+     */
+    data class Links(val links: List<ReplyLink>, val files: List<MacFile>, val macTooOld: Boolean) : ReplyPreviews
 }
 
 /** A Claude reply cut into what the phone draws differently: Markdown text, and the options to answer with. */
@@ -64,15 +68,18 @@ object ReplyParts {
 
     /**
      * What a reply shows of the things it asks the user to look at: the Mac's slideshow when the item carries
-     * `previews` (whether or not the reply also has choices, and on older replies too); when the text has a
-     * ```previews block but the item has no `previews`, the Mac's Mindmill is older than the phone, so a note in its
-     * place says so. Null for everything else.
+     * `previews` (whether or not the reply also has choices, and on older replies too); without it, the links the
+     * reply has, for the phone's own viewer, and the files on the Mac it names, which a Mac with previews would serve
+     * (a ```previews block without `previews` says the Mac's Mindmill is older than the phone). Null for everything
+     * else.
      */
     fun previewsOf(item: ChatItem): ReplyPreviews? {
         if (item.role != "assistant") return null
         item.previews?.let { return ReplyPreviews.Slideshow(it) }
-        val titles = previewBlocks(item.text) ?: return null
-        return ReplyPreviews.MacTooOld(titles)
+        val found = ReplyLinks.of(item.text)
+        val block = previewBlocks(item.text) != null
+        if (found.isEmpty && !block) return null
+        return ReplyPreviews.Links(found.links, found.files, macTooOld = block)
     }
 
     /** The titles in a reply's ```previews blocks (`Title | path`, or a bare path titled by its file name); null without one. */

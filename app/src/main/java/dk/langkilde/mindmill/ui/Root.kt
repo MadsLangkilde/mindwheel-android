@@ -526,6 +526,7 @@ fun Screen.title(): String = when (this) {
     is Screen.MeetingDetail -> "Meeting"
     Screen.LiveMeeting -> "Meeting on this phone"
     is Screen.Web -> title
+    is Screen.LinkViewer -> "Preview"
     is Screen.BuildLog -> "Build log"
     is Screen.SkillsTools -> "Skills and tools"
     is Screen.SkillEditor -> name ?: "New skill"
@@ -935,6 +936,7 @@ private fun ScreenContent(nav: Nav, screen: Screen) {
         is Screen.MeetingDetail -> MeetingDetailScreen(nav, s.id, s.title)
         Screen.LiveMeeting -> LiveMeetingScreen(nav)
         is Screen.Web -> WebScreen(s.title, s.url, s.preview)
+        is Screen.LinkViewer -> LinkViewerScreen(nav, s.session, s.reply, s.start)
         is Screen.BuildLog -> BuildLogScreen(s.delivery, s.title)
         is Screen.SkillsTools -> SkillsToolsScreen(nav, s.tab)
         is Screen.SkillEditor -> SkillEditorScreen(nav, s.name, s.location, s.scope)

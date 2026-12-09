@@ -86,6 +86,10 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.LinkAnnotation
+import androidx.compose.ui.text.TextLinkStyles
+import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.withLink
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.SpanStyle
@@ -103,6 +107,7 @@ import dk.langkilde.mindmill.remote.ChatRows
 import dk.langkilde.mindmill.remote.ChoiceOption
 import dk.langkilde.mindmill.remote.ConnectionState
 import dk.langkilde.mindmill.remote.ReplyPart
+import dk.langkilde.mindmill.remote.ReplyLinks
 import dk.langkilde.mindmill.remote.ReplyParts
 import dk.langkilde.mindmill.remote.ReplyPreviews
 import dk.langkilde.mindmill.remote.SkillInfo
@@ -502,6 +507,7 @@ fun ChatPane(
     var giveBack by remember(id) { mutableStateOf<String?>(null) }
     val listState = rememberLazyListState()
     var answered by remember(id) { mutableStateOf<SessionAsk?>(null) }
+    val openOutside = rememberBrowserOpener()
 
     fun send(text: String) {
         val asked = log.session?.let(SessionInfo::parse)?.asks
@@ -589,12 +595,16 @@ fun ChatPane(
                             item.local -> PhoneNote(item.text)
                             item.from != null -> SenderMessage(item)
                             item.role == "assistant" -> Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                AssistantMessage(item.text, if (row.index == active && !locked) ::send else null)
-                                when (val p = ReplyParts.previewsOf(item)) {
+                                val showLinks: (Int) -> Unit = { start -> openScreen(Screen.LinkViewer(id, item.text.hashCode(), start)) }
+                                AssistantMessage(item.text, if (row.index == active && !locked) ::send else null, onLink = { url ->
+                                    val at = ReplyLinks.of(item.text).links.indexOfFirst { it.url == url }
+                                    if (at >= 0) showLinks(at) else openOutside(url)
+                                })
+                                when (val p = remember(item) { ReplyParts.previewsOf(item) }) {
                                     is ReplyPreviews.Slideshow -> PreviewsCard(p.previews) {
                                         openScreen(Screen.Web("Options", PreviewWebViewClient.url(p.previews.id), preview = true))
                                     }
-                                    is ReplyPreviews.MacTooOld -> PreviewsNeedNewerMac(p.titles)
+                                    is ReplyPreviews.Links -> LinkPreviewsCard(p.links, p.files, onOpen = showLinks)
                                     null -> Unit
                                 }
                             }
@@ -694,33 +704,6 @@ private fun PreviewsCard(previews: ChatPreviews, onOpen: () -> Unit) {
                 Text(t, style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant, modifier = Modifier.padding(top = 2.dp))
             }
             FilledTonalButton(onClick = onOpen, modifier = Modifier.padding(top = 8.dp)) { Text("Look at them") }
-        }
-    }
-}
-
-/**
- * In place of [PreviewsCard] when the reply has options to look at but the Mac's Mindmill is too old to serve them:
- * what they are, and that they show here once the Mac is updated.
- */
-@Composable
-private fun PreviewsNeedNewerMac(titles: List<String>) {
-    val cs = MaterialTheme.colorScheme
-    Surface(color = cs.surfaceContainer, shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth().padding(end = 24.dp)) {
-        Column(Modifier.padding(12.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Default.Slideshow, contentDescription = null, tint = cs.onSurfaceVariant, modifier = Modifier.size(18.dp))
-                Text(
-                    if (titles.size == 1) "1 option to look at" else "${titles.size} options to look at",
-                    style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(start = 8.dp),
-                )
-            }
-            titles.forEach { t ->
-                Text(t, style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant, modifier = Modifier.padding(top = 2.dp))
-            }
-            Text(
-                "They can be viewed here once Mindmill on the Mac is updated.",
-                style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 6.dp),
-            )
         }
     }
 }
@@ -942,15 +925,16 @@ private const val FOLD_LINES = 14
  * session waits for the user); otherwise the options are listed as plain text.
  */
 @Composable
-private fun AssistantMessage(text: String, onChoose: ((String) -> Unit)?) {
+private fun AssistantMessage(text: String, onChoose: ((String) -> Unit)?, onLink: ((String) -> Unit)? = null) {
     val parts = remember(text) { ReplyParts.parse(text) }
     val trailing = remember(text) { ReplyParts.trailing(text) }
+    val linkColor = MaterialTheme.colorScheme.primary
     Box(Modifier.fillMaxWidth(), contentAlignment = BiasAlignment(-1f, 0f)) {
         Surface(color = MaterialTheme.colorScheme.surfaceContainerHigh, shape = RoundedCornerShape(14.dp), modifier = Modifier.padding(end = 24.dp)) {
             Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 parts.forEach { part ->
                     when (part) {
-                        is ReplyPart.Text -> SelectionContainer { Text(markdownish(part.markdown), style = MaterialTheme.typography.bodyMedium) }
+                        is ReplyPart.Text -> SelectionContainer { Text(markdownish(part.markdown, onLink, linkColor), style = MaterialTheme.typography.bodyMedium) }
                         is ReplyPart.Choices -> if (onChoose != null && part == trailing) ChoiceButtons(part, onChoose) else ChoiceList(part)
                     }
                 }
@@ -1048,8 +1032,11 @@ fun ChatBubble(role: String, text: String, pending: Boolean = false, label: Stri
     }
 }
 
-/** Basic Markdown for chat: headings, **bold**, `code`, and bullets; the rest stays plain text. */
-fun markdownish(text: String): AnnotatedString = buildAnnotatedString {
+/**
+ * Basic Markdown for chat: headings, **bold**, `code`, and bullets; the rest stays plain text. With [onLink], links
+ * (Markdown links and images, `<…>` and bare http(s) URLs) show as their text in [linkColor] and call it when tapped.
+ */
+fun markdownish(text: String, onLink: ((String) -> Unit)? = null, linkColor: Color = Color.Unspecified): AnnotatedString = buildAnnotatedString {
     val lines = text.lines()
     var inCode = false
     lines.forEachIndexed { i, raw ->
@@ -1063,25 +1050,57 @@ fun markdownish(text: String): AnnotatedString = buildAnnotatedString {
             var line = raw
             val heading = Regex("^#{1,6}\\s+").find(line)
             if (heading != null) {
-                withStyle(SpanStyle(fontWeight = FontWeight.Bold)) { inline(line.removeRange(heading.range)) }
+                withStyle(SpanStyle(fontWeight = FontWeight.Bold)) { inline(line.removeRange(heading.range), onLink, linkColor) }
             } else {
                 Regex("^(\\s*)[-*]\\s+").find(line)?.let { m -> line = m.groupValues[1] + "• " + line.substring(m.range.last + 1) }
-                inline(line)
+                inline(line, onLink, linkColor)
             }
         }
         if (i < lines.lastIndex) append('\n')
     }
 }
 
-private fun AnnotatedString.Builder.inline(s: String) {
-    val pattern = Regex("\\*\\*(.+?)\\*\\*|`([^`]+)`")
+private val inlineLinks = Regex(
+    "(!?)\\[([^\\]]*)\\]\\(\\s*<?([^)\\s>]+)>?(?:\\s+\"[^\"]*\")?\\s*\\)|\\*\\*(.+?)\\*\\*|`([^`]+)`|<(https?://[^>\\s]+)>|(https?://[^\\s<>\"'`\\[\\]{}|\\\\^]+)",
+    RegexOption.IGNORE_CASE,
+)
+
+private fun AnnotatedString.Builder.inline(s: String, onLink: ((String) -> Unit)? = null, linkColor: Color = Color.Unspecified) {
+    val pattern = if (onLink == null) Regex("\\*\\*(.+?)\\*\\*|`([^`]+)`") else inlineLinks
+    fun link(url: String, shown: String, code: Boolean = false) {
+        val style = SpanStyle(color = linkColor, textDecoration = TextDecoration.Underline, fontFamily = if (code) FontFamily.Monospace else null)
+        withLink(LinkAnnotation.Clickable(url, TextLinkStyles(style)) { onLink?.invoke(url) }) { append(shown) }
+    }
     var at = 0
     for (m in pattern.findAll(s)) {
+        if (m.range.first < at) continue
         append(s.substring(at, m.range.first))
-        val bold = m.groups[1]?.value
-        if (bold != null) withStyle(SpanStyle(fontWeight = FontWeight.Bold)) { append(bold) }
-        else withStyle(SpanStyle(fontFamily = FontFamily.Monospace)) { append(m.groups[2]?.value.orEmpty()) }
         at = m.range.last + 1
+        val g = m.groupValues
+        if (onLink == null) {
+            if (m.groups[1] != null) withStyle(SpanStyle(fontWeight = FontWeight.Bold)) { append(g[1]) }
+            else withStyle(SpanStyle(fontFamily = FontFamily.Monospace)) { append(g[2]) }
+            continue
+        }
+        when {
+            m.groups[3] != null -> {
+                val url = g[3]
+                val shown = g[2].replace("**", "").replace("`", "").ifBlank { ReplyLinks.fallbackTitle(url) }
+                if (ReplyLinks.isWebUrl(url)) link(url, shown) else append(shown)
+            }
+            m.groups[4] != null -> withStyle(SpanStyle(fontWeight = FontWeight.Bold)) { inline(g[4], onLink, linkColor) }
+            m.groups[5] != null -> {
+                val code = g[5].trim()
+                if (ReplyLinks.isWebUrl(code) && code.none { it.isWhitespace() }) link(code, g[5], code = true)
+                else withStyle(SpanStyle(fontFamily = FontFamily.Monospace)) { append(g[5]) }
+            }
+            m.groups[6] != null -> link(g[6], g[6])
+            else -> {
+                val url = ReplyLinks.cleanUrl(g[7])
+                link(url, url)
+                at = m.range.first + url.length
+            }
+        }
     }
     append(s.substring(at))
 }

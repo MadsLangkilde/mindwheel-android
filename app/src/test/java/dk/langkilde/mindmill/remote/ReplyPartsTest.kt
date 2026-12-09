@@ -106,9 +106,26 @@ class ReplyPartsTest {
 
     @Test fun aPreviewsBlockWithoutTheMacsPreviewsSaysTheMacNeedsUpdating() {
         val old = ChatItem("assistant", "Which look?\n\n```previews\nOption A | /abs/a.png\n- /abs/b.html\n```\n```choices\nOption A\nOption B\n```")
-        assertEquals(ReplyPreviews.MacTooOld(listOf("Option A", "b.html")), ReplyParts.previewsOf(old))
+        assertEquals(
+            ReplyPreviews.Links(emptyList(), listOf(MacFile("/abs/a.png", "a.png", "Option A"), MacFile("/abs/b.html", "b.html")), macTooOld = true),
+            ReplyParts.previewsOf(old),
+        )
         val single = ChatItem("assistant", "```preview\nIcon | /x/icon.svg\n```")
-        assertEquals(ReplyPreviews.MacTooOld(listOf("Icon")), ReplyParts.previewsOf(single))
+        assertEquals(ReplyPreviews.Links(emptyList(), listOf(MacFile("/x/icon.svg", "icon.svg", "Icon")), macTooOld = true), ReplyParts.previewsOf(single))
+    }
+
+    @Test fun withoutTheMacsPreviewsTheLinksOfAReplyAreShownByThePhone() {
+        val reply = ChatItem("assistant", "Two looks:\n- **Flat**: https://example.com/flat.png\n- Glossy — /Users/me/glossy.png\n```choices\nFlat\nGlossy\n```")
+        assertEquals(
+            ReplyPreviews.Links(
+                listOf(ReplyLink("https://example.com/flat.png", "Flat", LinkKind.IMAGE)),
+                listOf(MacFile("/Users/me/glossy.png", "glossy.png", "Glossy")),
+                macTooOld = false,
+            ),
+            ReplyParts.previewsOf(reply),
+        )
+        val pv = ChatPreviews("pv1", listOf("Flat"))
+        assertEquals(ReplyPreviews.Slideshow(pv), ReplyParts.previewsOf(reply.copy(previews = pv)))
     }
 
     @Test fun nothingShowsForRepliesWithoutPreviewsOrForOtherRoles() {
