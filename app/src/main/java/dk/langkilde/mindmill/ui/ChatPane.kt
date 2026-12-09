@@ -84,6 +84,9 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.material3.IconButton
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.LinkAnnotation
@@ -508,6 +511,7 @@ fun ChatPane(
     val listState = rememberLazyListState()
     var answered by remember(id) { mutableStateOf<SessionAsk?>(null) }
     val openOutside = rememberBrowserOpener()
+    val openLink = rememberLinkOpener()
 
     fun send(text: String) {
         val asked = log.session?.let(SessionInfo::parse)?.asks
@@ -520,6 +524,29 @@ fun ChatPane(
             } catch (e: Exception) {
                 if (asked != null) answered = null
                 giveBack = text
+                app.notSent(e)
+            }
+        }
+    }
+
+    /** Index of the reply whose question the user dismissed here, hidden until the Mac says so too. */
+    var dismissedAt by remember(id) { mutableStateOf<Int?>(null) }
+    var askDismissed by remember(id) { mutableStateOf<SessionAsk?>(null) }
+    val canDismiss = "dismissQuestion" in (app.connection.hello?.features ?: emptySet())
+
+    fun dismissQuestion(at: Int?, ask: SessionAsk?) {
+        dismissedAt = at
+        askDismissed = ask
+        scope.launch {
+            try {
+                // A Mac from before dismissing is told in words instead, which settles the question all the same.
+                if (canDismiss) app.call("session.dismissQuestion", jsonOf("id" to id))
+                else chat.send("(Dismissed: that question needs no answer any more. Don't ask it again; carry on.)")
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                dismissedAt = null
+                askDismissed = null
                 app.notSent(e)
             }
         }
@@ -549,7 +576,14 @@ fun ChatPane(
     val locked = sendLock() != null
     val rows = remember(chat, version) { ChatRows.group(items) }
     val suggestions = remember(chat, version) { log.suggestions }
-    val active = remember(chat, version) { ReplyParts.activeIndex(items, log.busy) }
+    // The reply the session waits on the user for, with or without options to tap: it gets the cross that dismisses it.
+    val waiting = remember(chat, version, dismissedAt) {
+        val waits = session?.let { it.state == "waiting" && it.needsYou } == true && session?.questionLeftBehind != true
+        if (waits) ReplyParts.waitingIndex(items, log.busy)?.takeIf { it != dismissedAt } else null
+    }
+    val active = remember(chat, version, dismissedAt) {
+        ReplyParts.activeIndex(items, log.busy, session?.questionLeftBehind == true)?.takeIf { it != dismissedAt }
+    }
     val busy = remember(chat, version) { log.busy }
     val queued = remember(chat, version) { log.queued }
     val voiceWritten = app.connection.hello?.writesLiveVoice == true ||
@@ -575,7 +609,7 @@ fun ChatPane(
         if (liveHere) listState.animateScrollToItem((listState.layoutInfo.totalItemsCount - 1).coerceAtLeast(0))
     }
     StickToEnd(listState, enabled = liveHere)
-    val asks = session?.asks?.takeIf { it != answered && !log.busy }
+    val asks = session?.asks?.takeIf { it != answered && it != askDismissed && !log.busy }
     val shownAsk = rememberLast(asks)
 
     val keeping = remember(version) { log.session.text("keeping") }
@@ -596,15 +630,17 @@ fun ChatPane(
                             item.from != null -> SenderMessage(item)
                             item.role == "assistant" -> Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                 val showLinks: (Int) -> Unit = { start -> openScreen(Screen.LinkViewer(id, item.text.hashCode(), start)) }
-                                AssistantMessage(item.text, if (row.index == active && !locked) ::send else null, onLink = { url ->
+                                val answerable = row.index == active && !locked
+                                AssistantMessage(item.text, if (answerable) ::send else null,
+                                    onDismiss = if (row.index == waiting && !locked) ({ dismissQuestion(row.index, null) }) else null, onLink = { url ->
                                     val at = ReplyLinks.of(item.text).links.indexOfFirst { it.url == url }
-                                    if (at >= 0) showLinks(at) else openOutside(url)
+                                    if (at >= 0) openLink(url) { showLinks(at) } else openOutside(url)
                                 })
                                 when (val p = remember(item) { ReplyParts.previewsOf(item) }) {
                                     is ReplyPreviews.Slideshow -> PreviewsCard(p.previews) {
                                         openScreen(Screen.Web("Options", PreviewWebViewClient.url(p.previews.id), preview = true))
                                     }
-                                    is ReplyPreviews.Links -> LinkPreviewsCard(p.links, p.files, onOpen = showLinks)
+                                    is ReplyPreviews.Links -> LinkPreviewsCard(p.links, p.files) { i -> openLink(p.links[i].url) { showLinks(i) } }
                                     null -> Unit
                                 }
                             }
@@ -633,7 +669,10 @@ fun ChatPane(
         problem?.let { ErrorState(it, onRetry = { scope.launch { chat.fetch() } }, compact = true) }
         if (log.state == "blocked" && !busy) PermissionCard(id, log.denials)
         AnimatedVisibility(asks != null, enter = CalmEnter, exit = CalmExit) {
-            shownAsk?.let { a -> AskCard(a, enabled = !locked && asks != null, onAnswer = ::send) }
+            shownAsk?.let { a ->
+                AskCard(a, enabled = !locked && asks != null, onAnswer = ::send,
+                    onDismiss = { dismissQuestion(active, a) })
+            }
         }
         if (queued > 0) QueuedLine(queued)
         Composer(
@@ -653,7 +692,7 @@ fun ChatPane(
  * of its options or in their own words below. The Mac tells both the session and the overview.
  */
 @Composable
-private fun AskCard(ask: SessionAsk, enabled: Boolean, onAnswer: (String) -> Unit) {
+private fun AskCard(ask: SessionAsk, enabled: Boolean, onAnswer: (String) -> Unit, onDismiss: (() -> Unit)? = null) {
     val colors = statusColors(Status.NEEDS_YOU)
     Surface(
         color = colors.container, contentColor = colors.content, shape = RoundedCornerShape(14.dp),
@@ -662,7 +701,9 @@ private fun AskCard(ask: SessionAsk, enabled: Boolean, onAnswer: (String) -> Uni
         Column(Modifier.verticalScroll(rememberScrollState()).padding(12.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(Icons.Default.QuestionAnswer, contentDescription = null, modifier = Modifier.size(18.dp))
-                Text("It asks the overview, and you can answer", style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(start = 8.dp))
+                Text("It asks the overview, and you can answer", style = MaterialTheme.typography.labelMedium,
+                    modifier = Modifier.padding(start = 8.dp).weight(1f))
+                if (onDismiss != null) DismissQuestionButton(enabled, onDismiss)
             }
             SelectionContainer {
                 Text(markdownish(ask.question), style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = 6.dp))
@@ -925,21 +966,35 @@ private const val FOLD_LINES = 14
  * session waits for the user); otherwise the options are listed as plain text.
  */
 @Composable
-private fun AssistantMessage(text: String, onChoose: ((String) -> Unit)?, onLink: ((String) -> Unit)? = null) {
+private fun AssistantMessage(text: String, onChoose: ((String) -> Unit)?, onDismiss: (() -> Unit)? = null, onLink: ((String) -> Unit)? = null) {
     val parts = remember(text) { ReplyParts.parse(text) }
     val trailing = remember(text) { ReplyParts.trailing(text) }
     val linkColor = MaterialTheme.colorScheme.primary
     Box(Modifier.fillMaxWidth(), contentAlignment = BiasAlignment(-1f, 0f)) {
         Surface(color = MaterialTheme.colorScheme.surfaceContainerHigh, shape = RoundedCornerShape(14.dp), modifier = Modifier.padding(end = 24.dp)) {
-            Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                parts.forEach { part ->
-                    when (part) {
-                        is ReplyPart.Text -> SelectionContainer { Text(markdownish(part.markdown, onLink, linkColor), style = MaterialTheme.typography.bodyMedium) }
-                        is ReplyPart.Choices -> if (onChoose != null && part == trailing) ChoiceButtons(part, onChoose) else ChoiceList(part)
+            Row(verticalAlignment = Alignment.Top) {
+                Column(
+                    Modifier.weight(1f, fill = false).padding(start = 12.dp, end = if (onDismiss != null) 0.dp else 12.dp, top = 8.dp, bottom = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    parts.forEach { part ->
+                        when (part) {
+                            is ReplyPart.Text -> SelectionContainer { Text(markdownish(part.markdown, onLink, linkColor), style = MaterialTheme.typography.bodyMedium) }
+                            is ReplyPart.Choices -> if (onChoose != null && part == trailing) ChoiceButtons(part, onChoose) else ChoiceList(part)
+                        }
                     }
                 }
+                if (onDismiss != null) DismissQuestionButton(true, onDismiss)
             }
         }
+    }
+}
+
+/** The cross that dismisses a stuck question, or one no longer worth an answer: the session stops waiting for you. */
+@Composable
+private fun DismissQuestionButton(enabled: Boolean, onDismiss: () -> Unit) {
+    IconButton(enabled = enabled, onClick = onDismiss, modifier = Modifier.semantics { contentDescription = "Dismiss question" }) {
+        Icon(Icons.Default.Close, contentDescription = null)
     }
 }
 

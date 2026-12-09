@@ -73,6 +73,7 @@ import dk.langkilde.mindmill.delivery.DeliveryFix
 import dk.langkilde.mindmill.delivery.Diagnosis
 import dk.langkilde.mindmill.delivery.InstallStep
 import dk.langkilde.mindmill.delivery.PreviewWebViewClient
+import dk.langkilde.mindmill.remote.OpenLinks
 import dk.langkilde.mindmill.remote.BuildLog
 import dk.langkilde.mindmill.remote.BuildSource
 import dk.langkilde.mindmill.remote.ActionOutcome
@@ -788,13 +789,17 @@ fun WebScreen(title: String, url: String, preview: Boolean) {
         Text(title, style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(vertical = 4.dp))
         AndroidView(
             factory = { ctx ->
-                WebView(ctx).apply {
-                    settings.javaScriptEnabled = true
-                    settings.domStorageEnabled = true
-                    settings.setSupportZoom(true)
-                    settings.builtInZoomControls = true
-                    settings.displayZoomControls = false
-                    webViewClient = if (preview) PreviewWebViewClient(app.deliveries) else WebViewClient()
+                ZoomWebView(ctx).apply {
+                    WebZoom.configure(this)
+                    webViewClient = if (preview) {
+                        object : PreviewWebViewClient(app.deliveries) {
+                            override fun onPageFinished(view: WebView, url: String?) = WebZoom.allow(view)
+                        }
+                    } else {
+                        object : WebViewClient() {
+                            override fun onPageFinished(view: WebView, url: String?) = WebZoom.allow(view)
+                        }
+                    }
                     loadUrl(url)
                 }
             },
@@ -854,6 +859,25 @@ fun ConnectionScreen(nav: Nav) {
                 SwitchRow("Bluetooth headset or car", settings.routeToHeadset, { v -> app.updateSettings { it.copy(routeToHeadset = v) } },
                     detail = "Talk through it when one is connected.")
                 VoiceApiSection(Modifier.padding(top = 6.dp))
+            }
+            SectionCard("Links") {
+                val browserName = rememberBrowserName()
+                Text("Open links in replies", style = MaterialTheme.typography.bodyMedium)
+                ChipFlow(Modifier.padding(vertical = 4.dp)) {
+                    OpenLinks.entries.forEach { o ->
+                        Choice(if (o == OpenLinks.BROWSER) "In $browserName" else o.title, OpenLinks.of(settings.openLinks) == o) {
+                            app.updateSettings { it.copy(openLinks = o.id) }
+                        }
+                    }
+                }
+                Text(
+                    when (OpenLinks.of(settings.openLinks)) {
+                        OpenLinks.ASK -> "Each time, you choose the app's viewer or $browserName."
+                        OpenLinks.APP -> "In the app's viewer, with $browserName one tap away at the top."
+                        OpenLinks.BROWSER -> "Straight in $browserName, the phone's default browser."
+                    },
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             }
             if (android.os.Build.VERSION.SDK_INT >= 31) {
                 SectionCard("Look") {

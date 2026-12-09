@@ -131,11 +131,19 @@ Manage projects… opens Projects.
   `previews` (an older Mac, or a reply that only links), the phone previews what the reply links to itself: Markdown
   links and images, `<…>` and bare http(s) URLs, each titled by its text (or a label before it, else the file or
   site name) and taken as a picture, a video or a page (`ReplyLinks`, tested). A "Preview n links" card under the
-  reply lists them and opens an in-app slideshow (Preview screen): swipe or use the arrows, pictures pinch and
-  double-tap to zoom and pan, videos play, pages open in a web view with a loading bar and, when one fails, why and
-  "Open in browser"; the bar on top has the title, n/N and Open in browser. A slide that shows one of the reply's
+  reply lists them. Opening one (from the card or by tapping a link in the reply) asks "Open in the app or in the
+  browser?" ("In the app" / "In Chrome", the phone's default browser by name), with "Always do this"; Connection ›
+  Links changes it again (Ask / In the app / In the browser). In the app it is a slideshow (Preview screen): swipe
+  or use the arrows; pictures are fetched like a browser would (its user agent, redirects, GitHub `blob`, Dropbox
+  and Drive links to the file itself, `http` tried over https), told apart by their bytes rather than the type the
+  site claims (`Sniffed`, tested), and pinch, double-tap and pan before the slideshow takes the gesture; an SVG or
+  a picture the phone can't decode shows in a zoomable web page, and a page that comes back shows as a page.
+  Videos play in a zoomable page; pages open in a web view with a loading bar and, when one fails, why and Open in
+  the browser. Every web view zooms, also pages whose viewport forbids it (`WebZoom` rewrites it, tested), and
+  keeps its gestures from the slideshow; the Mac's previews slideshow too. The bar on top has the title, Open in
+  <browser> (also in its ⋮ menu, with Copy link), and n/N with arrows. A slide that shows one of the reply's
   options (an option's name in its title or file name) says which, and while the reply waits for an answer offers
-  "Choose <option>", sent like the reply's own buttons. Tapping a link in a reply opens the viewer on its slide.
+  "Choose <option>", sent like the reply's own buttons.
   Files the reply names on the Mac (`/Users/…/x.png`, `~/…/x.html`, or a previews block's paths) are listed in the
   same card as "On the Mac: <file>", with a note that they can be viewed here once Mindmill on the Mac is updated
   (`ReplyParts.previewsOf`, tested). A session that put a question to the overview session (`asks{question, options}`) shows it in a card

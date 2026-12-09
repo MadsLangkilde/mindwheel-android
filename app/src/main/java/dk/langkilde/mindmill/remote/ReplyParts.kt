@@ -157,10 +157,20 @@ object ReplyParts {
 
     /**
      * Which message's options can be answered now: the last reply, when it is the last thing in the session (steps
-     * and app notes aside), ends with options, and the session isn't working. Older replies' options are history.
+     * and app notes aside), ends with options, and the session isn't working. Older replies' options are history, and
+     * so are the last reply's when the Mac says the user has left that question behind ([leftBehind]).
      */
-    fun activeIndex(items: List<ChatItem>, busy: Boolean): Int? {
+    /** The last reply, when it is the last thing in the session (steps and app notes aside) and the session isn't working. */
+    fun waitingIndex(items: List<ChatItem>, busy: Boolean): Int? {
         if (busy) return null
+        val at = items.indexOfLast { it.role != "tool" && it.role != "status" }
+        if (at < 0) return null
+        val last = items[at]
+        return at.takeIf { last.role == "assistant" && !last.pending }
+    }
+
+    fun activeIndex(items: List<ChatItem>, busy: Boolean, leftBehind: Boolean = false): Int? {
+        if (busy || leftBehind) return null
         val at = items.indexOfLast { it.role != "tool" && it.role != "status" }
         if (at < 0) return null
         val last = items[at]

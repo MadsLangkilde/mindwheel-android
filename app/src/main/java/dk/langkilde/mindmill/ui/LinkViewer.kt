@@ -3,6 +3,9 @@ package dk.langkilde.mindmill.ui
 import android.annotation.SuppressLint
 import android.content.ActivityNotFoundException
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.graphics.Bitmap
 import android.graphics.ImageDecoder
 import android.graphics.drawable.AnimatedImageDrawable
@@ -15,6 +18,7 @@ import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
+import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.ImageView
@@ -30,6 +34,7 @@ import androidx.compose.foundation.gestures.calculateCentroid
 import androidx.compose.foundation.gestures.calculatePan
 import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -52,8 +57,15 @@ import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.Movie
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Slideshow
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -85,10 +97,12 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChanged
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.util.lerp
@@ -97,9 +111,11 @@ import dk.langkilde.mindmill.remote.ChoiceOption
 import dk.langkilde.mindmill.remote.ConnectionState
 import dk.langkilde.mindmill.remote.LinkKind
 import dk.langkilde.mindmill.remote.MacFile
+import dk.langkilde.mindmill.remote.OpenLinks
 import dk.langkilde.mindmill.remote.ReplyLink
 import dk.langkilde.mindmill.remote.ReplyLinks
 import dk.langkilde.mindmill.remote.ReplyParts
+import dk.langkilde.mindmill.remote.Sniffed
 import dk.langkilde.mindmill.remote.text
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -125,6 +141,76 @@ fun rememberBrowserOpener(): (String) -> Unit {
             }
         }
     }
+}
+
+/** The name of the app the phone opens web links with ("Chrome"), or "Browser" when it would ask. */
+@Composable
+fun rememberBrowserName(): String {
+    val context = LocalContext.current
+    return remember(context) {
+        val pm = context.packageManager
+        val view = Intent(Intent.ACTION_VIEW, Uri.parse("https://example.com")).addCategory(Intent.CATEGORY_BROWSABLE)
+        val found = runCatching { pm.resolveActivity(view, PackageManager.MATCH_DEFAULT_ONLY) }.getOrNull()
+        OpenLinks.browserName(found?.loadLabel(pm)?.toString(), found?.activityInfo?.packageName)
+    }
+}
+
+/**
+ * Opens a link from a reply where the user wants links: in the app ([inApp], the viewer) or in the phone's default
+ * browser, asking each time until they tick "Always do this" (Connection › Open links changes it again).
+ */
+@Composable
+fun rememberLinkOpener(): (url: String, inApp: () -> Unit) -> Unit {
+    val app = LocalApp.current
+    val settings by app.settings.collectAsState()
+    val browser = rememberBrowserOpener()
+    val browserName = rememberBrowserName()
+    var asking by remember { mutableStateOf<Pair<String, () -> Unit>?>(null) }
+    asking?.let { (url, inApp) ->
+        OpenWhereDialog(url, browserName, onDismiss = { asking = null }) { where, always ->
+            asking = null
+            if (always) {
+                app.updateSettings { it.copy(openLinks = where.id) }
+                app.done("Links open ${if (where == OpenLinks.APP) "in the app" else "in $browserName"} from now on. Change it under Connection.")
+            }
+            if (where == OpenLinks.BROWSER) browser(url) else inApp()
+        }
+    }
+    val where = OpenLinks.of(settings.openLinks)
+    return { url, inApp ->
+        when (where) {
+            OpenLinks.ASK -> asking = url to inApp
+            OpenLinks.APP -> inApp()
+            OpenLinks.BROWSER -> browser(url)
+        }
+    }
+}
+
+@Composable
+private fun OpenWhereDialog(url: String, browserName: String, onDismiss: () -> Unit, onPick: (OpenLinks, Boolean) -> Unit) {
+    var always by remember { mutableStateOf(false) }
+    val cs = MaterialTheme.colorScheme
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Open in the app or in the browser?") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                siteOf(url)?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant) }
+                Button(onClick = { onPick(OpenLinks.APP, always) }, modifier = Modifier.fillMaxWidth()) { Text("In the app") }
+                OutlinedButton(onClick = { onPick(OpenLinks.BROWSER, always) }, modifier = Modifier.fillMaxWidth()) { Text("In $browserName") }
+                Row(
+                    Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp))
+                        .toggleable(always, role = Role.Checkbox) { always = it }.heightIn(min = 48.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Checkbox(always, onCheckedChange = null)
+                    Text("Always do this", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(start = 8.dp))
+                }
+                Text("Change it later under Connection, in Open links.", style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+    )
 }
 
 fun linkKindIcon(kind: LinkKind): ImageVector = when (kind) {
@@ -222,7 +308,7 @@ fun LinkViewerScreen(nav: Nav, session: String, reply: Int, start: Int) {
     }
     val options = remember(text) { ReplyLinks.choicesOf(text)?.options.orEmpty() }
     val trailing = remember(text) { ReplyParts.trailing(text) }
-    val answerable = remember(chat, version) { ReplyParts.activeIndex(items, chat.log.busy) == at } && sendLock() == null
+    val answerable = remember(chat, version) { ReplyParts.activeIndex(items, chat.log.busy, chat.log.session?.let(SessionInfo::parse)?.questionLeftBehind == true) == at } && sendLock() == null
     val choosable = if (answerable) trailing?.options.orEmpty() else emptyList()
     val scope = rememberCoroutineScope()
     var sending by remember { mutableStateOf(false) }
@@ -283,26 +369,56 @@ private fun LinkSlides(
     }
 }
 
-/** The slide's title and site, where it is in the slideshow, and the way out to the browser. */
+/**
+ * The slide's title and site, the way out to the phone's browser (a button, and in the menu with Copy link), then
+ * where it is in the slideshow with arrows to move.
+ */
 @Composable
 private fun SlideBar(link: ReplyLink, page: Int, count: Int, onPrevious: () -> Unit, onNext: () -> Unit, onOpen: () -> Unit) {
     val cs = MaterialTheme.colorScheme
-    Row(Modifier.fillMaxWidth().padding(bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-        Crossfade(link, animationSpec = tween(200), label = "slide", modifier = Modifier.weight(1f)) { l ->
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(linkKindIcon(l.kind), contentDescription = null, tint = cs.primary, modifier = Modifier.size(20.dp))
-                Column(Modifier.padding(start = 8.dp)) {
-                    Text(l.title, style = MaterialTheme.typography.titleSmall)
-                    siteOf(l.url)?.let { Text(it, style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant) }
+    val context = LocalContext.current
+    val app = LocalApp.current
+    val browserName = rememberBrowserName()
+    var menu by remember { mutableStateOf(false) }
+    Column(Modifier.fillMaxWidth().padding(bottom = 6.dp)) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Crossfade(link, animationSpec = tween(200), label = "slide", modifier = Modifier.weight(1f)) { l ->
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(linkKindIcon(l.kind), contentDescription = null, tint = cs.primary, modifier = Modifier.size(20.dp))
+                    Column(Modifier.padding(start = 8.dp)) {
+                        Text(l.title, style = MaterialTheme.typography.titleSmall)
+                        siteOf(l.url)?.let { Text(it, style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant) }
+                    }
+                }
+            }
+            IconButton(onClick = onOpen) { Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = "Open in $browserName", tint = cs.primary) }
+            Box {
+                IconButton(onClick = { menu = true }) { Icon(Icons.Default.MoreVert, contentDescription = "More") }
+                DropdownMenu(menu, onDismissRequest = { menu = false }) {
+                    DropdownMenuItem(
+                        text = { Text("Open in $browserName") },
+                        leadingIcon = { Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = null) },
+                        onClick = { menu = false; onOpen() },
+                    )
+                    DropdownMenuItem(
+                        text = { Text("Copy link") },
+                        leadingIcon = { Icon(Icons.Default.ContentCopy, contentDescription = null) },
+                        onClick = {
+                            menu = false
+                            context.getSystemService(ClipboardManager::class.java)?.setPrimaryClip(ClipData.newPlainText(link.title, link.url))
+                            app.done("Link copied.")
+                        },
+                    )
                 }
             }
         }
-        Text("${page + 1}/$count", style = MaterialTheme.typography.labelLarge, color = cs.onSurfaceVariant, modifier = Modifier.padding(horizontal = 4.dp))
         if (count > 1) {
-            IconButton(onClick = onPrevious, enabled = page > 0) { Icon(Icons.Default.ChevronLeft, contentDescription = "Previous") }
-            IconButton(onClick = onNext, enabled = page < count - 1) { Icon(Icons.Default.ChevronRight, contentDescription = "Next") }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
+                IconButton(onClick = onPrevious, enabled = page > 0) { Icon(Icons.Default.ChevronLeft, contentDescription = "Previous") }
+                Text("${page + 1}/$count", style = MaterialTheme.typography.labelLarge, color = cs.onSurfaceVariant, modifier = Modifier.padding(horizontal = 8.dp))
+                IconButton(onClick = onNext, enabled = page < count - 1) { Icon(Icons.Default.ChevronRight, contentDescription = "Next") }
+            }
         }
-        IconButton(onClick = onOpen) { Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = "Open in browser") }
     }
 }
 
@@ -340,8 +456,8 @@ private sealed interface Picture {
     data object Loading : Picture
     data class Still(val bitmap: ImageBitmap) : Picture
     data class Moving(val drawable: Drawable) : Picture
-    /** An SVG, which the web view draws. */
-    data object Vector : Picture
+    /** An SVG, or a picture the phone can't decode: the web view draws it from [url], zoomable. */
+    data class Web(val url: String) : Picture
     /** Not a picture after all: the link shows as a page. */
     data object Page : Picture
     data class Failed(val why: String) : Picture
@@ -351,9 +467,10 @@ private sealed interface Picture {
 private fun ImageSlide(link: ReplyLink, onZoomed: (Boolean) -> Unit, onOpen: () -> Unit) {
     var attempt by remember(link.url) { mutableIntStateOf(0) }
     var picture by remember(link.url) { mutableStateOf<Picture>(Picture.Loading) }
+    val userAgent = rememberUserAgent()
     LaunchedEffect(link.url, attempt) {
         picture = Picture.Loading
-        picture = loadPicture(link.url)
+        picture = loadPicture(link.url, userAgent)
     }
     Crossfade(picture, animationSpec = tween(220), label = "picture") { p ->
         when (p) {
@@ -379,7 +496,7 @@ private fun ImageSlide(link: ReplyLink, onZoomed: (Boolean) -> Unit, onOpen: () 
                     modifier = Modifier.fillMaxSize(),
                 )
             }
-            Picture.Vector -> WebSlide(link.url, picturePage(link.url), onOpen)
+            is Picture.Web -> WebSlide(p.url, picturePage(p.url), onOpen)
             Picture.Page -> WebSlide(link.url, null, onOpen)
             is Picture.Failed -> SlideProblem("Couldn't load the picture", p.why, onOpen) { attempt++ }
         }
@@ -387,32 +504,55 @@ private fun ImageSlide(link: ReplyLink, onZoomed: (Boolean) -> Unit, onOpen: () 
 }
 
 private val pictureClient: OkHttpClient by lazy {
-    OkHttpClient.Builder().connectTimeout(15, TimeUnit.SECONDS).callTimeout(60, TimeUnit.SECONDS).build()
+    OkHttpClient.Builder().connectTimeout(15, TimeUnit.SECONDS).callTimeout(60, TimeUnit.SECONDS)
+        .followRedirects(true).followSslRedirects(true).build()
 }
 
 private const val MAX_PICTURE_BYTES = 40L * 1024 * 1024
 private const val MAX_SIDE = 4096
 
-private suspend fun loadPicture(url: String): Picture = withContext(Dispatchers.IO) {
+/** The phone's own browser user agent: sites refuse pictures to clients that don't look like one (Wikimedia's 403). */
+@Composable
+private fun rememberUserAgent(): String {
+    val context = LocalContext.current
+    return remember(context) {
+        runCatching { WebSettings.getDefaultUserAgent(context) }.getOrNull()?.takeIf { it.isNotBlank() }
+            ?: "Mozilla/5.0 (Linux; Android) AppleWebKit/537.36 (KHTML, like Gecko) Mobile Safari/537.36"
+    }
+}
+
+/**
+ * Fetches a picture link as a browser would (its user agent, image types accepted, redirects followed), from the
+ * file itself when the link is a page about it ([ReplyLinks.directUrl]); an `http` link is tried over https, as the
+ * phone fetches nothing in the clear. What came back is told by its bytes, not the type the site claims: a picture
+ * the phone decodes shows zoomable here, an SVG or one it can't decode in a web view, and a page as a page.
+ */
+private suspend fun loadPicture(url: String, userAgent: String): Picture = withContext(Dispatchers.IO) {
+    val direct = ReplyLinks.directUrl(url)
+    val target = if (direct.startsWith("http://", ignoreCase = true)) "https://" + direct.substring(7) else direct
     try {
-        pictureClient.newCall(Request.Builder().url(url).build()).execute().use { r ->
+        val request = Request.Builder().url(target)
+            .header("User-Agent", userAgent)
+            .header("Accept", "image/avif,image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8")
+            .build()
+        pictureClient.newCall(request).execute().use { r ->
             if (!r.isSuccessful) return@withContext Picture.Failed("The site answered ${r.code}.")
-            val type = r.header("Content-Type").orEmpty().lowercase()
-            when {
-                "svg" in type || (type.isEmpty() && url.substringBefore('?').lowercase().endsWith(".svg")) -> Picture.Vector
-                type.startsWith("text/") || type.contains("html") -> Picture.Page
-                r.body.contentLength() > MAX_PICTURE_BYTES -> Picture.Failed("It's too big to show here.")
-                else -> decode(r.body.bytes())
+            if (r.body.contentLength() > MAX_PICTURE_BYTES) return@withContext Picture.Failed("It's too big to show here.")
+            val bytes = r.body.bytes()
+            when (Sniffed.of(bytes, r.header("Content-Type"))) {
+                Sniffed.HTML -> Picture.Page
+                Sniffed.SVG -> Picture.Web(target)
+                else -> decode(bytes) ?: Picture.Web(target)
             }
         }
     } catch (e: CancellationException) {
         throw e
     } catch (e: Exception) {
-        Picture.Failed(e.message ?: "It couldn't be fetched.")
+        Picture.Failed(e.message?.takeIf { it.isNotBlank() } ?: "It couldn't be fetched.")
     }
 }
 
-private fun decode(bytes: ByteArray): Picture = try {
+private fun decode(bytes: ByteArray): Picture? = try {
     val drawable = ImageDecoder.decodeDrawable(ImageDecoder.createSource(ByteBuffer.wrap(bytes))) { decoder, info, _ ->
         decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
         val longest = maxOf(info.size.width, info.size.height)
@@ -423,12 +563,13 @@ private fun decode(bytes: ByteArray): Picture = try {
         else -> Picture.Moving(drawable)
     }
 } catch (_: Exception) {
-    Picture.Page
+    null
 }
 
 /**
  * Pinch to zoom (up to 5×) and pan, double-tap to zoom in where tapped or back out. At 1× one finger is left to the
- * slideshow, so swiping still moves between slides; zoomed in, it pans, and [onZoomed] tells the slideshow to stay.
+ * slideshow, so swiping still moves between slides; two fingers, or one while zoomed in, are taken before the
+ * slideshow sees them, and [onZoomed] tells it to stay.
  */
 @Composable
 private fun Zoomable(onZoomed: (Boolean) -> Unit, content: @Composable () -> Unit) {
@@ -461,9 +602,10 @@ private fun Zoomable(onZoomed: (Boolean) -> Unit, content: @Composable () -> Uni
             }
             .pointerInput(Unit) {
                 awaitEachGesture {
-                    awaitFirstDown(requireUnconsumed = false)
+                    awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
                     do {
-                        val event = awaitPointerEvent()
+                        // Before the slideshow sees it (Initial pass), so a pinch or a pan when zoomed never turns the page.
+                        val event = awaitPointerEvent(PointerEventPass.Initial)
                         val fingers = event.changes.count { it.pressed }
                         if (fingers > 1 || scale > 1.01f) {
                             val zoom = event.calculateZoom()
@@ -516,15 +658,9 @@ private fun WebSlide(url: String, html: String?, onOpen: () -> Unit) {
             } else key(attempt) {
                 AndroidView(
                     factory = { ctx ->
-                        WebView(ctx).apply {
+                        ZoomWebView(ctx).apply {
                             setBackgroundColor(android.graphics.Color.TRANSPARENT)
-                            settings.javaScriptEnabled = true
-                            settings.domStorageEnabled = true
-                            settings.loadWithOverviewMode = true
-                            settings.useWideViewPort = true
-                            settings.setSupportZoom(true)
-                            settings.builtInZoomControls = true
-                            settings.displayZoomControls = false
+                            WebZoom.configure(this)
                             webChromeClient = object : WebChromeClient() {
                                 override fun onProgressChanged(view: WebView, newProgress: Int) { progress = newProgress }
                             }
@@ -536,7 +672,12 @@ private fun WebSlide(url: String, html: String?, onOpen: () -> Unit) {
                                     return true
                                 }
 
-                                override fun onPageFinished(view: WebView, url: String?) { progress = 100 }
+                                override fun onPageCommitVisible(view: WebView, url: String?) = WebZoom.allow(view)
+
+                                override fun onPageFinished(view: WebView, url: String?) {
+                                    progress = 100
+                                    WebZoom.allow(view)
+                                }
 
                                 override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
                                     if (request.isForMainFrame) failed = error.description?.toString()?.takeIf { it.isNotBlank() } ?: "It didn't load."
@@ -584,7 +725,7 @@ private fun SlideProblem(title: String, why: String, onOpen: () -> Unit, onRetry
 
 private fun attribute(url: String) = url.replace("&", "&amp;").replace("\"", "&quot;").replace("<", "&lt;").replace(">", "&gt;")
 
-private const val FIT_PAGE = "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1, maximum-scale=5, user-scalable=yes\">" +
+private const val FIT_PAGE = "<meta name=\"viewport\" content=\"${WebZoom.VIEWPORT}\">" +
     "<style>html,body{margin:0;height:100%;background:transparent;display:flex;align-items:center;justify-content:center}" +
     "img,video{max-width:100%;max-height:100%}p{font:14px sans-serif;color:#888;padding:16px}</style>"
 

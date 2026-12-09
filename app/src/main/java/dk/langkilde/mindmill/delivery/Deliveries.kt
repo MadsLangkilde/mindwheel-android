@@ -447,7 +447,7 @@ class InstallResultReceiver : BroadcastReceiver() {
  * slideshow's slides, its styles and fonts) load the same way. The Mac's mime type is used; when it gives none, or
  * only a generic one, the file's extension decides. Everything else loads normally.
  */
-class PreviewWebViewClient(private val deliveries: Deliveries) : WebViewClient() {
+open class PreviewWebViewClient(private val deliveries: Deliveries) : WebViewClient() {
     override fun shouldInterceptRequest(view: WebView?, request: WebResourceRequest?): WebResourceResponse? {
         val (delivery, path) = request?.url?.toString()?.let(::split) ?: return null
         return try {

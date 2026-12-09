@@ -142,12 +142,14 @@ data class AppSettings(
     /** The name and email other people's Mindmills see when the phone joins them. */
     val personName: String = "",
     val personEmail: String = "",
+    /** Where links in replies open: `ask`, `app` (the phone's viewer) or `browser`; see [dk.langkilde.mindmill.remote.OpenLinks]. */
+    val openLinks: String = "ask",
 ) {
     fun toJson(): JsonObject = jsonOf(
         FIELD_KEYLESS_ONLY to keylessOnly,
         FIELD_ROUTE_HEADSET to routeToHeadset, FIELD_MEETING_SCREENS to meetingAutoScreens, FIELD_MODE to mode,
         FIELD_WALLPAPER to wallpaperColours, FIELD_ALSO_SWITCH_MAC to alsoSwitchMac, FIELD_FACTORY_BOARD_LIST to factoryBoardList,
-        FIELD_PERSON_NAME to personName, FIELD_PERSON_EMAIL to personEmail,
+        FIELD_PERSON_NAME to personName, FIELD_PERSON_EMAIL to personEmail, FIELD_OPEN_LINKS to openLinks,
     )
 
     companion object {
@@ -160,8 +162,9 @@ data class AppSettings(
         const val FIELD_FACTORY_BOARD_LIST = "factoryBoardList"
         const val FIELD_PERSON_NAME = "personName"
         const val FIELD_PERSON_EMAIL = "personEmail"
+        const val FIELD_OPEN_LINKS = "openLinks"
         val FIELDS = setOf(FIELD_KEYLESS_ONLY, FIELD_ROUTE_HEADSET, FIELD_MEETING_SCREENS, FIELD_MODE, FIELD_WALLPAPER, FIELD_ALSO_SWITCH_MAC,
-            FIELD_FACTORY_BOARD_LIST, FIELD_PERSON_NAME, FIELD_PERSON_EMAIL)
+            FIELD_FACTORY_BOARD_LIST, FIELD_PERSON_NAME, FIELD_PERSON_EMAIL, FIELD_OPEN_LINKS)
 
         /** Before several Macs, the one scope lived here; it moves to the migrated Mac. */
         const val LEGACY_FIELD_SCOPE = "scope"
@@ -176,6 +179,7 @@ data class AppSettings(
             factoryBoardList = o.bool(FIELD_FACTORY_BOARD_LIST) ?: false,
             personName = o.string(FIELD_PERSON_NAME) ?: "",
             personEmail = o.string(FIELD_PERSON_EMAIL) ?: "",
+            openLinks = o.string(FIELD_OPEN_LINKS) ?: "ask",
         )
     }
 }

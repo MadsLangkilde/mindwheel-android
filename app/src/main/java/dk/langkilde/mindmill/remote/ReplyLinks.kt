@@ -187,6 +187,28 @@ object ReplyLinks {
         }
     }
 
+    /**
+     * Where the file behind a picture link is, for links to a site's page about the file rather than the file:
+     * GitHub's `blob` pages (the raw file), Dropbox shares (`raw=1`) and Google Drive files (the file's view URL).
+     * Anything else is [url] as it is.
+     */
+    fun directUrl(url: String): String {
+        val u = uri(url) ?: return url
+        val host = host(url)
+        val segments = u.rawPath.orEmpty().split('/').filter { it.isNotEmpty() }
+        return when {
+            host == "github.com" && segments.size >= 5 && segments[2] == "blob" ->
+                "https://raw.githubusercontent.com/" + (listOf(segments[0], segments[1]) + segments.drop(3)).joinToString("/")
+            host == "dropbox.com" || host.endsWith(".dropbox.com") -> {
+                val query = u.rawQuery.orEmpty().split('&').filter { it.isNotEmpty() && !it.startsWith("dl=") && !it.startsWith("raw=") }
+                url.substringBefore('?').substringBefore('#') + "?" + (query + "raw=1").joinToString("&")
+            }
+            host == "drive.google.com" && segments.size >= 3 && segments[0] == "file" && segments[1] == "d" ->
+                "https://drive.google.com/uc?export=view&id=" + segments[2]
+            else -> url
+        }
+    }
+
     /** A title for a link the reply doesn't name: its file name when it has one, a Figma file's name, else the site. */
     fun fallbackTitle(url: String): String {
         val host = host(url)

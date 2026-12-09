@@ -95,6 +95,8 @@ data class SessionInfo(
     val lead: String? = null,
     /** What the Mac says; older Macs don't, and the state tells. */
     val needsYouFlag: Boolean? = null,
+    /** Its last reply asks something the user has since left behind in a session of the same work. */
+    val questionLeftBehind: Boolean = false,
     /** A conversation that lives in its own place on the Mac (a meeting's chat, a goal's coach, Ask): where. */
     val linkScreen: String? = null,
     val linkId: String? = null,
@@ -150,6 +152,7 @@ data class SessionInfo(
             origin = o.string("origin") ?: o.obj("origin")?.let { it.string("title") ?: it.text("id") },
             lead = o.string("lead"),
             needsYouFlag = o.bool("needsYou"),
+            questionLeftBehind = o.bool("questionLeftBehind") == true,
             linkScreen = o.obj("link")?.string("screen"),
             linkId = o.obj("link")?.text("id"),
             waitsFor = o.string("waitsFor")?.takeIf { it.isNotBlank() },
