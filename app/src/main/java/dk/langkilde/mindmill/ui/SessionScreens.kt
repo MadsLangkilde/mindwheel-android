@@ -29,6 +29,8 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.Button
@@ -227,6 +229,7 @@ private fun FoldedHeader(text: String, open: Boolean, what: String, onToggle: ()
         FoldChevron(open)
     }
     HorizontalDivider()
+    if (open) Spacer(Modifier.height(8.dp))
 }
 
 /**
@@ -255,7 +258,7 @@ private fun originScreen(origin: String?): Screen? {
 
 @Composable
 private fun SessionGroupHeader(title: String, count: Int, needs: Int) {
-    Row(Modifier.fillMaxWidth().padding(top = 12.dp, bottom = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.fillMaxWidth().padding(top = 16.dp, bottom = 10.dp), verticalAlignment = Alignment.CenterVertically) {
         Text(
             "$title · $count", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold,
             color = MaterialTheme.colorScheme.primary, modifier = Modifier.weight(1f),
@@ -265,13 +268,16 @@ private fun SessionGroupHeader(title: String, count: Int, needs: Int) {
 }
 
 @Composable
-private fun NeedsYouChip(text: String) = StatusChip(text, Status.NEEDS_YOU)
+private fun NeedsYouChip(text: String, modifier: Modifier = Modifier) = StatusChip(text, Status.NEEDS_YOU, modifier)
 
 /** A session in the list: tap opens it; long-press or swipe archives it (or brings it back). */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun SessionRowView(s: SessionInfo, indent: Int, nav: Nav, onOpen: () -> Unit, onToggle: (SessionInfo) -> Unit) {
     var menu by remember { mutableStateOf(false) }
+    val app = LocalApp.current
+    val scope = rememberCoroutineScope()
+    var dismissed by remember(s.id, s.updated) { mutableStateOf(false) }
     val swipe = rememberSwipeToDismissBoxState()
     LaunchedEffect(swipe.currentValue) {
         if (swipe.currentValue != SwipeToDismissBoxValue.Settled) {
@@ -322,9 +328,22 @@ private fun SessionRowView(s: SessionInfo, indent: Int, nav: Nav, onOpen: () -> 
                             if (subtitle.isNotBlank()) {
                                 Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
-                            if (s.needsYou) {
-                                Box(Modifier.padding(top = 4.dp)) { NeedsYouChip(SessionGroups.stateTitle(s.state)) }
+                            if (s.needsYou && !dismissed) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Box(Modifier.weight(1f).padding(top = 4.dp)) {
+                                        NeedsYouChip(if (s.asksArchive) "Asks to be archived" else SessionGroups.stateTitle(s.state))
+                                    }
+                                    if (s.state != "blocked") DismissQuestionButton {
+                                        dismissed = true
+                                        scope.launch {
+                                            runCatching { app.dismissQuestion(s.id) }.onFailure { dismissed = false; app.notSent(it) }
+                                        }
+                                    }
+                                }
                                 s.waitsFor?.let { Text(it, style = MaterialTheme.typography.bodySmall, maxLines = 2, modifier = Modifier.padding(top = 4.dp)) }
+                            }
+                            if (s.offersArchive && !s.needsYou && !s.busy) {
+                                NeedsYouChip("Needs you", Modifier.padding(top = 4.dp))
                             }
                             SessionChips(s, Modifier.padding(top = 4.dp))
                         }

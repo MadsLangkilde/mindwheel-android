@@ -138,4 +138,10 @@ class ReplyPartsTest {
         assertNull(ReplyParts.previewsOf(ChatItem("user", "```previews\nA | /a.png\n```")))
         assertNull(ReplyParts.previewsOf(ChatItem("error", "x", previews = ChatPreviews("pv", listOf("A")))))
     }
+
+    @Test fun aDismissedQuestionKeepsItsWordsAndOptions() {
+        val out = ReplyParts.condensed("Which style?\n\n```choices\nRounded (Recommended)\nSquare\n```")
+        assertTrue(out.startsWith("Which style?"))
+        assertTrue("• Rounded" in out && "• Square" in out && "```" !in out)
+    }
 }

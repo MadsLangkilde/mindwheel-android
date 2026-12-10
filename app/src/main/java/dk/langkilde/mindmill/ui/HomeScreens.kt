@@ -52,6 +52,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -245,6 +246,10 @@ private fun rememberSessions(): Pair<Loaded<List<SessionInfo>>, () -> Unit> {
 
 @Composable
 private fun SessionLine(s: SessionInfo, status: Status, nav: Nav) {
+    val app = LocalApp.current
+    val scope = rememberCoroutineScope()
+    var dismissed by remember(s.id, s.updated) { mutableStateOf(false) }
+    if (dismissed && status == Status.NEEDS_YOU) return
     ListRow(
         s.title,
         subtitle = listOf(
@@ -257,9 +262,15 @@ private fun SessionLine(s: SessionInfo, status: Status, nav: Nav) {
             val c = statusColors(status)
             IconBadge(if (s.incognito) Icons.Default.VisibilityOff else Icons.AutoMirrored.Filled.Chat, c.container, c.content, size = 36.dp)
         },
+        trailing = if (status == Status.NEEDS_YOU && s.state != "blocked") ({
+            DismissQuestionButton {
+                dismissed = true
+                scope.launch { runCatching { app.dismissQuestion(s.id) }.onFailure { dismissed = false; app.notSent(it) } }
+            }
+        }) else null,
         below = {
             Column {
-                StatusChip(if (status == Status.RUNNING) "Working" else SessionGroups.stateTitle(s.state), status)
+                StatusChip(if (status == Status.RUNNING) "Working" else if (s.asksArchive) "Asks to be archived" else SessionGroups.stateTitle(s.state), status)
                 if (status == Status.NEEDS_YOU) s.waitsFor?.let {
                     Text(it, style = MaterialTheme.typography.bodySmall, maxLines = 2, modifier = Modifier.padding(top = 4.dp))
                 }

@@ -3,6 +3,7 @@ package dk.langkilde.mindmill.ui
 import android.annotation.SuppressLint
 import android.content.Context
 import android.view.MotionEvent
+import android.view.ViewGroup
 import android.webkit.WebView
 
 /**
@@ -44,6 +45,8 @@ object WebZoom {
 
     @SuppressLint("SetJavaScriptEnabled")
     fun configure(web: WebView) {
+        // Sized to its content (the default in Compose), a WebView gives pages no height: `height: 100%` is 0.
+        web.layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
         web.settings.apply {
             javaScriptEnabled = true
             domStorageEnabled = true

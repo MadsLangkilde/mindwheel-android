@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
@@ -128,6 +129,7 @@ import dk.langkilde.mindmill.voice.LivePhase
 import dk.langkilde.mindmill.voice.LiveUi
 import kotlinx.coroutines.CancellationException
 import dk.langkilde.mindmill.voice.PhaseDisplay
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.util.Locale
 
@@ -508,7 +510,7 @@ fun ChatPane(
     val version by chat.version.collectAsState()
     val log = chat.log
     var giveBack by remember(id) { mutableStateOf<String?>(null) }
-    val listState = rememberLazyListState()
+    val listState = remember(id) { LazyListState() }
     var answered by remember(id) { mutableStateOf<SessionAsk?>(null) }
     val openOutside = rememberBrowserOpener()
     val openLink = rememberLinkOpener()
@@ -552,6 +554,23 @@ fun ChatPane(
         }
     }
 
+    var archiveAnswered by remember(id) { mutableStateOf(false) }
+
+    fun answerArchive(archive: Boolean) {
+        archiveAnswered = true
+        scope.launch {
+            try {
+                app.call("session.archiveAnswer", jsonOf("id" to id, "archive" to archive))
+                if (archive) app.done("Archived.")
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                archiveAnswered = false
+                app.notSent(e)
+            }
+        }
+    }
+
     fun resend(key: Long) {
         scope.launch {
             try {
@@ -578,7 +597,7 @@ fun ChatPane(
     val suggestions = remember(chat, version) { log.suggestions }
     // The reply the session waits on the user for, with or without options to tap: it gets the cross that dismisses it.
     val waiting = remember(chat, version, dismissedAt) {
-        val waits = session?.let { it.state == "waiting" && it.needsYou } == true && session?.questionLeftBehind != true
+        val waits = session?.let { it.needsYou && !it.asksArchive && !it.questionLeftBehind } == true
         if (waits) ReplyParts.waitingIndex(items, log.busy)?.takeIf { it != dismissedAt } else null
     }
     val active = remember(chat, version, dismissedAt) {
@@ -608,7 +627,10 @@ fun ChatPane(
     LaunchedEffect(liveHere) {
         if (liveHere) listState.animateScrollToItem((listState.layoutInfo.totalItemsCount - 1).coerceAtLeast(0))
     }
-    StickToEnd(listState, enabled = liveHere)
+    // Rows still settle after opening (pictures, cards below the last reply): stay at the end until they have.
+    var settling by remember(id) { mutableStateOf(true) }
+    LaunchedEffect(id, loaded) { if (loaded) { delay(2_500); settling = false } }
+    StickToEnd(listState, enabled = liveHere || settling)
     val asks = session?.asks?.takeIf { it != answered && it != askDismissed && !log.busy }
     val shownAsk = rememberLast(asks)
 
@@ -628,6 +650,7 @@ fun ChatPane(
                         when {
                             item.local -> PhoneNote(item.text)
                             item.from != null -> SenderMessage(item)
+                            item.role == "assistant" && (item.dismissed || row.index == dismissedAt) -> DismissedQuestion(item.text)
                             item.role == "assistant" -> Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                 val showLinks: (Int) -> Unit = { start -> openScreen(Screen.LinkViewer(id, item.text.hashCode(), start)) }
                                 val answerable = row.index == active && !locked
@@ -668,6 +691,10 @@ fun ChatPane(
         }
         problem?.let { ErrorState(it, onRetry = { scope.launch { chat.fetch() } }, compact = true) }
         if (log.state == "blocked" && !busy) PermissionCard(id, log.denials)
+        val asksArchive = session?.asksArchive == true && !archiveAnswered && !log.busy
+        AnimatedVisibility(asksArchive, enter = CalmEnter, exit = CalmExit) {
+            ArchiveAskCard(enabled = !locked, onAnswer = ::answerArchive)
+        }
         AnimatedVisibility(asks != null, enter = CalmEnter, exit = CalmExit) {
             shownAsk?.let { a ->
                 AskCard(a, enabled = !locked && asks != null, onAnswer = ::send,
@@ -703,7 +730,7 @@ private fun AskCard(ask: SessionAsk, enabled: Boolean, onAnswer: (String) -> Uni
                 Icon(Icons.Default.QuestionAnswer, contentDescription = null, modifier = Modifier.size(18.dp))
                 Text("It asks the overview, and you can answer", style = MaterialTheme.typography.labelMedium,
                     modifier = Modifier.padding(start = 8.dp).weight(1f))
-                if (onDismiss != null) DismissQuestionButton(enabled, onDismiss)
+                if (onDismiss != null) DismissQuestionButton(enabled, onDismiss = onDismiss)
             }
             SelectionContainer {
                 Text(markdownish(ask.question), style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = 6.dp))
@@ -984,17 +1011,39 @@ private fun AssistantMessage(text: String, onChoose: ((String) -> Unit)?, onDism
                         }
                     }
                 }
-                if (onDismiss != null) DismissQuestionButton(true, onDismiss)
+                if (onDismiss != null) DismissQuestionButton(true, onDismiss = onDismiss)
             }
         }
     }
 }
 
-/** The cross that dismisses a stuck question, or one no longer worth an answer: the session stops waiting for you. */
+/** A session that tried to archive itself without the user's word: nothing is archived until they say so. */
 @Composable
-private fun DismissQuestionButton(enabled: Boolean, onDismiss: () -> Unit) {
-    IconButton(enabled = enabled, onClick = onDismiss, modifier = Modifier.semantics { contentDescription = "Dismiss question" }) {
-        Icon(Icons.Default.Close, contentDescription = null)
+private fun ArchiveAskCard(enabled: Boolean, onAnswer: (Boolean) -> Unit) {
+    val colors = statusColors(Status.NEEDS_YOU)
+    Surface(color = colors.container, contentColor = colors.content, shape = RoundedCornerShape(14.dp),
+        modifier = Modifier.fillMaxWidth().padding(top = 6.dp)) {
+        Column(Modifier.padding(12.dp)) {
+            Text("Archive this session?", style = MaterialTheme.typography.titleSmall)
+            Text("It thinks its work is done. Nothing is archived until you say so.", style = MaterialTheme.typography.bodySmall,
+                modifier = Modifier.padding(top = 2.dp))
+            ChipFlow(Modifier.padding(top = 8.dp)) {
+                Button(enabled = enabled, onClick = { onAnswer(true) }) { Text("Archive") }
+                OutlinedButton(enabled = enabled, onClick = { onAnswer(false) }) { Text("Keep it open") }
+            }
+        }
+    }
+}
+
+/** A question the user dismissed: kept in the conversation, small and greyed out, so it doesn't take focus. */
+@Composable
+private fun DismissedQuestion(text: String) {
+    val condensed = remember(text) { ReplyParts.condensed(text) }
+    val quiet = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
+    Column(Modifier.fillMaxWidth().padding(vertical = 2.dp).semantics(mergeDescendants = true) {}) {
+        Text("You dismissed this question", style = MaterialTheme.typography.labelSmall, color = quiet)
+        Text(condensed, style = MaterialTheme.typography.bodySmall, color = quiet, maxLines = 6,
+            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
     }
 }
 

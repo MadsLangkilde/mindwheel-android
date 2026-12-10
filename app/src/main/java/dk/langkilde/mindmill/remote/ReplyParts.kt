@@ -160,6 +160,14 @@ object ReplyParts {
      * and app notes aside), ends with options, and the session isn't working. Older replies' options are history, and
      * so are the last reply's when the Mac says the user has left that question behind ([leftBehind]).
      */
+    /** A reply as a dismissed question keeps it: its words, then its options as plain lines. */
+    fun condensed(markdown: String): String = parse(markdown).joinToString("\n") { part ->
+        when (part) {
+            is ReplyPart.Text -> part.markdown.trim()
+            is ReplyPart.Choices -> part.options.joinToString("\n") { "• " + it.label }
+        }
+    }.trim()
+
     /** The last reply, when it is the last thing in the session (steps and app notes aside) and the session isn't working. */
     fun waitingIndex(items: List<ChatItem>, busy: Boolean): Int? {
         if (busy) return null

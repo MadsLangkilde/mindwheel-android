@@ -659,7 +659,7 @@ private fun WebSlide(url: String, html: String?, onOpen: () -> Unit) {
                 AndroidView(
                     factory = { ctx ->
                         ZoomWebView(ctx).apply {
-                            setBackgroundColor(android.graphics.Color.TRANSPARENT)
+                            setBackgroundColor(if (html != null) android.graphics.Color.TRANSPARENT else android.graphics.Color.WHITE)
                             WebZoom.configure(this)
                             webChromeClient = object : WebChromeClient() {
                                 override fun onProgressChanged(view: WebView, newProgress: Int) { progress = newProgress }

@@ -354,14 +354,36 @@ private fun SessionMenu(s: Screen.SessionChat, go: (Screen) -> Unit) {
 private fun TestMenuItems(session: String, title: String, scopeId: String?, close: () -> Unit, go: (Screen) -> Unit) {
     val app = LocalApp.current
     val ui = rememberCoroutineScope()
-    val (loaded, retry) = rememberLoad(session, scopeId) { app.call("test.status", jsonOf("scope" to scopeId)) }
-    val status = Loaded(loaded.value?.let(TestTarget::list), loaded.loading, loaded.error, loaded.waiting, loaded.pulled)
-    val broken = loaded.value.objects("deliveries").mapNotNull(Delivery::parse).filter { it.session == session }
+    val currentScope = rememberCurrentScope()
+    var tick by remember { mutableIntStateOf(0) }
+    // The session's scope first; when that has nothing this phone can test (a scope with no repository of its own),
+    // the scope the Test screen shows, as building a session's version from there works the same.
+    val (loaded, retry) = rememberLoad(session, scopeId, currentScope, trigger = tick) {
+        val own = app.call("test.status", jsonOf("scope" to scopeId))
+        val ownTargets = TestTarget.list(own).filter { TestTarget.forAndroid(it.type) }
+        if (ownTargets.isEmpty() && own.bool("checking") != true && currentScope != null && currentScope != scopeId) {
+            currentScope to app.call("test.status", jsonOf("scope" to currentScope))
+        } else {
+            scopeId to own
+        }
+    }
+    val testScope = loaded.value?.first ?: scopeId
+    val answer = loaded.value?.second
+    // Right after the Mac starts it is still looking at its tools and nothing is ready yet: ask again, as Test does.
+    LaunchedEffect(answer) {
+        if (answer?.bool("checking") == true) {
+            delay(3_000)
+            tick++
+        }
+    }
+    val status = Loaded(answer?.let { TestTarget.list(it).filter { t -> TestTarget.forAndroid(t.type) } }, loaded.loading, loaded.error, loaded.waiting, loaded.pulled)
+    val checking = answer?.bool("checking") == true
+    val broken = answer.objects("deliveries").mapNotNull(Delivery::parse).filter { it.session == session }
         .maxByOrNull { it.created ?: Double.NEGATIVE_INFINITY }
         ?.takeIf { it.wentWrong && it.fix?.pending != true && it.fix?.underway != true }
     val openTest = {
         close()
-        app.buildFrom.pick(scopeId, BuildSource(session, title))
+        app.buildFrom.pick(testScope, BuildSource(session, title))
         go(Screen.Test)
     }
     Text("Test", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary,
@@ -371,7 +393,7 @@ private fun TestMenuItems(session: String, title: String, scopeId: String?, clos
         targets == null && status.error != null -> DropdownMenuItem(
             text = { MenuText("Couldn't check testing", status.error) }, onClick = { retry() },
         )
-        targets == null -> DropdownMenuItem(
+        targets == null || (checking && targets.none { it.canDeliver }) -> DropdownMenuItem(
             text = { MenuText("Checking what can be tested…", null) }, onClick = {}, enabled = false,
             leadingIcon = { CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp) },
         )
@@ -388,7 +410,7 @@ private fun TestMenuItems(session: String, title: String, scopeId: String?, clos
                 onClick = {
                     if (why != null) openTest() else {
                         close()
-                        app.requestTestBuild(t, scopeId, session)
+                        app.requestTestBuild(t, testScope, session)
                     }
                 },
             )

@@ -86,6 +86,8 @@ data class ChatItem(
     val failed: Boolean = false,
     val key: Long? = null,
     val previews: ChatPreviews? = null,
+    /** A question the user dismissed: shown small and greyed out. */
+    val dismissed: Boolean = false,
 ) {
     companion object {
         fun parse(o: JsonObject): ChatItem {
@@ -100,6 +102,7 @@ data class ChatItem(
                 body = o.string("body") ?: line?.second ?: text,
                 spoken = o.bool("spoken") == true,
                 previews = ChatPreviews.parse(o.obj("previews")),
+                dismissed = o.bool("dismissed") == true,
             )
         }
     }

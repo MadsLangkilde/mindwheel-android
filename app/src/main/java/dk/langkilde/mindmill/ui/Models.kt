@@ -124,6 +124,10 @@ data class SessionInfo(
     val aboutFactoryName: String? = null,
     /** A question the session put to the overview session, which the user may answer too (`session.send`). */
     val asks: SessionAsk? = null,
+    /** It tried to archive itself without the user's word: ask "Archive this session?" with Archive and Keep It Open. */
+    val asksArchive: Boolean = false,
+    /** Its work is done and it waits for the user to archive it or keep it open (`offersArchive`). */
+    val offersArchive: Boolean = false,
 ) {
     /** "Limit · carries on 14:32", for a session a usage limit stopped. */
     fun limitText(now: Instant = Instant.now(), zone: ZoneId = ZoneId.systemDefault()): String? =
@@ -169,6 +173,8 @@ data class SessionInfo(
             aboutFactoryId = o.obj("aboutFactory")?.text("id")?.takeIf { it.isNotBlank() },
             aboutFactoryName = o.obj("aboutFactory")?.string("name"),
             asks = SessionAsk.parse(o.obj("asks")),
+            asksArchive = o.bool("asksArchive") == true,
+            offersArchive = o.bool("offersArchive") == true,
         )
     }
 }
