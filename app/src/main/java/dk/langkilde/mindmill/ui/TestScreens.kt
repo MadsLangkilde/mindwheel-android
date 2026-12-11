@@ -151,7 +151,7 @@ fun TestScreen(nav: Nav) {
         rechecking = true
         ui.launch {
             runCatching { app.call("action.run", jsonOf("name" to "test.check", "params" to jsonOf("scope" to scopeId)), 5 * 60_000L) }
-                .onFailure { app.done(it.userMessage(), error = true) }
+                .onFailure { app.problem(it) }
             rechecking = false
             retry()
         }
@@ -184,13 +184,12 @@ fun TestScreen(nav: Nav) {
             try {
                 val o = app.actions.stopTest(t.id, scopeId)
                 when {
-                    o.isMissingAction("test.stop") -> app.done("Update Mindmill on $mac to stop a build from the phone.", error = true)
-                    o.status == ActionOutcome.Status.DONE -> app.done(o.speech.ifBlank { "Stopped building ${t.title}." })
-                    o.status == ActionOutcome.Status.FAILED -> app.done(o.speech.ifBlank { "Couldn't stop building ${t.title}." }, error = true)
+                    o.isMissingAction("test.stop") -> app.problem("Update Mindmill on $mac to stop a build from the phone.")
+                    o.status == ActionOutcome.Status.FAILED -> app.problem(o.speech.ifBlank { "Couldn't stop building ${t.title}." })
                     else -> Unit
                 }
             } catch (e: Exception) {
-                app.done(e.userMessage(), error = true)
+                app.problem(e)
             }
             stopping = stopping - t.id
             retry()
@@ -662,7 +661,7 @@ private fun RemoveBuildButton(d: Delivery) {
     val app = LocalApp.current
     val ui = rememberCoroutineScope()
     TextButton(onClick = {
-        ui.launch { runCatching { app.deliveries.remove(d) }.onFailure { app.done("Couldn't remove it. ${it.userMessage()}", error = true) } }
+        ui.launch { runCatching { app.deliveries.remove(d) }.onFailure { app.problem("Couldn't remove it. ${it.userMessage()}") } }
     }) { Text("Remove", color = MaterialTheme.colorScheme.error) }
 }
 
@@ -686,7 +685,7 @@ private fun InstallPermissionGuide(d: Delivery) {
                     }
                 }) { Text("Open settings") }
                 OutlinedButton(onClick = {
-                    if (app.deliveries.canInstall()) app.deliveries.install(d) else app.done("Not allowed yet. Turn on “Allow from this source” for Mindmill.", error = true)
+                    if (app.deliveries.canInstall()) app.deliveries.install(d) else app.problem("Not allowed yet. Turn on “Allow from this source” for Mindmill.")
                 }) { Text("Check again") }
             }
         }

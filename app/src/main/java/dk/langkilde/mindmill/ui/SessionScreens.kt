@@ -41,6 +41,9 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.material3.AlertDialog
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -197,17 +200,16 @@ private fun BringBackDialog(s: SessionInfo, nav: Nav, onDismiss: () -> Unit) {
             scope.launch {
                 try {
                     when (val r = SessionArchive.restore(app, s)) {
-                        is RestoreOutcome.Gone -> app.done(r.message)
+                        is RestoreOutcome.Gone -> app.problem(r.message)
                         is RestoreOutcome.Restored -> if (s.isLink) {
                             val back = s.copy(archived = false)
-                            app.done("“${s.title}” is back. ${RestoreOutcome.linkHome(s)}", "Open", { openSession(app, scope, nav, back) })
                         } else {
                             nav.go(Screen.SessionChat(s.id, r.session?.title ?: s.title))
                         }
                     }
                     app.bumpRefresh()
                 } catch (e: Exception) {
-                    app.done(e.userMessage(), error = true)
+                    app.problem(e)
                 }
             }
         },
@@ -387,6 +389,7 @@ fun IncognitoMark(modifier: Modifier = Modifier) {
 @Composable
 fun SessionChatScreen(nav: Nav, id: String, title: String) {
     var sessionTitle by remember(id) { mutableStateOf(title) }
+    KeepQuestion(nav, id)
     ChatPane(id, emptyText = "No messages yet.", onTitle = { sessionTitle = it }, openScreen = { nav.go(it) }) { s ->
         Column {
             Row(Modifier.padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -403,4 +406,57 @@ fun SessionChatScreen(nav: Nav, id: String, title: String) {
             }
         }
     }
+}
+
+/**
+ * Leaving a conversation started from Ask Mindmill asks whether to keep it: in Plan or in Build (the Mac's guess
+ * first), or not at all. Dismissing the question stays in it. Incognito ones, and those on a Mac that can't file them,
+ * are left without asking.
+ */
+@Composable
+private fun KeepQuestion(nav: Nav, id: String) {
+    val app = LocalApp.current
+    val chats = app.liveChat.chats
+    val chat = remember(id) { chats.acquire(id) }
+    DisposableEffect(chat) { onDispose { chats.release(chat.id) } }
+    val version by chat.version.collectAsState()
+    val guess = remember(chat, version) { chat.log.fileGuess }
+    val session = remember(chat, version) { chat.log.session?.let(SessionInfo::parse) }
+    val asks = guess != null && session?.ask == true && !session.incognito
+    val asksNow by rememberUpdatedState(asks)
+    var leaving by remember(id) { mutableStateOf<(() -> Unit)?>(null) }
+    val guard = remember(id) { LeaveGuard { leave -> asksNow.also { if (it) leaving = leave } } }
+    DisposableEffect(guard) {
+        nav.guardLeaving(guard)
+        onDispose { nav.release(guard) }
+    }
+    val leave = leaving ?: return
+    val first = if (guess == Mode.BUILD.id) Mode.BUILD else Mode.PLAN
+    val other = if (first == Mode.BUILD) Mode.PLAN else Mode.BUILD
+    fun answer(space: Mode?) {
+        leaving = null
+        app.scope.launch {
+            try {
+                if (space == null) app.call("session.abandon", jsonOf("id" to id))
+                else app.call("session.file", jsonOf("id" to id, "space" to space.id))
+                app.bumpRefresh()
+            } catch (e: Exception) {
+                app.problem(e)
+            }
+        }
+        leave()
+    }
+    AlertDialog(
+        onDismissRequest = { leaving = null },
+        title = { Text("Keep this conversation?") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("You asked Mindmill this. Keep it with your ${first.title} sessions, or let it go.")
+                Button(onClick = { answer(first) }, modifier = Modifier.fillMaxWidth()) { Text("Keep in ${first.title}") }
+                OutlinedButton(onClick = { answer(other) }, modifier = Modifier.fillMaxWidth()) { Text("Keep in ${other.title}") }
+                OutlinedButton(onClick = { answer(null) }, modifier = Modifier.fillMaxWidth()) { Text("Don't keep it") }
+            }
+        },
+        confirmButton = { TextButton(onClick = { leaving = null }) { Text("Stay") } },
+    )
 }

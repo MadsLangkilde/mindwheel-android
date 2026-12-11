@@ -210,7 +210,6 @@ fun FactoryEditorScreen(nav: Nav, id: String?, duplicate: Boolean) {
                         try {
                             val r = app.call("factory.config.save", d.forSave())
                             val newId = r.text("id") ?: d.id
-                            app.done(if (d.id == null) "Created ${d.name}." else "Saved ${d.name}.")
                             app.bumpRefresh()
                             if (newId != null && d.id == null) nav.replace(Screen.FactoryEditor(newId)) else nav.back()
                         } catch (e: RemoteException) {
@@ -251,11 +250,10 @@ fun FactoryEditorScreen(nav: Nav, id: String?, duplicate: Boolean) {
 
 suspend fun deleteFactory(app: dk.langkilde.mindmill.MindmillApp, id: String, name: String): Boolean = try {
     app.call("factory.config.delete", jsonOf("id" to id))
-    app.done("Deleted $name.")
     app.bumpRefresh()
     true
 } catch (e: Exception) {
-    app.done("Couldn't delete $name: ${e.userMessage()}", error = true)
+    app.problem("Couldn't delete $name: ${e.userMessage()}")
     false
 }
 

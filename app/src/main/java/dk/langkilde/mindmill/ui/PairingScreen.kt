@@ -131,7 +131,6 @@ fun PairingScreen(reason: String?, embedded: Boolean = false, onPaired: () -> Un
         scope.launch {
             try {
                 app.connection.pair(found, code, app.deviceName())
-                app.done("Paired with ${found.name}.")
                 onPaired()
             } catch (e: Exception) {
                 problem = pairingProblem(e, found.name)

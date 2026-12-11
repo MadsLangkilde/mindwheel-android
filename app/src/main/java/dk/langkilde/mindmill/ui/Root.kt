@@ -237,6 +237,7 @@ private fun androidx.compose.foundation.layout.ColumnScope.MainColumn(
     openDrawer: (() -> Unit)?,
 ) {
     val nav = remember(navigator) { Nav(navigator) }
+    EndLiveWhenLeft(navigator)
     TopBar(navigator, openDrawer)
     Column(Modifier.padding(horizontal = 16.dp).heightAtMost(0.45f).verticalScroll(rememberScrollState())) {
         ConnectionBanner(conn)
@@ -244,7 +245,6 @@ private fun androidx.compose.foundation.layout.ColumnScope.MainColumn(
         AppNotice(nav)
     }
     MindmillNavDisplay(navigator, twoPane, Modifier.weight(1f).fillMaxWidth()) { n, s -> ScreenContent(n, s) }
-    FlashBar(nav)
 }
 
 /**
@@ -298,15 +298,6 @@ private fun TopBar(navigator: Navigator, openDrawer: (() -> Unit)?) {
             }
         }
         (current as? Screen.SessionChat)?.let { SessionMenu(it) { s -> navigator.go(s) } }
-        if (current !is Screen.NewSession) {
-            FilledTonalIconButton(
-                onClick = { navigator.go(newSessionFrom(current, ctx.mode)) },
-                colors = IconButtonDefaults.filledTonalIconButtonColors(
-                    containerColor = MaterialTheme.colorScheme.primaryContainer,
-                    contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                ),
-            ) { Icon(Icons.Default.AutoAwesome, contentDescription = "Ask Mindmill") }
-        }
     }
 }
 
@@ -461,37 +452,27 @@ private fun AppNotice(nav: Nav) {
     )
 }
 
-/** What just finished, at the bottom of the layout above the tabs; it goes away by itself. */
+/**
+ * Live voice talks in one session: once that session isn't on the way back any more (the user went back from it,
+ * or to another section or mode), it stops talking and listening. A new chat being started live counts as its session.
+ */
 @Composable
-private fun FlashBar(nav: Nav) {
+private fun EndLiveWhenLeft(navigator: Navigator) {
     val app = LocalApp.current
-    val flash by app.flash.collectAsState()
-    val n: Notice = flash ?: return
-    LaunchedEffect(n.id) {
-        delay(if (n.action != null || n.error) 7_000 else 4_000)
-        app.dismissFlash(n.id)
-    }
-    val cs = MaterialTheme.colorScheme
-    Surface(
-        color = if (n.error) cs.errorContainer else cs.inverseSurface,
-        shape = MaterialTheme.shapes.medium,
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
-    ) {
-        Row(Modifier.padding(start = 16.dp, end = 4.dp, top = 4.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text(
-                n.text, style = MaterialTheme.typography.bodyMedium,
-                color = if (n.error) cs.onErrorContainer else cs.inverseOnSurface,
-                modifier = Modifier.weight(1f).padding(vertical = 8.dp),
-            )
-            if (n.action != null && n.route != null) {
-                TextButton(onClick = { app.dismissFlash(n.id); nav.follow(n.route) }) {
-                    Text(n.action, color = if (n.error) cs.error else cs.inversePrimary)
-                }
-            }
-            IconButton(onClick = { app.dismissFlash(n.id) }) {
-                Icon(Icons.Default.Close, contentDescription = "Dismiss", tint = if (n.error) cs.onErrorContainer else cs.inverseOnSurface)
-            }
+    val live by app.liveChat.ui.collectAsState()
+    val voiceUi by app.voice.ui.collectAsState()
+    val voiceOn = voiceUi.active || voiceUi.starting
+    val talking = live.session.takeIf { live.active } ?: voiceUi.session.takeIf { voiceOn }
+    val startingNew = (live.active && live.fromNew && live.session == null) || (voiceOn && voiceUi.newSession != null && voiceUi.session == null)
+    val state = navigator.state
+    LaunchedEffect(talking, startingNew, state) {
+        val onNew = state.top is Screen.NewSession
+        val open = when {
+            talking != null -> onNew || state.history.any { (it.screen as? Screen.SessionChat)?.id == talking }
+            startingNew -> onNew
+            else -> true
         }
+        if (!open) app.endLive()
     }
 }
 
@@ -549,6 +530,7 @@ fun Screen.title(): String = when (this) {
     Screen.LiveMeeting -> "Meeting on this phone"
     is Screen.Web -> title
     is Screen.LinkViewer -> "Preview"
+    is Screen.Capture -> "Share a page"
     is Screen.BuildLog -> "Build log"
     is Screen.SkillsTools -> "Skills and tools"
     is Screen.SkillEditor -> name ?: "New skill"
@@ -641,8 +623,7 @@ object SessionArchive {
     }
 
     /**
-     * Archives or restores [id] and says so at the bottom, with Undo. Archiving an [incognito] session deletes it, so
-     * there is nothing to undo.
+     * Archives or restores [id]; archiving an [incognito] session deletes it. The lists show the change.
      */
     fun toggle(
         app: dk.langkilde.mindmill.MindmillApp, scope: kotlinx.coroutines.CoroutineScope, id: String, title: String, archive: Boolean,
@@ -651,11 +632,8 @@ object SessionArchive {
         scope.launch {
             try {
                 set(app, id, archive)
-                val undo: () -> Unit = { toggle(app, scope, id, title, !archive) }
-                if (archive && incognito) app.done("Deleted “$title”.")
-                else app.done(if (archive) "Archived “$title”." else "Restored “$title”.", "Undo", undo)
             } catch (e: Exception) {
-                app.done(e.userMessage(), error = true)
+                app.problem(e)
             }
         }
     }
@@ -959,6 +937,7 @@ private fun ScreenContent(nav: Nav, screen: Screen) {
         Screen.LiveMeeting -> LiveMeetingScreen(nav)
         is Screen.Web -> WebScreen(s.title, s.url, s.preview)
         is Screen.LinkViewer -> LinkViewerScreen(nav, s.session, s.reply, s.start)
+        is Screen.Capture -> CaptureScreen(nav, s.session, s.url)
         is Screen.BuildLog -> BuildLogScreen(s.delivery, s.title)
         is Screen.SkillsTools -> SkillsToolsScreen(nav, s.tab)
         is Screen.SkillEditor -> SkillEditorScreen(nav, s.name, s.location, s.scope)

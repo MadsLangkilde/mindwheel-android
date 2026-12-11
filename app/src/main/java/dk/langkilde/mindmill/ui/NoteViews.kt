@@ -76,9 +76,8 @@ fun SuggestionCards(
                 app.call(if (add) "inbox.approve" else "inbox.reject", jsonOf("ids" to ids))
                 gone = gone + ids
                 val what = list.singleOrNull()?.let { "“${it.title}”" } ?: "${list.size} suggestions"
-                app.done(if (add) "Added $what." else "Dismissed $what.")
             } catch (e: Exception) {
-                app.done(e.userMessage(), error = true)
+                app.problem(e)
             }
             busy = busy - ids.toSet()
             onChanged()
@@ -134,9 +133,8 @@ fun SharingRow(entryId: String, sharing: Sharing, onChanged: (Sharing) -> Unit) 
                 val r = app.call("entry.share", jsonOf("id" to entryId, "shared" to shared))
                 val now = Sharing.parse(r.obj("sharing") ?: r.takeIf { it.containsKey("state") }) ?: sharing.copy(shared = shared)
                 onChanged(now)
-                app.done(if (shared) "Shared: it goes into the project's next commit." else "Private now.")
             } catch (e: Exception) {
-                app.done(e.userMessage(), error = true)
+                app.problem(e)
             }
             busy = false
         }
@@ -178,10 +176,10 @@ fun NoteActions(nav: Nav, id: String, title: String, status: String?, onChanged:
             when {
                 o.status == ActionOutcome.Status.CANCELLED -> Unit
                 o.ok && session != null -> return session
-                else -> app.done(o.speech.ifBlank { "That didn't work." }, error = true)
+                else -> app.problem(o.speech.ifBlank { "That didn't work." })
             }
         } catch (e: Exception) {
-            app.done(e.userMessage(), error = true)
+            app.problem(e)
         } finally {
             busy = null
         }
@@ -254,7 +252,6 @@ fun NewNoteScreen(nav: Nav) {
                         jsonOf("scope" to app.currentScope, "section" to "notes", "title" to title.trim().ifBlank { NoteText.titleFrom(body) }, "body" to body),
                     ).text("id")
                 }
-                app.done("Noted.")
                 if (!id.isNullOrBlank()) nav.replace(Screen.Entry(id)) else nav.back()
             } catch (e: Exception) {
                 problem = e.userMessage()
@@ -314,11 +311,8 @@ fun SharingDefaultsScreen(startScope: String?) {
                     "applyExisting" to applyExisting,
                 ))
                 changed = changed?.with(d.section, shared)
-                val n = r.int("changed") ?: 0
-                app.done("New ${d.title.lowercase()} are ${if (shared) "shared" else "private"} from now on." +
-                    if (n > 0) " $n already there changed too." else "")
             } catch (e: Exception) {
-                app.done(e.userMessage(), error = true)
+                app.problem(e)
             }
             busy = null
         }

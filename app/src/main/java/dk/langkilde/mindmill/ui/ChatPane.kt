@@ -39,6 +39,7 @@ import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Forum
 import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.HourglassTop
+import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.PanTool
@@ -88,6 +89,8 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.material3.IconButton
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.ContentPaste
+import androidx.compose.material3.AlertDialog
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.LinkAnnotation
@@ -110,8 +113,10 @@ import dk.langkilde.mindmill.remote.ChatRow
 import dk.langkilde.mindmill.remote.ChatRows
 import dk.langkilde.mindmill.remote.ChoiceOption
 import dk.langkilde.mindmill.remote.ConnectionState
+import dk.langkilde.mindmill.remote.PastedText
 import dk.langkilde.mindmill.remote.ReplyPart
 import dk.langkilde.mindmill.remote.ReplyLinks
+import dk.langkilde.mindmill.remote.RemoteException
 import dk.langkilde.mindmill.remote.ReplyParts
 import dk.langkilde.mindmill.remote.ReplyPreviews
 import dk.langkilde.mindmill.remote.SkillInfo
@@ -160,17 +165,17 @@ fun rememberDictation(onText: (String) -> Unit): Dictation {
             override fun onProblem(message: String) {
                 d.listening = false
                 d.partial = ""
-                app.done(message, error = true)
+                app.problem(message)
             }
         })
     }
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
-        if (ok) { d.listening = true; recognizer.start(Locale.getDefault()) } else app.done("Mindmill needs the microphone for dictation.", error = true)
+        if (ok) { d.listening = true; recognizer.start(Locale.getDefault()) } else app.problem("Mindmill needs the microphone for dictation.")
     }
     d.startFn = {
         when {
-            app.voice.ui.value.active || app.liveChat.active -> app.done("End the conversation first: both need the microphone.", error = true)
-            app.meeting.isLive -> app.done("A meeting is recording on the phone: it has the microphone.", error = true)
+            app.voice.ui.value.active || app.liveChat.active -> app.problem("End the conversation first: both need the microphone.")
+            app.meeting.isLive -> app.problem("A meeting is recording on the phone: it has the microphone.")
             context.hasPermission(Manifest.permission.RECORD_AUDIO) -> { d.listening = true; recognizer.start(Locale.getDefault()) }
             else -> permission.launch(Manifest.permission.RECORD_AUDIO)
         }
@@ -192,13 +197,13 @@ fun rememberLiveStarter(): (() -> Unit) -> Unit {
     var pending by remember { mutableStateOf<(() -> Unit)?>(null) }
     val permissions = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { granted ->
         if (granted[Manifest.permission.RECORD_AUDIO] == true) pending?.invoke()
-        else app.done("Mindmill needs the microphone to talk live.", error = true)
+        else app.problem("Mindmill needs the microphone to talk live.")
         pending = null
     }
     return { start ->
         when {
-            app.meeting.isLive -> app.done("A meeting is recording on the phone. Stop it first: both need the microphone.", error = true)
-            app.voice.ui.value.active -> app.done("End the voice conversation first: both need the microphone.", error = true)
+            app.meeting.isLive -> app.problem("A meeting is recording on the phone. Stop it first: both need the microphone.")
+            app.voice.ui.value.active -> app.problem("End the voice conversation first: both need the microphone.")
             else -> {
                 val wanted = buildList {
                     add(Manifest.permission.RECORD_AUDIO)
@@ -217,14 +222,19 @@ fun rememberLiveStarter(): (() -> Unit) -> Unit {
 /** Where the message box's slash list comes from: a session's skills, or (no session yet) a scope's. */
 data class SlashSource(val session: String?, val scope: String?)
 
-/** The skills for [source] (`skills.list`, cached in the app), loaded once a slash is typed and again on `skills.changed`. */
+/**
+ * The skills for [source] (`skills.list`): what the app had at once, then asked again each time a slash is typed and on
+ * `skills.changed`.
+ */
 @Composable
 private fun rememberSlashSkills(source: SlashSource?, wanted: Boolean): List<SkillInfo> {
     val app = LocalApp.current
     val version by app.skillsVersion.collectAsState()
     var skills by remember(source) { mutableStateOf(emptyList<SkillInfo>()) }
     LaunchedEffect(source, version, wanted) {
-        if (source != null && wanted) skills = runCatching { app.skillsFor(source.session, source.scope) }.getOrDefault(emptyList())
+        if (source == null || !wanted) return@LaunchedEffect
+        skills = runCatching { app.skillsFor(source.session, source.scope) }.getOrDefault(skills)
+        skills = runCatching { app.skillsFor(source.session, source.scope, fresh = true) }.getOrDefault(skills)
     }
     return skills
 }
@@ -234,11 +244,13 @@ private fun rememberSlashSkills(source: SlashSource?, wanted: Boolean): List<Ski
  * read aloud); with text, it sends. While live chat runs here the button ends it. Typing `/` lists the skills of
  * [slash] above it, in the layout; picking one puts its command in the box. While a usage limit is reached nothing
  * can be sent: what is typed stays, and a line above the box says until when. [giveBack] is a message that wasn't
- * sent, put back in the box (then [onGivenBack]).
+ * sent, put back in the box (then [onGivenBack]). A long paste doesn't fill the box: it shows above it as a chip and
+ * goes after what was typed ([PastedText]); [onSend] gets the message and, with pastes, what the conversation shows
+ * instead (`display`), else null.
  */
 @Composable
 fun Composer(
-    onSend: (String) -> Unit,
+    onSend: (text: String, display: String?) -> Unit,
     liveHere: Boolean,
     onLive: () -> Unit,
     onEndLive: () -> Unit,
@@ -250,6 +262,7 @@ fun Composer(
     onGivenBack: () -> Unit = {},
 ) {
     var draft by rememberSaveable(draftKey, stateSaver = TextFieldValue.Saver) { mutableStateOf(TextFieldValue("")) }
+    var pastes by rememberSaveable(draftKey) { mutableStateOf(listOf<String>()) }
     LaunchedEffect(giveBack) {
         val back = giveBack ?: return@LaunchedEffect
         val text = if (draft.text.isBlank()) back else back + "\n" + draft.text
@@ -268,7 +281,66 @@ fun Composer(
             }
         }
         lock?.let { LimitLine(it, Modifier.padding(top = 4.dp)) }
-        ComposerRow(draft, { draft = it }, placeholder, onSend, liveHere, onLive, onEndLive, locked = lock != null)
+        if (pastes.isNotEmpty()) PastedChips(pastes) { i -> pastes = pastes.filterIndexed { k, _ -> k != i } }
+        ComposerRow(
+            draft,
+            setDraft = { v ->
+                val taken = PastedText.takeLongInsert(draft.text, v.text)
+                if (taken != null) pastes = pastes + taken.second else draft = v
+            },
+            placeholder,
+            canSend = draft.text.isNotBlank() || pastes.isNotEmpty(),
+            onSend = {
+                val message = PastedText.message(draft.text, pastes)
+                val display = if (pastes.isEmpty()) null else PastedText.display(draft.text, pastes)
+                draft = TextFieldValue("")
+                pastes = emptyList()
+                if (message.isNotEmpty()) onSend(message, display)
+            },
+            liveHere, onLive, onEndLive, locked = lock != null,
+        )
+    }
+}
+
+/** The long texts pasted into the message box, one chip each, wrapping whole: a tap shows the text, the cross removes it. */
+@Composable
+private fun PastedChips(pastes: List<String>, onRemove: (Int) -> Unit) {
+    var shown by remember { mutableStateOf<Int?>(null) }
+    val cs = MaterialTheme.colorScheme
+    ChipFlow(Modifier.padding(top = 6.dp)) {
+        pastes.forEachIndexed { i, text ->
+            val label = PastedText.label(text)
+            Surface(shape = RoundedCornerShape(10.dp), color = cs.surfaceContainerHigh) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Row(
+                        Modifier.clickable(onClickLabel = "Show the pasted text") { shown = i }
+                            .heightIn(min = 40.dp).padding(start = 10.dp, end = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(Icons.Default.ContentPaste, contentDescription = null, tint = cs.primary, modifier = Modifier.size(16.dp))
+                        Text(label, style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(start = 6.dp))
+                    }
+                    IconButton(onClick = { if (shown == i) shown = null; onRemove(i) }) {
+                        Icon(Icons.Default.Close, contentDescription = "Remove $label", modifier = Modifier.size(18.dp))
+                    }
+                }
+            }
+        }
+    }
+    shown?.let { i ->
+        val text = pastes.getOrNull(i) ?: return@let
+        AlertDialog(
+            onDismissRequest = { shown = null },
+            title = { Text(PastedText.label(text)) },
+            text = {
+                SelectionContainer {
+                    Text(text, style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace,
+                        modifier = Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState()))
+                }
+            },
+            confirmButton = { TextButton(onClick = { shown = null }) { Text("Close") } },
+            dismissButton = { TextButton(onClick = { shown = null; onRemove(i) }) { Text("Remove") } },
+        )
     }
 }
 
@@ -277,7 +349,8 @@ private fun ComposerRow(
     draft: TextFieldValue,
     setDraft: (TextFieldValue) -> Unit,
     placeholder: String,
-    onSend: (String) -> Unit,
+    canSend: Boolean,
+    onSend: () -> Unit,
     liveHere: Boolean,
     onLive: () -> Unit,
     onEndLive: () -> Unit,
@@ -289,17 +362,13 @@ private fun ComposerRow(
             modifier = Modifier.weight(1f), maxLines = 6, shape = RoundedCornerShape(20.dp),
         )
         val button = when {
-            draft.text.isNotBlank() -> 0
+            canSend -> 0
             liveHere -> 1
             else -> 2
         }
         Crossfade(button, Modifier.padding(start = 6.dp), animationSpec = tween(180), label = "composer") { b ->
             when (b) {
-                0 -> FilledIconButton(enabled = !locked, onClick = {
-                    val text = draft.text.trim()
-                    setDraft(TextFieldValue(""))
-                    if (text.isNotEmpty()) onSend(text)
-                }) { Icon(Icons.AutoMirrored.Filled.Send, contentDescription = "Send") }
+                0 -> FilledIconButton(enabled = !locked, onClick = onSend) { Icon(Icons.AutoMirrored.Filled.Send, contentDescription = "Send") }
                 1 -> FilledIconButton(
                     onClick = onEndLive,
                     colors = IconButtonDefaults.filledIconButtonColors(
@@ -515,12 +584,12 @@ fun ChatPane(
     val openOutside = rememberBrowserOpener()
     val openLink = rememberLinkOpener()
 
-    fun send(text: String) {
+    fun send(text: String, display: String? = null) {
         val asked = log.session?.let(SessionInfo::parse)?.asks
         if (asked != null) answered = asked
         scope.launch {
             try {
-                chat.send(text)
+                chat.send(text, display = display)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -561,12 +630,30 @@ fun ChatPane(
         scope.launch {
             try {
                 app.call("session.archiveAnswer", jsonOf("id" to id, "archive" to archive))
-                if (archive) app.done("Archived.")
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 archiveAnswered = false
                 app.notSent(e)
+            }
+        }
+    }
+
+    var trustBusy by remember(id) { mutableStateOf(false) }
+
+    fun answerTrust(trust: Boolean) {
+        trustBusy = true
+        scope.launch {
+            try {
+                app.call("session.trust", jsonOf("id" to id, "trust" to trust))
+                chat.fetch()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (e is RemoteException && e.isUnknownMethod) app.problem("Update Mindmill on the Mac to answer this here.")
+                else app.problem(e)
+            } finally {
+                trustBusy = false
             }
         }
     }
@@ -654,11 +741,11 @@ fun ChatPane(
                             item.role == "assistant" -> Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                 val showLinks: (Int) -> Unit = { start -> openScreen(Screen.LinkViewer(id, item.text.hashCode(), start)) }
                                 val answerable = row.index == active && !locked
-                                AssistantMessage(item.text, if (answerable) ::send else null,
+                                AssistantMessage(item.text, if (answerable) { t: String -> send(t) } else null,
                                     onDismiss = if (row.index == waiting && !locked) ({ dismissQuestion(row.index, null) }) else null, onLink = { url ->
                                     val at = ReplyLinks.of(item.text).links.indexOfFirst { it.url == url }
                                     if (at >= 0) openLink(url) { showLinks(at) } else openOutside(url)
-                                })
+                                }, onCapture = { url -> openScreen(Screen.Capture(id, url)) })
                                 when (val p = remember(item) { ReplyParts.previewsOf(item) }) {
                                     is ReplyPreviews.Slideshow -> PreviewsCard(p.previews) {
                                         openScreen(Screen.Web("Options", PreviewWebViewClient.url(p.previews.id), preview = true))
@@ -690,27 +777,132 @@ fun ChatPane(
             }
         }
         problem?.let { ErrorState(it, onRetry = { scope.launch { chat.fetch() } }, compact = true) }
-        if (log.state == "blocked" && !busy) PermissionCard(id, log.denials)
+        val background = session?.background != null
+        if (log.state == "blocked" && !busy && !background) PermissionCard(id, log.denials)
         val asksArchive = session?.asksArchive == true && !archiveAnswered && !log.busy
         AnimatedVisibility(asksArchive, enter = CalmEnter, exit = CalmExit) {
             ArchiveAskCard(enabled = !locked, onAnswer = ::answerArchive)
         }
+        session?.trustAsk?.let { TrustAskCard(it, enabled = !trustBusy, onAnswer = ::answerTrust) }
         AnimatedVisibility(asks != null, enter = CalmEnter, exit = CalmExit) {
             shownAsk?.let { a ->
-                AskCard(a, enabled = !locked && asks != null, onAnswer = ::send,
+                AskCard(a, enabled = !locked && asks != null, onAnswer = { send(it) },
                     onDismiss = { dismissQuestion(active, a) })
             }
         }
         if (queued > 0) QueuedLine(queued)
-        Composer(
+        if (background) BackgroundSessionCard(id, state = session?.state?.ifEmpty { null } ?: log.state,
+            prompt = session?.background?.prompt, onChanged = { scope.launch { chat.fetch() } })
+        else Composer(
             placeholder = placeholder, draftKey = id, slash = SlashSource(id, null),
-            onSend = ::send,
+            onSend = { text, display -> send(text, display) },
             liveHere = liveHere,
             onLive = { startLive { app.startLive(id) } },
             onEndLive = { app.endLive() },
             giveBack = giveBack,
             onGivenBack = { giveBack = null },
         )
+    }
+}
+
+/**
+ * In place of the message box for a Claude Code background session a project's skill started: its lead talks to it,
+ * and the user answers it in Terminal on the Mac, or here when the Mac says what it waits for (`background.prompt`,
+ * answered with `session.backgroundAnswer`). Stop stops it (`session.stop`).
+ */
+@Composable
+private fun BackgroundSessionCard(session: String, state: String, prompt: BackgroundPrompt?, onChanged: () -> Unit) {
+    val app = LocalApp.current
+    val scope = rememberCoroutineScope()
+    var stopping by remember(session) { mutableStateOf(false) }
+    var answering by remember(session, prompt) { mutableStateOf(false) }
+    val blocked = state == "blocked"
+    val shownPrompt = prompt?.takeIf { blocked }
+    val colors = statusColors(if (blocked) Status.NEEDS_YOU else Status.IDLE)
+
+    fun answer(option: Int) {
+        answering = true
+        scope.launch {
+            try {
+                app.call("session.backgroundAnswer", jsonOf("id" to session, "option" to option))
+                onChanged()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                when {
+                    e is RemoteException && e.code == "gone" -> onChanged()
+                    e is RemoteException && e.isUnknownMethod -> app.problem("Update Mindmill on the Mac to answer this here.")
+                    else -> app.problem(e)
+                }
+            }
+            answering = false
+        }
+    }
+
+    Surface(
+        color = colors.container, contentColor = colors.content, shape = RoundedCornerShape(14.dp),
+        modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
+    ) {
+        Column(Modifier.padding(12.dp)) {
+            if (shownPrompt != null) {
+                Row(verticalAlignment = Alignment.Top) {
+                    Icon(Icons.Default.Terminal, contentDescription = null, modifier = Modifier.padding(top = 1.dp).size(16.dp))
+                    Text("It waits for your answer in Claude Code", style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(start = 6.dp).weight(1f))
+                }
+                if (shownPrompt.title.isNotEmpty()) {
+                    SelectionContainer {
+                        Text(shownPrompt.title, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(top = 6.dp))
+                    }
+                }
+                if (shownPrompt.detail.isNotEmpty()) {
+                    SelectionContainer {
+                        Text(shownPrompt.detail, style = MaterialTheme.typography.bodySmall,
+                            color = colors.content.copy(alpha = 0.8f), modifier = Modifier.padding(top = 2.dp))
+                    }
+                }
+                Column(Modifier.padding(top = 8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    shownPrompt.options.forEachIndexed { i, option ->
+                        OutlinedButton(enabled = !answering, onClick = { answer(i) }, modifier = Modifier.fillMaxWidth()) {
+                            Text(option, modifier = Modifier.fillMaxWidth())
+                        }
+                    }
+                }
+            } else {
+                Row(verticalAlignment = Alignment.Top) {
+                    Icon(Icons.Default.Terminal, contentDescription = null, modifier = Modifier.padding(top = 2.dp).size(18.dp))
+                    Text(
+                        if (blocked) "It waits for you in Claude Code, for a permission or an answer. Open it on the Mac in Terminal to answer."
+                        else "Claude Code runs this session in the background, and its lead talks to it. To write to it, open it on the Mac in Terminal.",
+                        style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(start = 8.dp).weight(1f),
+                    )
+                }
+            }
+            if (state != "stopped") {
+                ChipFlow(Modifier.padding(top = 8.dp)) {
+                    OutlinedButton(enabled = !stopping, onClick = {
+                        stopping = true
+                        scope.launch {
+                            try {
+                                try {
+                                    app.call("session.stop", jsonOf("id" to session))
+                                } catch (e: dk.langkilde.mindmill.remote.RemoteException) {
+                                    if (!e.isUnknownMethod) throw e
+                                    app.runAndReport("session.stop", jsonOf("id" to session))
+                                }
+                                onChanged()
+                            } catch (e: CancellationException) {
+                                throw e
+                            } catch (e: Exception) {
+                                app.problem(e)
+                            }
+                            stopping = false
+                        }
+                    }) { Text(if (stopping) "Stopping…" else "Stop") }
+                }
+            }
+        }
     }
 }
 
@@ -990,10 +1182,14 @@ private const val FOLD_LINES = 14
 
 /**
  * A reply: Markdown, with its ```choices blocks as buttons when [onChoose] is given (the latest reply, while the
- * session waits for the user); otherwise the options are listed as plain text.
+ * session waits for the user); otherwise the options are listed as plain text. A ```capture block's pages are buttons
+ * that open them to share with Mindmill ([onCapture]); without it, links.
  */
 @Composable
-private fun AssistantMessage(text: String, onChoose: ((String) -> Unit)?, onDismiss: (() -> Unit)? = null, onLink: ((String) -> Unit)? = null) {
+private fun AssistantMessage(
+    text: String, onChoose: ((String) -> Unit)?, onDismiss: (() -> Unit)? = null, onLink: ((String) -> Unit)? = null,
+    onCapture: ((String) -> Unit)? = null,
+) {
     val parts = remember(text) { ReplyParts.parse(text) }
     val trailing = remember(text) { ReplyParts.trailing(text) }
     val linkColor = MaterialTheme.colorScheme.primary
@@ -1008,11 +1204,26 @@ private fun AssistantMessage(text: String, onChoose: ((String) -> Unit)?, onDism
                         when (part) {
                             is ReplyPart.Text -> SelectionContainer { Text(markdownish(part.markdown, onLink, linkColor), style = MaterialTheme.typography.bodyMedium) }
                             is ReplyPart.Choices -> if (onChoose != null && part == trailing) ChoiceButtons(part, onChoose) else ChoiceList(part)
+                            is ReplyPart.Capture -> if (onCapture != null) part.urls.forEach { CaptureButton(it) { onCapture(it) } }
+                                else Text(markdownish(part.urls.joinToString("\n"), onLink, linkColor), style = MaterialTheme.typography.bodyMedium)
                         }
                     }
                 }
                 if (onDismiss != null) DismissQuestionButton(true, onDismiss = onDismiss)
             }
+        }
+    }
+}
+
+/** A page the reply asks the user to open where they are signed in, and share with the session. */
+@Composable
+private fun CaptureButton(url: String, onOpen: () -> Unit) {
+    OutlinedButton(onClick = onOpen, modifier = Modifier.fillMaxWidth()) {
+        Icon(Icons.Default.Language, contentDescription = null, modifier = Modifier.size(18.dp))
+        Column(Modifier.weight(1f).padding(start = 8.dp)) {
+            Text("Open and share with Mindmill")
+            Text(url, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1, overflow = TextOverflow.MiddleEllipsis)
         }
     }
 }
@@ -1030,6 +1241,30 @@ private fun ArchiveAskCard(enabled: Boolean, onAnswer: (Boolean) -> Unit) {
             ChipFlow(Modifier.padding(top = 8.dp)) {
                 Button(enabled = enabled, onClick = { onAnswer(true) }) { Text("Archive") }
                 OutlinedButton(enabled = enabled, onClick = { onAnswer(false) }) { Text("Keep it open") }
+            }
+        }
+    }
+}
+
+/** A session asks to have folders trusted in Claude Code (`claude --bg` refuses the others): one tap answers. */
+@Composable
+private fun TrustAskCard(ask: TrustAsk, enabled: Boolean, onAnswer: (Boolean) -> Unit) {
+    val colors = statusColors(Status.NEEDS_YOU)
+    Surface(color = colors.container, contentColor = colors.content, shape = RoundedCornerShape(14.dp),
+        modifier = Modifier.fillMaxWidth().padding(top = 6.dp)) {
+        Column(Modifier.padding(12.dp)) {
+            Text(ask.title, style = MaterialTheme.typography.titleSmall)
+            SelectionContainer {
+                Column(Modifier.padding(top = 2.dp)) {
+                    ask.folders.forEach { f ->
+                        Text(TrustAsk.tilde(f), style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace)
+                    }
+                }
+            }
+            Text(ask.caption, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 2.dp))
+            ChipFlow(Modifier.padding(top = 8.dp)) {
+                Button(enabled = enabled, onClick = { onAnswer(true) }) { Text("Trust") }
+                OutlinedButton(enabled = enabled, onClick = { onAnswer(false) }) { Text("Not Now") }
             }
         }
     }

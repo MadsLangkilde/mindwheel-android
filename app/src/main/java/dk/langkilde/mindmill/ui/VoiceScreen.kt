@@ -100,13 +100,13 @@ fun VoiceScreen(nav: Nav) {
         if (granted[Manifest.permission.RECORD_AUDIO] == true) {
             scope.launch { app.voice.begin(app.currentScope, settings.keylessOnly) }
         } else {
-            app.done("Mindmill needs the microphone to talk.", error = true)
+            app.problem("Mindmill needs the microphone to talk.")
         }
     }
 
     fun start() {
         if (app.meeting.isLive) {
-            app.done("A meeting is recording on the phone. Stop it first: both need the microphone.", error = true)
+            app.problem("A meeting is recording on the phone. Stop it first: both need the microphone.")
             return
         }
         val wanted = buildList {
@@ -280,7 +280,6 @@ private fun VoiceCard(card: VoiceActionCard, nav: Nav, modifier: Modifier = Modi
                             val said = runCatching { app.call("action.confirm", jsonOf("token" to card.token)) }
                                 .fold({ it.string("speech") ?: "Done." }, { it.userMessage() })
                             app.voice.dropCard(card)
-                            app.done(said)
                         }
                     }) { Text("Yes") }
                     TextButton(onClick = {

@@ -22,13 +22,20 @@ sealed interface ReplyPart {
 
     /** A ```choices block (```choices multi: several answers), or a ```strategy block of strategy slugs. */
     data class Choices(val multi: Boolean, val options: List<ChoiceOption>, val strategies: Boolean = false) : ReplyPart
+
+    /**
+     * A ```capture block: pages Claude asks the user to open on the phone, where they are signed in, and share with
+     * the session (`session.capture`).
+     */
+    data class Capture(val urls: List<String>) : ReplyPart
 }
 
 /**
  * Claude asks the user with a fenced ```choices block, one option per line, the recommended one first and marked
  * "(Recommended)"; the Mac shows them as buttons (`MarkdownBlocks` in the kb repo). This is the phone's reading of
  * the same text, as `session.get` sends it. A ```previews block (`title | path` per line) is for the Mac: the phone
- * shows the previews from the item's `previews`, so the block itself is left out.
+ * shows the previews from the item's `previews`, so the block itself is left out. A ```capture block (one URL per
+ * line) becomes the pages to open and share.
  */
 object ReplyParts {
     private val fence = Regex("^\\s*```")
@@ -56,6 +63,12 @@ object ReplyParts {
                 if (options.isNotEmpty()) {
                     flush()
                     parts += ReplyPart.Choices(multi = kind == "choices" && "multi" in words, options = options, strategies = kind != "choices")
+                }
+            } else if (kind == "capture") {
+                val urls = captureUrls(body)
+                if (urls.isNotEmpty()) {
+                    flush()
+                    parts += ReplyPart.Capture(urls)
                 }
             } else if (kind != "previews" && kind != "preview") {
                 text += lines.subList(i, minOf(end + 1, lines.size))
@@ -97,6 +110,11 @@ object ReplyParts {
         }
         return titles.takeIf { it.isNotEmpty() }
     }
+
+    /** The web addresses of a ```capture block's lines, each once: bullets, backticks and `<…>` taken off. */
+    fun captureUrls(lines: List<String>): List<String> = lines.map { raw ->
+        cleanOption(raw).trim().trim('`', '<', '>', '"', '\'').trim()
+    }.filter { ReplyLinks.isWebUrl(it) && it.none(Char::isWhitespace) }.distinct()
 
     private fun previewTitle(raw: String): String? {
         var line = raw.trim()
@@ -165,6 +183,7 @@ object ReplyParts {
         when (part) {
             is ReplyPart.Text -> part.markdown.trim()
             is ReplyPart.Choices -> part.options.joinToString("\n") { "• " + it.label }
+            is ReplyPart.Capture -> part.urls.joinToString("\n")
         }
     }.trim()
 

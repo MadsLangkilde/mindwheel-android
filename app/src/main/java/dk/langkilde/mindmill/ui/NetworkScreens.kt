@@ -374,7 +374,7 @@ fun GuestFactoryScreen(nav: Nav, mindmill: String, factoryId: String) {
         problem = null
         if (action in FACTORY_CONTROLS) pending = action
         scope.launch {
-            try { c.run(action, params); app.done("Done.") } catch (e: Exception) { problem = e.userMessage() } finally { pending = null }
+            try { c.run(action, params) } catch (e: Exception) { problem = e.userMessage() } finally { pending = null }
             reload()
         }
     }
@@ -430,7 +430,7 @@ fun NetworkScreen(nav: Nav) {
     val (state, reload) = rememberLoad(trigger = tick) { NetworkInfo.parse(app.call("network.get")) }
     fun act(method: String, params: kotlinx.serialization.json.JsonObject) {
         scope.launch {
-            try { app.call(method, params) } catch (e: Exception) { app.done(e.userMessage(), error = true) }
+            try { app.call(method, params) } catch (e: Exception) { app.problem(e) }
             reload()
         }
     }
@@ -571,7 +571,6 @@ fun FactorySharingScreen(nav: Nav, id: String) {
                 scope.launch {
                     try {
                         app.call("factory.sharing.save", jsonOf("id" to id, "sharing" to s.toJson()))
-                        app.done("Saved who may use it.")
                         nav.back()
                     } catch (e: Exception) { problem = e.userMessage() }
                 }

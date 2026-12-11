@@ -78,7 +78,6 @@ fun InstancesScreen() {
                             onCreated = { answer, name ->
                                 creating = false
                                 if (!answer.switching) {
-                                    app.done("Created $name.")
                                     retry()
                                 }
                             },
@@ -111,7 +110,6 @@ fun InstancesScreen() {
                 ui.launch {
                     try {
                         if (!app.switchInstance(i.id, i.name)) {
-                            app.done("${i.name} is open already.")
                             retry()
                         }
                     } catch (e: Exception) {

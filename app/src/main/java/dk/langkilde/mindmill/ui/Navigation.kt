@@ -73,6 +73,8 @@ sealed interface Screen {
     @Serializable data class Web(val title: String, val url: String, val preview: Boolean) : Screen
     /** What a reply in [session] links to, as slides; the reply is the one whose text hashes to [reply]. */
     @Serializable data class LinkViewer(val session: String, val reply: Int, val start: Int = 0) : Screen
+    /** A page a reply in [session] asks for, opened where the user signs in, to share with the session. */
+    @Serializable data class Capture(val session: String, val url: String) : Screen
     /** What building and testing [delivery] printed (`test.log`). */
     @Serializable data class BuildLog(val delivery: String, val title: String) : Screen
     /** What the session's AI can use: skills, plugins and tools (MCP servers). */
@@ -241,22 +243,38 @@ data class NavState(
     }
 }
 
+/**
+ * A screen that asks before the user leaves it. [ask] gets what leaving does, to run once the user has answered, and
+ * returns whether it asks; false lets the user leave at once.
+ */
+fun interface LeaveGuard {
+    fun ask(leave: () -> Unit): Boolean
+}
+
 /** Holds the navigation state for the UI; survives rotation and process death through [saver]. */
 class Navigator(initial: NavState) {
     var state by mutableStateOf(initial)
         private set
 
+    /** The screen on top that asks before it is left; back, the drawer and Plan | Build go through it. */
+    var guard: LeaveGuard? = null
+
+    private fun leave(move: () -> Unit) {
+        val g = guard
+        if (g == null || !g.ask { guard = null; move() }) move()
+    }
+
     fun go(s: Screen) { state = state.go(s) }
     fun replace(s: Screen) { state = state.replace(s) }
-    fun selectTab(root: Screen) { state = state.selectTab(root) }
-    fun switchMode(to: Mode) { state = state.switchMode(to) }
-    fun openFromList(listId: Long, s: Screen) { state = state.openFromList(listId, s) }
+    fun selectTab(root: Screen) = leave { state = state.selectTab(root) }
+    fun switchMode(to: Mode) = leave { state = state.switchMode(to) }
+    fun openFromList(listId: Long, s: Screen) = leave { state = state.openFromList(listId, s) }
     fun restart() { state = state.restarted() }
 
     /** False when there's nothing to go back to. */
     fun back(): Boolean {
-        val b = state.back() ?: return false
-        state = b
+        if (state.back() == null) return false
+        leave { state.back()?.let { state = it } }
         return true
     }
 
@@ -274,6 +292,10 @@ open class Nav(private val navigator: Navigator) {
     open fun go(s: Screen) = navigator.go(s)
     fun replace(s: Screen) = navigator.replace(s)
     fun back(): Boolean = navigator.back()
+
+    /** Asks [guard] before this screen is left, until [release]d. */
+    fun guardLeaving(guard: LeaveGuard) { navigator.guard = guard }
+    fun release(guard: LeaveGuard) { if (navigator.guard === guard) navigator.guard = null }
 }
 
 class ListPaneNav(private val navigator: Navigator, private val listId: Long) : Nav(navigator) {

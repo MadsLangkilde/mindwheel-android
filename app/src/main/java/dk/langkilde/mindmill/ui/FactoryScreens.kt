@@ -414,7 +414,6 @@ fun FactoryItemScreen(nav: Nav, factory: String, workItem: Int) {
         scope.launch {
             try {
                 app.call("session.send", jsonOf("id" to session, "text" to text))
-                app.done("Sent.")
             } catch (e: Exception) {
                 app.notSent(e)
             }

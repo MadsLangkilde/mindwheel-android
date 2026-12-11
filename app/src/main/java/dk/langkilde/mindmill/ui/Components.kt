@@ -1,6 +1,9 @@
 package dk.langkilde.mindmill.ui
 
 import androidx.activity.compose.BackHandler
+import kotlinx.coroutines.channels.Channel
+import androidx.compose.runtime.currentCompositeKeyHash
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -427,8 +430,9 @@ class Loaded<T>(val value: T?, val loading: Boolean, val error: String?, val wai
 
 /**
  * Loads from the Mac, again on `index.changed`, on reconnect, when [trigger] changes and when the returned refresh is
- * called. New [keys] start from empty; a [trigger] reload keeps showing the old value until the new one is in. While
- * the Mac isn't connected it waits instead of failing.
+ * called. New [keys] start from what this place on screen showed last (or empty); a reload keeps showing the old value
+ * until the new one is in. Reloads asked for while one runs wait for it and then run once, so a stream of changes
+ * (a session talking live) never keeps the list from loading. While the Mac isn't connected it waits instead of failing.
  */
 @Composable
 fun <T> rememberLoad(vararg keys: Any?, trigger: Any? = null, load: suspend () -> T): Pair<Loaded<T>, () -> Unit> {
@@ -436,23 +440,37 @@ fun <T> rememberLoad(vararg keys: Any?, trigger: Any? = null, load: suspend () -
     val refresh by app.refresh.collectAsState()
     val conn by app.connection.state.collectAsState()
     val connected = conn is ConnectionState.Connected
+    val latestLoad by rememberUpdatedState(load)
     var manual by remember { mutableIntStateOf(0) }
     var pulled by remember { mutableStateOf(false) }
-    var state by remember(*keys) { mutableStateOf(Loaded<T>(null, true, null, waiting = !connected)) }
-    LaunchedEffect(*keys, trigger, refresh, manual, connected) {
+    val site = currentCompositeKeyHash
+    val cacheKey = remember(*keys) { "$site/${keys.contentDeepHashCode()}" }
+    var state by remember(*keys) {
+        @Suppress("UNCHECKED_CAST")
+        val last = app.lastLoaded[cacheKey] as T?
+        mutableStateOf(Loaded(last, true, null, waiting = !connected && last == null))
+    }
+    val asks = remember(*keys) { Channel<Unit>(Channel.CONFLATED) }
+    LaunchedEffect(*keys, trigger, refresh, manual) { asks.trySend(Unit) }
+    LaunchedEffect(*keys, connected) {
         if (!connected) {
             state = Loaded(state.value, false, null, waiting = state.value == null)
             return@LaunchedEffect
         }
-        state = Loaded(state.value, true, null, pulled = pulled)
-        state = try {
-            Loaded(load(), false, null)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            Loaded(state.value, false, e.userMessage())
+        asks.trySend(Unit)
+        for (ask in asks) {
+            state = Loaded(state.value, true, null, pulled = pulled)
+            state = try {
+                val value = latestLoad()
+                app.lastLoaded[cacheKey] = value
+                Loaded(value, false, null)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Loaded(state.value, false, e.userMessage())
+            }
+            pulled = false
         }
-        pulled = false
     }
     return state to {
         if (!connected) app.connection.retryNow()

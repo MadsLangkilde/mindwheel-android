@@ -366,7 +366,6 @@ fun MeetingNoteScreen(nav: Nav, id: String, title: String, date: String?, scope:
         val params = MeetingNotesApi.saveParams(id, note, summary, notes)
         if (params == null) {
             editing = false
-            app.done("Nothing changed.")
             return
         }
         busy = true
@@ -376,10 +375,9 @@ fun MeetingNoteScreen(nav: Nav, id: String, title: String, date: String?, scope:
                 saved = back ?: (note ?: MeetingNote(id, title, date.orEmpty(), null, scope.orEmpty(), "other", "Other", "", "", ""))
                     .copy(summary = summary.trim(), notes = notes.trim())
                 editing = false
-                app.done("Saved the notes of ${back?.title ?: note?.title ?: title}.")
                 app.bumpRefresh()
             } catch (e: Exception) {
-                app.done(e.userMessage(), error = true)
+                app.problem(e)
             } finally {
                 busy = false
             }

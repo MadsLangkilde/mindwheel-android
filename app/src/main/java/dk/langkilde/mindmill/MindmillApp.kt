@@ -62,6 +62,7 @@ import dk.langkilde.mindmill.voice.VoiceApi
 import dk.langkilde.mindmill.voice.VoiceConversation
 import dk.langkilde.mindmill.voice.VoiceEngine
 import dk.langkilde.mindmill.voice.VoiceRemote
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -80,17 +81,27 @@ import kotlinx.coroutines.launch
 import kotlinx.serialization.json.JsonObject
 
 /**
- * A message for the user, in the layout. [transient] ones (a finished action) go away by themselves; [route] is
+ * A message for the user, in the layout under the top bar; [route] is
  * where [action] leads (a `ui.Screen`, or "test").
  */
 data class Notice(
     val text: String,
     val action: String? = null,
     val route: Any? = null,
-    val transient: Boolean = false,
     val error: Boolean = false,
     val id: Long = System.nanoTime(),
 )
+
+/** The last value each place on screen loaded, for the most recent places only. */
+class LastLoaded(private val max: Int = 120) {
+    private val values = object : LinkedHashMap<String, Any?>(16, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Any?>?) = size > max
+    }
+
+    @Synchronized operator fun get(key: String): Any? = values[key]
+    @Synchronized operator fun set(key: String, value: Any?) { values[key] = value }
+    @Synchronized fun clear() = values.clear()
+}
 
 /** A yes-or-no the Mac asked before a risky action. */
 class ConfirmationBroker {
@@ -196,11 +207,11 @@ class MindmillApp : Application() {
         meeting = LiveMeeting(this, rpc, scope) { on -> micForMeeting = on; updateMic() }
         voice.onSessionFallback = { id, why ->
             liveChat.startInSession(id)
-            done(why, error = true)
+            problem(why)
         }
         voice.onNewSessionFallback = { spec, why ->
             liveChat.startNew(spec, currentScope)
-            done(why, error = true)
+            problem(why)
         }
         deliveries = Deliveries(this, rpc, scope)
         guests = Guests(store, scope, NsdNearbyBrowser(this), ::personSigner, ::deviceName,
@@ -277,7 +288,7 @@ class MindmillApp : Application() {
     fun switchMac(fingerprint: String): Boolean {
         if (connection.active?.isMac(fingerprint) == true) return true
         if (meeting.isLive) {
-            done("Stop the meeting on this phone before switching Macs.", error = true)
+            problem("Stop the meeting on this phone before switching Macs.")
             return false
         }
         connection.switchTo(fingerprint)
@@ -294,7 +305,7 @@ class MindmillApp : Application() {
             if (config?.engine == VoiceEngine.API && !settings.value.keylessOnly) {
                 voice.begin(currentScope, keylessOnly = false, session = id)
                 if (voice.ui.value.active) return@launch
-                voice.ui.value.notice?.let { done("The voice API didn't start, so the phone's own voice is used: $it", error = true) }
+                voice.ui.value.notice?.let { problem("The voice API didn't start, so the phone's own voice is used: $it") }
                 voice.dismissNotice()
             }
             liveChat.startInSession(id)
@@ -318,7 +329,7 @@ class MindmillApp : Application() {
             if (config?.engine == VoiceEngine.API && !settings.value.keylessOnly) {
                 voice.begin(scopeId, keylessOnly = false, newSession = spec)
                 if (voice.ui.value.active) return@launch
-                voice.ui.value.notice?.let { done("The voice API didn't start, so the phone's own voice is used: $it", error = true) }
+                voice.ui.value.notice?.let { problem("The voice API didn't start, so the phone's own voice is used: $it") }
                 voice.dismissNotice()
             }
             liveChat.startNew(spec, scopeId)
@@ -341,6 +352,7 @@ class MindmillApp : Application() {
         forgetSkills()
         _usage.value = null
         _notice.value = null
+        lastLoaded.clear()
         deliveries.clear()
         _buildsStarting.value = emptySet()
         askedAt.clear()
@@ -410,18 +422,23 @@ class MindmillApp : Application() {
     fun show(text: String, action: String? = null, route: Any? = null) { _notice.value = Notice(text, action, route) }
     fun dismissNotice() { _notice.value = null }
 
-    private val _flash = MutableStateFlow<Notice?>(null)
-    /** A short message about something that just finished; the layout shows it at the bottom and drops it. */
-    val flash: StateFlow<Notice?> = _flash
-
-    fun done(text: String, action: String? = null, route: Any? = null, error: Boolean = false) {
-        _flash.value = Notice(text, action, route, transient = true, error = error)
+    /**
+     * Something the user asked for didn't work: said under the top bar until dismissed or the next one. Nothing is
+     * said for work cancelled because its screen closed.
+     */
+    fun problem(text: String, action: String? = null, route: Any? = null) {
+        _notice.value = Notice(text, action, route, error = true)
     }
+
+    fun problem(e: Throwable) {
+        if (e !is CancellationException) problem(e.userMessage())
+    }
+
+    /** What each place on screen loaded last, so going back to it shows that at once while it loads again. */
+    val lastLoaded = LastLoaded()
 
     /** Lists on screen load again, as after `index.changed`. */
     fun bumpRefresh() = _refresh.update { it + 1 }
-
-    fun dismissFlash(id: Long) { if (_flash.value?.id == id) _flash.value = null }
 
     /**
      * A request to the Mac that waits a little for the connection when it is between tries, then fails with a
@@ -464,18 +481,16 @@ class MindmillApp : Application() {
         offerListener.stop()
     }
 
-    /** Runs an action and says how it went at the bottom of the screen. */
+    /** Runs an action; when it fails, says why under the top bar. */
     suspend fun runAndReport(name: String, params: JsonObject = EmptyJson): ActionOutcome? = try {
         actions.run(name, params).also { o ->
             when (o.status) {
-                ActionOutcome.Status.DONE -> done(o.speech.ifBlank { "Done." })
-                ActionOutcome.Status.FAILED -> done(o.speech.ifBlank { "That didn't work." }, error = true)
-                ActionOutcome.Status.CANCELLED -> done("Cancelled.")
-                ActionOutcome.Status.NEEDS_CONFIRMATION -> Unit
+                ActionOutcome.Status.FAILED -> problem(o.speech.ifBlank { "That didn't work." })
+                else -> Unit
             }
         }
     } catch (e: Exception) {
-        done(e.userMessage(), error = true)
+        problem(e)
         null
     }
 
@@ -505,10 +520,7 @@ class MindmillApp : Application() {
      */
     fun requestTestBuild(target: TestTarget, scopeId: String?, session: String? = null) {
         val mac = connection.pairedMacName ?: "the Mac"
-        if (target.id in _buildsStarting.value) {
-            if (!testScreenVisible) done("$mac is building ${target.title} already.", "Open Test", "test")
-            return
-        }
+        if (target.id in _buildsStarting.value) return
         val asked = System.currentTimeMillis()
         askedAt[target.id] = asked
         _buildsStarting.update { it + target.id }
@@ -516,10 +528,6 @@ class MindmillApp : Application() {
         fun noBuild(why: String) {
             val latest = BuildProgress.latest(target.id, deliveries.list.value.filter { it.scope == null || it.scope == scopeId })
             _buildProblems.update { it + (target.id to BuildProblem.of(why, latest)) }
-        }
-        val apk = target.kind == "apk"
-        if (!testScreenVisible) {
-            done("Building ${target.title} on $mac. " + if (apk) "It installs on this phone when it's ready." else "Test has it when it's ready.", "Open Test", "test")
         }
         scope.launch {
             kotlinx.coroutines.delay(1_500)
@@ -539,23 +547,15 @@ class MindmillApp : Application() {
                     deliveries.installWhenReady(id)
                 }
                 if (o.status == ActionOutcome.Status.FAILED && id == null) noBuild(o.speech.ifBlank { "Building ${target.title} didn't work." })
-                if (!testScreenVisible) when (o.status) {
-                    ActionOutcome.Status.DONE -> when {
-                        failed -> done(o.speech.ifBlank { "Building ${target.title} didn't work." }, "Open Test", "test", error = true)
-                        apk -> done("Built ${target.title}. Installing it on this phone…", "Open Test", "test")
-                        else -> done(o.speech.ifBlank { "Delivered ${target.title}." }, "Open Test", "test")
-                    }
-                    ActionOutcome.Status.FAILED -> done(o.speech.ifBlank { "Building ${target.title} didn't work." }, "Open Test", "test", error = true)
-                    ActionOutcome.Status.CANCELLED -> done("Cancelled.")
-                    ActionOutcome.Status.NEEDS_CONFIRMATION -> Unit
-                }
+                val broke = failed || o.status == ActionOutcome.Status.FAILED
+                if (!testScreenVisible && broke) problem(o.speech.ifBlank { "Building ${target.title} didn't work." }, "Open Test", "test")
             } catch (e: Exception) {
                 noBuild(
                     if (sent && e is RemoteException && e.code == ErrorCodes.OFFLINE) "The connection to $mac closed before it answered. " +
                         "It may still be building: Test shows how it went once the phone is connected again."
                     else e.userMessage(),
                 )
-                if (!testScreenVisible) done(e.userMessage(), "Open Test", "test", error = true)
+                if (!testScreenVisible) problem(e.userMessage(), "Open Test", "test")
             } finally {
                 if (askedAt.remove(target.id, asked)) _buildsStarting.update { it - target.id }
                 bumpRefresh()
@@ -565,19 +565,18 @@ class MindmillApp : Application() {
 
     /**
      * Asks the Mac to have a session fix [d] (`test.fix`), which then builds it again; an APK's fixed version installs
-     * here as soon as it is built. Null when asking failed, which [done] already said.
+     * here as soon as it is built. Null when asking failed, which [problem] already said.
      */
     suspend fun fixTestBuild(d: Delivery, note: String?, newSession: Boolean): FixAsked? = try {
         fixBuild(d.id, note, newSession) { m, p -> call(m, p, 60_000) }.also { asked ->
             if (asked != null && d.kind == "apk") deliveries.installFixOf(d.id)
-            done(asked?.speech ?: "Asked ${connection.pairedMacName ?: "the Mac"} to fix it.")
             bumpRefresh()
         }
     } catch (e: RemoteException) {
-        done(if (e.isMissingOnMac) FixAsked.UPDATE_MAC else e.userMessage(), error = true)
+        problem(if (e.isMissingOnMac) FixAsked.UPDATE_MAC else e.userMessage())
         null
     } catch (e: Exception) {
-        done(e.userMessage(), error = true)
+        problem(e)
         null
     }
 
@@ -613,15 +612,16 @@ class MindmillApp : Application() {
 
     /**
      * Says why a message wasn't sent: a reached usage limit in the notice under the top bar (and the limit banner and
-     * message boxes catch up), anything else at the bottom.
+     * message boxes catch up), as anything else is. Nothing for a send cancelled because its screen closed.
      */
     fun notSent(e: Throwable) {
+        if (e is CancellationException) return
         if (e is RemoteException && e.isLimited) {
             show(e.userMessage())
             limitNotice = _notice.value?.id
             scope.launch { loadUsage() }
         } else {
-            done("Not sent: ${e.userMessage()}", error = true)
+            problem("Not sent: ${e.userMessage()}")
         }
     }
 
@@ -642,13 +642,14 @@ class MindmillApp : Application() {
     val skillsVersion: StateFlow<Int> = _skillsVersion
 
     /**
-     * `skills.list` for a session (or a scope), kept until `skills.changed`. Empty from a Mac that doesn't know it, which
-     * isn't asked again on this connection.
+     * `skills.list` for a session (or a scope), kept until `skills.changed`; [fresh] asks again, since a skill can
+     * appear in a repository at any time. Empty from a Mac that doesn't know it, which isn't asked again on this
+     * connection.
      */
-    suspend fun skillsFor(session: String?, scopeId: String?): List<SkillInfo> {
+    suspend fun skillsFor(session: String?, scopeId: String?, fresh: Boolean = false): List<SkillInfo> {
         if (skillsMissing) return emptyList()
         val key = session?.let { "s:$it" } ?: "c:${scopeId.orEmpty()}"
-        skillsCache[key]?.let { return it }
+        if (!fresh) skillsCache[key]?.let { return it }
         return try {
             SkillInfo.list(call("skills.list", jsonOf("session" to session, "scope" to if (session == null) scopeId else null)))
                 .also { skillsCache[key] = it }

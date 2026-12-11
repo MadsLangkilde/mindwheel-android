@@ -160,6 +160,43 @@ class SessionGroupsTest {
         assertFalse(SessionInfo.parse(parseJsonObject("""{"id":"s1"}""")!!).isLink)
     }
 
+    @Test fun backgroundSessionsCarryTheirClaudeCodeSession() {
+        val p = SessionInfo.parse(parseJsonObject("""{"id":"m1","state":"blocked","lead":"l1",
+            "background":{"id":"bg-42","name":"android-twin","attach":"claude --resume bg-42"}}""")!!)
+        assertEquals(SessionBackground("bg-42", "android-twin", "claude --resume bg-42"), p.background)
+        assertEquals("l1", p.lead)
+        assertEquals(SessionBackground("", "", ""), SessionInfo.parse(parseJsonObject("""{"id":"m2","background":{}}""")!!).background)
+        assertEquals(null, SessionInfo.parse(parseJsonObject("""{"id":"m3"}""")!!).background)
+    }
+
+    @Test fun backgroundPromptsSayWhatTheyWaitFor() {
+        val p = SessionInfo.parse(parseJsonObject("""{"id":"m1","state":"blocked",
+            "background":{"id":"bg-42","name":"android-twin","attach":"claude --resume bg-42",
+            "prompt":{"title":"Allow Bash?","detail":"./gradlew assembleDebug","options":["Yes","Yes, and don't ask again","No"]}}}""")!!)
+        assertEquals(BackgroundPrompt("Allow Bash?", "./gradlew assembleDebug", listOf("Yes", "Yes, and don't ask again", "No")),
+            p.background?.prompt)
+        val bare = SessionInfo.parse(parseJsonObject("""{"id":"m2","background":{"id":"bg","prompt":{"title":"Use the new MCP server?","options":["Use it","Not now"]}}}""")!!)
+        assertEquals(BackgroundPrompt("Use the new MCP server?", "", listOf("Use it", "Not now")), bare.background?.prompt)
+        assertEquals(null, SessionInfo.parse(parseJsonObject("""{"id":"m3","background":{"id":"bg"}}""")!!).background?.prompt)
+        assertEquals(null, SessionInfo.parse(parseJsonObject("""{"id":"m4","background":{"id":"bg","prompt":{}}}""")!!).background?.prompt)
+    }
+
+    @Test fun trustAsksCarryFoldersAndWhy() {
+        val p = SessionInfo.parse(parseJsonObject("""{"id":"t1","state":"waiting",
+            "trustAsk":{"folders":["/Users/me/projects/app","/opt/work"],"why":"To start a background session"}}""")!!)
+        val ask = p.trustAsk!!
+        assertEquals(listOf("/Users/me/projects/app", "/opt/work"), ask.folders)
+        assertEquals("Trust these folders in Claude Code?", ask.title)
+        assertTrue(ask.caption.startsWith("To start a background session. Claude Code can then run sessions there"))
+        val one = SessionInfo.parse(parseJsonObject("""{"id":"t2","trustAsk":{"folders":["/opt/work"]}}""")!!).trustAsk!!
+        assertEquals("Trust this folder in Claude Code?", one.title)
+        assertTrue(one.caption.startsWith("Claude Code can then"))
+        assertEquals(null, SessionInfo.parse(parseJsonObject("""{"id":"t3","trustAsk":{"folders":[]}}""")!!).trustAsk)
+        assertEquals(null, SessionInfo.parse(parseJsonObject("""{"id":"t4"}""")!!).trustAsk)
+        assertEquals("~/projects/app", TrustAsk.tilde("/Users/me/projects/app"))
+        assertEquals("/opt/work", TrustAsk.tilde("/opt/work"))
+    }
+
     @Test fun originTitles() {
         assertEquals("From Research", SessionGroups.originTitle("acme/research/2026-11-20-auth"))
         assertEquals("From Follow-ups", SessionGroups.originTitle("billing/followups/vat"))

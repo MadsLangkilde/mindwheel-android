@@ -172,14 +172,6 @@ fun ProjectEditorScreen(nav: Nav, id: String?) {
         scope.launch {
             try {
                 app.call("projects.config.save", d.forSave())
-                val elsewhere = d.instance?.let { instances?.find(it)?.name ?: "the other instance" }
-                app.done(
-                    when {
-                        elsewhere != null -> "Created ${d.title.trim()} in $elsewhere. It shows here once $elsewhere is open."
-                        d.isNew -> "Created ${d.title.trim()}."
-                        else -> "Saved ${d.title.trim()}."
-                    },
-                )
                 runCatching { app.connection.refreshState() }
                 app.bumpRefresh()
                 nav.back()

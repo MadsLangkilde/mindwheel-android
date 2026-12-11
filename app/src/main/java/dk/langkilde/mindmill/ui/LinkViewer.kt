@@ -13,6 +13,7 @@ import android.graphics.drawable.BitmapDrawable
 import android.graphics.drawable.Drawable
 import android.net.Uri
 import android.net.http.SslError
+import android.webkit.CookieManager
 import android.webkit.SslErrorHandler
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
@@ -115,6 +116,10 @@ import dk.langkilde.mindmill.remote.OpenLinks
 import dk.langkilde.mindmill.remote.ReplyLink
 import dk.langkilde.mindmill.remote.ReplyLinks
 import dk.langkilde.mindmill.remote.ReplyParts
+import dk.langkilde.mindmill.remote.RemoteException
+import dk.langkilde.mindmill.remote.jsonOf
+import dk.langkilde.mindmill.remote.parseJsonObject
+import kotlinx.serialization.json.JsonObject
 import dk.langkilde.mindmill.remote.Sniffed
 import dk.langkilde.mindmill.remote.text
 import kotlinx.coroutines.CancellationException
@@ -137,7 +142,7 @@ fun rememberBrowserOpener(): (String) -> Unit {
             try {
                 context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addCategory(Intent.CATEGORY_BROWSABLE))
             } catch (_: ActivityNotFoundException) {
-                app.done("No app on the phone opens this link.", error = true)
+                app.problem("No app on the phone opens this link.")
             }
         }
     }
@@ -171,7 +176,6 @@ fun rememberLinkOpener(): (url: String, inApp: () -> Unit) -> Unit {
             asking = null
             if (always) {
                 app.updateSettings { it.copy(openLinks = where.id) }
-                app.done("Links open ${if (where == OpenLinks.APP) "in the app" else "in $browserName"} from now on. Change it under Connection.")
             }
             if (where == OpenLinks.BROWSER) browser(url) else inApp()
         }
@@ -406,7 +410,6 @@ private fun SlideBar(link: ReplyLink, page: Int, count: Int, onPrevious: () -> U
                         onClick = {
                             menu = false
                             context.getSystemService(ClipboardManager::class.java)?.setPrimaryClip(ClipData.newPlainText(link.title, link.url))
-                            app.done("Link copied.")
                         },
                     )
                 }
@@ -735,3 +738,140 @@ private fun videoPage(url: String) =
 private fun picturePage(url: String) =
     "<!DOCTYPE html><html><head>$FIT_PAGE</head><body><img src=\"${attribute(url)}\" alt=\"\" " +
         "onerror=\"document.body.innerHTML='<p>The picture didn\\'t load. Open it in the browser.</p>'\"></body></html>"
+
+/** Reads what a page shows: its title, its visible text and where it is now. */
+private const val PAGE_TEXT_SCRIPT =
+    "(function(){return {title: document.title || '', text: document.body ? document.body.innerText : '', url: location.href};})()"
+
+/**
+ * A page a reply in [session] asks for (a ```capture block), opened in the app's own web view so the user can sign
+ * in. Share with Mindmill sends the page's title and visible text, and where it is by then, with `session.capture`,
+ * then goes back to the session, where the Mac's note says it was shared.
+ */
+@SuppressLint("SetJavaScriptEnabled")
+@Composable
+fun CaptureScreen(nav: Nav, session: String, url: String) {
+    val app = LocalApp.current
+    val cs = MaterialTheme.colorScheme
+    val scope = rememberCoroutineScope()
+    val openOutside = rememberBrowserOpener()
+    val browserName = rememberBrowserName()
+    var web by remember { mutableStateOf<WebView?>(null) }
+    var progress by remember(url) { mutableIntStateOf(0) }
+    var failed by remember(url) { mutableStateOf<String?>(null) }
+    var attempt by remember(url) { mutableIntStateOf(0) }
+    var title by remember(url) { mutableStateOf("") }
+    var at by remember(url) { mutableStateOf(url) }
+    var sharing by remember { mutableStateOf(false) }
+    val barAlpha by animateFloatAsState(if (progress < 100 && failed == null) 1f else 0f, tween(300), label = "loading")
+
+    fun share(page: JsonObject?) {
+        val text = page.text("text").orEmpty().trim()
+        if (text.isEmpty()) {
+            sharing = false
+            app.problem("The page shows no text yet. Sign in or wait for it to load, then share it.")
+            return
+        }
+        val pageUrl = page.text("url")?.takeIf { ReplyLinks.isWebUrl(it) } ?: web?.url ?: at
+        scope.launch {
+            try {
+                app.call("session.capture", jsonOf("id" to session, "url" to pageUrl, "title" to page.text("title").orEmpty(), "text" to text))
+                nav.back()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: RemoteException) {
+                if (e.isUnknownMethod) app.problem("The Mac can't take pages yet; update Mindmill on the Mac.") else app.problem(e)
+            } catch (e: Exception) {
+                app.problem(e)
+            } finally {
+                sharing = false
+            }
+        }
+    }
+
+    Column(Modifier.fillMaxSize()) {
+        Column(Modifier.fillMaxWidth().padding(bottom = 6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Default.Language, contentDescription = null, tint = cs.primary, modifier = Modifier.size(20.dp))
+                Column(Modifier.weight(1f).padding(start = 8.dp)) {
+                    Text(title.ifBlank { siteOf(at) ?: at }, style = MaterialTheme.typography.titleSmall)
+                    Text(at, style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant, maxLines = 1,
+                        overflow = androidx.compose.ui.text.style.TextOverflow.MiddleEllipsis)
+                }
+                IconButton(onClick = { openOutside(at) }) {
+                    Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = "Open in $browserName", tint = cs.primary)
+                }
+            }
+            Text("Sign in if the page asks. Share it once it shows what you want Mindmill to read.",
+                style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
+            Button(
+                enabled = !sharing && web != null && failed == null,
+                onClick = {
+                    val view = web ?: return@Button
+                    sharing = true
+                    view.evaluateJavascript(PAGE_TEXT_SCRIPT) { result -> share(parseJsonObject(result ?: "")) }
+                },
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Crossfade(sharing, animationSpec = tween(180), label = "share") { s -> Text(if (s) "Sharing…" else "Share with Mindmill") }
+            }
+        }
+        LinearProgressIndicator(progress = { progress / 100f }, modifier = Modifier.fillMaxWidth().height(3.dp).alpha(barAlpha))
+        Crossfade(failed, animationSpec = tween(220), label = "page", modifier = Modifier.weight(1f)) { why ->
+            if (why != null) {
+                SlideProblem("Couldn't open the page", why, onOpen = { openOutside(at) }) {
+                    failed = null
+                    progress = 0
+                    attempt++
+                }
+            } else key(attempt) {
+                AndroidView(
+                    factory = { ctx ->
+                        ZoomWebView(ctx).apply {
+                            setBackgroundColor(android.graphics.Color.WHITE)
+                            WebZoom.configure(this)
+                            CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
+                            webChromeClient = object : WebChromeClient() {
+                                override fun onProgressChanged(view: WebView, newProgress: Int) { progress = newProgress }
+                                override fun onReceivedTitle(view: WebView, t: String?) { title = t.orEmpty() }
+                            }
+                            webViewClient = object : WebViewClient() {
+                                override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
+                                    val scheme = request.url.scheme?.lowercase()
+                                    if (scheme == "http" || scheme == "https") return false
+                                    openOutside(request.url.toString())
+                                    return true
+                                }
+
+                                override fun doUpdateVisitedHistory(view: WebView, url: String?, isReload: Boolean) {
+                                    url?.takeIf { ReplyLinks.isWebUrl(it) }?.let { at = it }
+                                }
+
+                                override fun onPageCommitVisible(view: WebView, url: String?) = WebZoom.allow(view)
+
+                                override fun onPageFinished(view: WebView, url: String?) {
+                                    progress = 100
+                                    WebZoom.allow(view)
+                                }
+
+                                override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
+                                    if (request.isForMainFrame) failed = error.description?.toString()?.takeIf { it.isNotBlank() } ?: "It didn't load."
+                                }
+
+                                @SuppressLint("WebViewClientOnReceivedSslError")
+                                override fun onReceivedSslError(view: WebView, handler: SslErrorHandler, error: SslError) {
+                                    handler.cancel()
+                                    failed = "Its certificate isn't trusted."
+                                }
+                            }
+                            web = this
+                            loadUrl(url)
+                        }
+                    },
+                    onRelease = { if (web === it) web = null; it.stopLoading(); it.destroy() },
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
+        }
+    }
+}

@@ -187,7 +187,6 @@ fun NewEntryScreen(nav: Nav, section: String) {
                                 "body" to body.ifBlank { null },
                             ),
                         )
-                        app.done("Added “${title.trim()}”.")
                         val id = r.text("id")
                         if (!id.isNullOrBlank()) nav.replace(Screen.Entry(id)) else nav.back()
                     } catch (e: Exception) {

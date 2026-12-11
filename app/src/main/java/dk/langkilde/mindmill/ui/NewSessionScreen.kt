@@ -171,7 +171,7 @@ fun NewSessionScreen(nav: Nav, mode: Mode, ask: Boolean = true, factory: String?
             },
             draftKey = "new-" + (factory?.let { "factory-$it" } ?: (mode.id + if (question) "" else "-work")),
             slash = SlashSource(null, app.currentScope),
-            onSend = ::start,
+            onSend = { text, _ -> start(text) },
             liveHere = liveHere,
             onLive = { startLive { app.startLiveNew(spec, if (factory != null) null else app.currentScope) } },
             onEndLive = { app.endLive() },

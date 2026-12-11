@@ -128,7 +128,7 @@ data class ChatPreviews(val id: String, val titles: List<String>) {
  * phone's own notes sit after what was there when they were added.
  */
 class ChatLog {
-    private data class Pending(val key: Long, val text: String, val spoken: Boolean, val failed: Boolean = false)
+    private data class Pending(val key: Long, val text: String, val spoken: Boolean, val failed: Boolean = false, val display: String? = null)
 
     /** After the first [count] confirmed messages, or right after the pending message [after]. */
     private data class Note(val text: String, val count: Int, val after: Long? = null)
@@ -147,7 +147,7 @@ class ChatLog {
                 if (i < confirmed.size) out += confirmed[i]
             }
             pending.forEach { p ->
-                out += ChatItem("user", p.text, pending = true, spoken = p.spoken, failed = p.failed, key = p.key)
+                out += ChatItem("user", p.display ?: p.text, pending = true, spoken = p.spoken, failed = p.failed, key = p.key)
                 notes.filter { it.after == p.key }.forEach { out += note(it) }
             }
             return out
@@ -180,6 +180,9 @@ class ChatLog {
     /** What the session suggests adding to the knowledge base, waiting for the user. */
     var suggestions: List<Suggestion> = emptyList()
         private set
+    /** A question from Ask Mindmill: where it most likely belongs if kept (`plan`/`build`); null from older Macs. */
+    var fileGuess: String? = null
+        private set
 
     /** What to pass as `since` next. */
     val since get() = confirmed.size
@@ -201,6 +204,7 @@ class ChatLog {
         }
         denials = result.strings("denials")
         suggestions = Suggestion.list(result)
+        fileGuess = result.string("fileGuess")
         if (askedSince > 0 && total != null && total < askedSince) return true
         val fresh = result.objects("items").map(ChatItem::parse)
         val kept = if (askedSince == 0) emptyList() else confirmed.take(askedSince)
@@ -208,7 +212,8 @@ class ChatLog {
         val left = pending.toMutableList()
         fresh.forEachIndexed { k, item ->
             if (item.role != "user" || item.from != null) return@forEachIndexed
-            val i = left.indexOfFirst { it.text.trim() == item.body.trim() }
+            val body = item.body.trim()
+            val i = left.indexOfFirst { it.text.trim() == body || it.display?.trim() == body }
             if (i < 0) return@forEachIndexed
             val p = left.removeAt(i)
             notes = notes.map { if (it.after == p.key) Note(it.text, kept.size + k + 1) else it }
@@ -220,10 +225,13 @@ class ChatLog {
     /** `session.changed` says how many there are: is a fetch needed? */
     fun isBehind(count: Int?): Boolean = count == null || count != confirmed.size
 
-    /** A message on its way, shown at once; the key it is known by until the Mac's copy arrives. */
-    fun addPending(text: String, spoken: Boolean = false): Long {
+    /**
+     * A message on its way, shown at once (as [display] when the conversation shows something else than [text]); the
+     * key it is known by until the Mac's copy arrives.
+     */
+    fun addPending(text: String, spoken: Boolean = false, display: String? = null): Long {
         val key = ++keys
-        pending = pending + Pending(key, text, spoken)
+        pending = pending + Pending(key, text, spoken, display = display)
         return key
     }
 
@@ -248,6 +256,9 @@ class ChatLog {
         return p.text to p.spoken
     }
 
+    /** What the conversation shows for the pending message [key] instead of its text, if anything. */
+    fun pendingDisplay(key: Long): String? = pending.firstOrNull { it.key == key }?.display
+
     /** Something the phone said or noticed, shown after everything there now. */
     fun note(text: String) {
         notes = notes + Note(text, confirmed.size, pending.lastOrNull()?.key)
@@ -266,6 +277,7 @@ class ChatLog {
         session = null
         denials = emptyList()
         suggestions = emptyList()
+        fileGuess = null
     }
 }
 
@@ -323,16 +335,16 @@ class SessionChat(val id: String, private val call: suspend (String, JsonObject)
     }
 
     /** Shows [text] as on its way at once; [deliver] sends it. */
-    fun queue(text: String, spoken: Boolean = false): Long = log.addPending(text, spoken).also { changed() }
+    fun queue(text: String, spoken: Boolean = false, display: String? = null): Long = log.addPending(text, spoken, display).also { changed() }
 
     /**
      * Sends the queued message [key] with `session.send` and fetches what follows. When it fails, a spoken message
      * (or one sent again, [keep]) stays in the chat, marked, to send again; a typed one leaves it, for its message
-     * box to take back. Throws what went wrong.
+     * box to take back. [display] is what the conversation shows instead of [text]. Throws what went wrong.
      */
-    suspend fun deliver(key: Long, text: String, spoken: Boolean, keep: Boolean = spoken) {
+    suspend fun deliver(key: Long, text: String, spoken: Boolean, keep: Boolean = spoken, display: String? = null) {
         try {
-            call("session.send", jsonOf("id" to id, "text" to text, "spoken" to (if (spoken) true else null)))
+            call("session.send", jsonOf("id" to id, "text" to text, "spoken" to (if (spoken) true else null), "display" to display))
         } catch (e: Exception) {
             if (keep && e !is CancellationException) log.failPending(key) else log.dropPending(key)
             changed()
@@ -341,13 +353,15 @@ class SessionChat(val id: String, private val call: suspend (String, JsonObject)
         fetch()
     }
 
-    suspend fun send(text: String, spoken: Boolean = false) = deliver(queue(text, spoken), text, spoken)
+    suspend fun send(text: String, spoken: Boolean = false, display: String? = null) =
+        deliver(queue(text, spoken, display), text, spoken, display = display)
 
     /** Sends a message that failed again. */
     suspend fun resend(key: Long) {
+        val display = log.pendingDisplay(key)
         val (text, spoken) = log.retryPending(key) ?: return
         changed()
-        deliver(key, text, spoken, keep = true)
+        deliver(key, text, spoken, keep = true, display = display)
     }
 
     /** Takes a message that failed out of the chat. */

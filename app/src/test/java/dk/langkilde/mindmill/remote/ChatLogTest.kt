@@ -43,6 +43,20 @@ class ChatLogTest {
         assertFalse(log.items.last().pending)
     }
 
+    @Test fun aPendingMessageWithPastesShowsItsDisplayAndGivesWayToEitherCopy() {
+        val log = ChatLog()
+        val key = log.addPending("Look\n\nlong text", display = "Look\n📋 Pasted text · 1 line")
+        assertEquals("Look\n📋 Pasted text · 1 line", log.items.last().text)
+        assertEquals("Look\n📋 Pasted text · 1 line", log.pendingDisplay(key))
+        log.apply(answer(1, "user" to "Look\n📋 Pasted text · 1 line"), 0)
+        assertEquals(1, log.items.size)
+        assertFalse(log.items.last().pending)
+        log.addPending("Older Mac\n\npasted", display = "Older Mac\n📋 Pasted text · 1 line")
+        log.apply(answer(2, "user" to "Older Mac\n\npasted"), log.since)
+        assertEquals(2, log.items.size)
+        assertFalse(log.items.last().pending)
+    }
+
     @Test fun failedSendDropsThePendingMessage() {
         val log = ChatLog()
         log.addPending("hello")

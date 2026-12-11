@@ -164,9 +164,8 @@ private fun PluginsPart(state: Loaded<PluginsLoad>, retry: () -> Unit, query: St
         scope.launch {
             try {
                 app.call(method, jsonOf(*params.toList().toTypedArray()), PLUGIN_TIMEOUT_MS)
-                app.done(said)
             } catch (e: Exception) {
-                app.done(e.userMessage(), error = true)
+                app.problem(e)
                 enabled = enabled - id
             }
             busy = busy - id
@@ -264,7 +263,6 @@ private fun ToolsPart(version: Int) {
         scope.launch {
             try {
                 app.call("mcp.add", jsonOf("name" to name.trim(), "url" to url.trim(), "transport" to transport), PLUGIN_TIMEOUT_MS)
-                app.done("Added ${name.trim()}.")
                 name = ""
                 url = ""
                 adding = false
@@ -337,9 +335,8 @@ private fun ToolsPart(version: Int) {
                 scope.launch {
                     try {
                         app.call("mcp.remove", jsonOf("name" to s.name))
-                        app.done("Removed ${s.name}.")
                     } catch (e: Exception) {
-                        app.done(e.userMessage(), error = true)
+                        app.problem(e)
                     }
                     retry()
                 }
@@ -415,7 +412,6 @@ fun SkillEditorScreen(nav: Nav, name: String?, startLocation: String, startScope
         scope.launch {
             try {
                 app.call("skill.save", jsonOf("name" to skillName.trim(), "content" to text).merged(where()))
-                app.done("Saved /${skillName.trim()}.")
                 nav.back()
             } catch (e: Exception) {
                 problem = e.userMessage()
@@ -499,7 +495,6 @@ fun SkillEditorScreen(nav: Nav, name: String?, startLocation: String, startScope
                 scope.launch {
                     try {
                         app.call("skill.delete", jsonOf("name" to name).merged(where()))
-                        app.done("Deleted /${name.orEmpty()}.")
                         nav.back()
                     } catch (e: Exception) {
                         problem = e.userMessage()

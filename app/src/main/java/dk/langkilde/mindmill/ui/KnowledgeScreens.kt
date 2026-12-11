@@ -67,9 +67,8 @@ fun FactsScreen(nav: Nav, startProposed: Boolean, startSection: String = "facts"
         scope.launch {
             try {
                 app.call(if (approve) "inbox.approve" else "inbox.reject", jsonOf("ids" to listOf(e.id)))
-                app.done(if (approve) "Approved “${e.title}”." else "Declined “${e.title}”.")
             } catch (ex: Exception) {
-                app.done(ex.userMessage(), error = true)
+                app.problem(ex)
             }
             deciding = deciding - e.id
             retry()
@@ -146,10 +145,10 @@ fun FactsToApproveScreen(nav: Nav) {
         decided = decided + f.id
         scope.launch {
             try {
-                app.done(PendingFacts.decide(f, approve) { m, p -> app.call(m, p) })
+                PendingFacts.decide(f, approve) { m, p -> app.call(m, p) }
             } catch (e: Exception) {
                 decided = decided - f.id
-                app.done(e.userMessage(), error = true)
+                app.problem(e)
             }
             app.bumpRefresh()
         }
@@ -278,9 +277,8 @@ fun EntryScreen(nav: Nav, id: String) {
                             app.call("entry.save", jsonOf("id" to id, "frontmatter" to changed, "body" to newBody))
                             editing = false
                             retry()
-                            app.done("Saved.")
                         } catch (e: Exception) {
-                            app.done("Not saved: ${e.userMessage()}", error = true)
+                            app.problem("Not saved: ${e.userMessage()}")
                         } finally {
                             saving = false
                         }
@@ -405,7 +403,6 @@ fun MoreScreen(nav: Nav) {
     val instance = rememberOpenInstance()
     val groups = listOf(
         "Ask and do" to listOf(
-            MoreRow("Ask Mindmill", "Ask for anything in your own words, typed or said", "assistant", Screen.NewSession(ctx.mode.id)),
             MoreRow("Voice", "Talk to Mindmill, hands free", "voice", Screen.Voice),
             MoreRow("All actions", "Everything the Mac can do, by area, with a form for each", "allActions", Screen.AllActions()),
             MoreRow("Strategies", "How Build sessions work", "strategies",

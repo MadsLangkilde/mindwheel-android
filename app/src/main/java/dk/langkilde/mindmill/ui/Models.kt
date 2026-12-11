@@ -128,6 +128,10 @@ data class SessionInfo(
     val asksArchive: Boolean = false,
     /** Its work is done and it waits for the user to archive it or keep it open (`offersArchive`). */
     val offersArchive: Boolean = false,
+    /** A Claude Code background session a project's skill started; its lead talks to it, so it has no message box. */
+    val background: SessionBackground? = null,
+    /** It asked to have folders trusted in Claude Code, which `claude --bg` needs: answered with `session.trust`. */
+    val trustAsk: TrustAsk? = null,
 ) {
     /** "Limit · carries on 14:32", for a session a usage limit stopped. */
     fun limitText(now: Instant = Instant.now(), zone: ZoneId = ZoneId.systemDefault()): String? =
@@ -175,7 +179,58 @@ data class SessionInfo(
             asks = SessionAsk.parse(o.obj("asks")),
             asksArchive = o.bool("asksArchive") == true,
             offersArchive = o.bool("offersArchive") == true,
+            background = SessionBackground.parse(o.obj("background")),
+            trustAsk = TrustAsk.parse(o.obj("trustAsk")),
         )
+    }
+}
+
+/**
+ * `background` on a session: its Claude Code id and name, `attach`, the command that opens it in Terminal, and while
+ * it is blocked, `prompt`, what it waits for in Claude Code.
+ */
+data class SessionBackground(val id: String, val name: String, val attach: String, val prompt: BackgroundPrompt? = null) {
+    companion object {
+        fun parse(o: JsonObject?): SessionBackground? {
+            if (o == null) return null
+            return SessionBackground(o.text("id").orEmpty(), o.string("name").orEmpty(), o.string("attach").orEmpty(),
+                BackgroundPrompt.parse(o.obj("prompt")))
+        }
+    }
+}
+
+/** `background.prompt`: a permission, a new MCP server or a question; answered by the option's index. */
+data class BackgroundPrompt(val title: String, val detail: String, val options: List<String>) {
+    companion object {
+        fun parse(o: JsonObject?): BackgroundPrompt? {
+            if (o == null) return null
+            val options = o.strings("options")
+            val title = o.string("title")?.trim().orEmpty()
+            if (title.isEmpty() && options.isEmpty()) return null
+            return BackgroundPrompt(title, o.string("detail")?.trim().orEmpty(), options)
+        }
+    }
+}
+
+/** `trustAsk` on a session: the folders to trust in Claude Code, and why. */
+data class TrustAsk(val folders: List<String>, val why: String) {
+    val title: String get() = if (folders.size == 1) "Trust this folder in Claude Code?" else "Trust these folders in Claude Code?"
+
+    val caption: String
+        get() = (if (why.isEmpty()) "" else "$why. ") +
+            "Claude Code can then run sessions there that read and change its files, as the trust prompt in a terminal allows."
+
+    companion object {
+        fun parse(o: JsonObject?): TrustAsk? {
+            if (o == null) return null
+            val folders = o.strings("folders").filter { it.isNotBlank() }
+            if (folders.isEmpty()) return null
+            return TrustAsk(folders, o.string("why")?.trim().orEmpty())
+        }
+
+        /** /Users/me/projects/app as ~/projects/app. */
+        fun tilde(path: String): String =
+            Regex("^/Users/[^/]+(?=/|$)").find(path)?.let { "~" + path.substring(it.range.last + 1) } ?: path
     }
 }
 

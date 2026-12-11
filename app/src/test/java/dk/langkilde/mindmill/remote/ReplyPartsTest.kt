@@ -144,4 +144,12 @@ class ReplyPartsTest {
         assertTrue(out.startsWith("Which style?"))
         assertTrue("• Rounded" in out && "• Square" in out && "```" !in out)
     }
+
+    @Test fun aCaptureBlockBecomesThePagesToShare() {
+        val parts = ReplyParts.parse("Open these where you are signed in.\n\n```capture\nhttps://example.sharepoint.com/a\n- <https://example.com/b>\nnot a url\nhttps://example.sharepoint.com/a\n```")
+        assertEquals(2, parts.size)
+        assertEquals(ReplyPart.Capture(listOf("https://example.sharepoint.com/a", "https://example.com/b")), parts[1])
+        assertFalse(parts.any { it is ReplyPart.Text && it.markdown.contains("capture") })
+        assertEquals(listOf<ReplyPart>(ReplyPart.Text("Nothing.")), ReplyParts.parse("Nothing.\n```capture\n\n```"))
+    }
 }

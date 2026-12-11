@@ -133,7 +133,6 @@ fun RunActionScreen(nav: Nav, name: String, defaults: Map<String, String>) {
                     try {
                         val o = app.runAction(a.name, ActionForm.toParams(a.params, values))
                         outcome = o
-                        if (o.status == ActionOutcome.Status.DONE) app.done(o.speech.ifBlank { "Done." })
                     } catch (e: Exception) {
                         failure = e.userMessage()
                     } finally {
