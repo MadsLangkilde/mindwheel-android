@@ -89,4 +89,19 @@ class FactoryBoardTest {
         assertEquals("Pixel · #7", s.factoryText)
         assertNull(SessionInfo.parse(parseJsonObject("""{"id": "s1", "title": "Plain"}""")!!).factoryText)
     }
+
+    @Test fun upNextCardsSayWhetherTheUserQueuedThem() {
+        val b = FactoryBoard.parse(parseJsonObject(
+            """{"factory": {"id": "f1"}, "lanes": [{"id": "upNext", "cards": [
+                 {"workItem": 3, "title": "Queued", "kind": "next", "lane": "upNext", "queued": true},
+                 {"workItem": 4, "title": "Picked by the rules", "kind": "next", "lane": "upNext"}]},
+               {"id": "working", "cards": [{"workItem": 5, "title": "Taken", "kind": "task", "lane": "working"}]}]}""",
+        )!!)
+        assertTrue(b.card(3)!!.queued)
+        assertFalse(b.card(4)!!.queued)
+        assertTrue(b.card(3)!!.inUpNext)
+        assertTrue(b.card(4)!!.inUpNext)
+        assertFalse(b.card(5)!!.inUpNext)
+        assertFalse(board.card(7)!!.queued)
+    }
 }

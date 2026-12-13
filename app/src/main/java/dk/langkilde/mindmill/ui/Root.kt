@@ -488,6 +488,7 @@ fun Screen.title(): String = when (this) {
         ask -> "Ask Mindmill"
         else -> "New session"
     }
+    is Screen.NewTask -> "New task"
     is Screen.Facts -> if (proposed) "Proposed facts" else sectionTitle(section)
     Screen.FactsToApprove -> "Facts to approve"
     is Screen.Followups -> "Follow-ups"
@@ -900,6 +901,7 @@ private fun ScreenContent(nav: Nav, screen: Screen) {
         Screen.Voice -> VoiceScreen(nav)
         Screen.More -> MoreScreen(nav)
         is Screen.NewSession -> NewSessionScreen(nav, Mode.of(s.space), ask = s.ask, factory = s.factory, factoryName = s.factoryName)
+        is Screen.NewTask -> NewTaskScreen(nav, s.factory, s.factoryName)
         is Screen.Facts -> FactsScreen(nav, s.proposed, s.section)
         Screen.FactsToApprove -> FactsToApproveScreen(nav)
         is Screen.Followups -> FollowupsScreen(s.filter)

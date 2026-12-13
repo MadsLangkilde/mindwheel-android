@@ -67,33 +67,30 @@ import androidx.core.net.toUri
 import dk.langkilde.mindmill.remote.ActionOutcome
 import dk.langkilde.mindmill.remote.BuildSource
 import dk.langkilde.mindmill.remote.FactoryBoard
+import dk.langkilde.mindmill.remote.QuickWork
 import dk.langkilde.mindmill.remote.jsonOf
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.conflate
-import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.JsonObject
 
-/** `factory.board`, again when the factory or a session changes (at most every few seconds) and every minute. */
+/**
+ * `factory.board`, again when the factory or a session changes (at most every few seconds) and every minute. The board
+ * and its items share what was loaded last, so each opens with the other's latest.
+ */
 @Composable
 private fun rememberBoard(id: String): Triple<Loaded<FactoryBoard?>, String?, (Boolean) -> Unit> {
     val app = LocalApp.current
-    var tick by remember { mutableIntStateOf(0) }
+    var minute by remember { mutableIntStateOf(0) }
     val force = remember { mutableStateOf(false) }
     var failure by remember { mutableStateOf<String?>(null) }
-    LaunchedEffect(id) {
-        app.events.filter { it.name == "factory.changed" || it.name == "session.changed" }.conflate().collect {
-            tick++
-            delay(3_000)
-        }
-    }
+    val changed = rememberEventTick("factory.changed", "session.changed", gapMs = 3_000)
     LaunchedEffect(id) {
         while (true) {
             delay(60_000)
-            tick++
+            minute++
         }
     }
-    val (state, retry) = rememberLoad(id, trigger = tick) {
+    val (state, retry) = rememberLoad(id, trigger = changed to minute, shared = "factory.board/$id") {
         val refresh = force.value
         force.value = false
         val o = app.runAction("factory.board", jsonOf("factory" to id, "refresh" to refresh))
@@ -116,6 +113,10 @@ fun FactoryBoardScreen(nav: Nav, id: String) {
     val (state, failure, reload) = rememberBoard(id)
     val board = state.value
     var pending by remember(id) { mutableStateOf<String?>(null) }
+    val quickWork = rememberQuickWork()
+    var queuedNow by remember(id) { mutableStateOf(mapOf<Int, Boolean>()) }
+    var queueing by remember(id) { mutableStateOf(setOf<Int>()) }
+    LaunchedEffect(board) { queuedNow = queuedNow.filterKeys { it in queueing } }
     fun run(action: String, params: JsonObject) {
         if (action in FACTORY_CONTROLS) pending = action
         scope.launch {
@@ -127,13 +128,28 @@ fun FactoryBoardScreen(nav: Nav, id: String) {
             }
         }
     }
+    val queue = if (!quickWork) null else QueueActions(
+        queued = { c -> queuedNow[c.workItem] ?: c.queued },
+        busy = { c -> c.workItem in queueing },
+        toggle = { c, on ->
+            queueing = queueing + c.workItem
+            queuedNow = queuedNow + (c.workItem to on)
+            scope.launch {
+                val o = app.runAndReport("factory.queue", QuickWork.queueParams(id, listOf(c.workItem), remove = !on))
+                if (o?.ok != true) queuedNow = queuedNow - c.workItem
+                queueing = queueing - c.workItem
+                reload(false)
+            }
+        },
+    )
 
     PullToRefreshBox(isRefreshing = state.refreshing, onRefresh = { reload(true) }, modifier = Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = 24.dp)) {
             LoadStatus(state, { reload(true) }, skeletonRows = 4)
             if (state.value == null && !state.loading && failure != null) ErrorState(failure, { reload(true) })
             if (board != null) {
-                BoardHeader(board, nav, pending, ::run, onRequeueAll = { run("factory.item.requeue", jsonOf("factory" to board.id, "all" to true)) })
+                BoardHeader(board, nav, pending, ::run, onRequeueAll = { run("factory.item.requeue", jsonOf("factory" to board.id, "all" to true)) },
+                    onAddTasks = if (quickWork) ({ nav.go(Screen.NewTask(board.id, board.name)) }) else null)
                 MainCard(board)
                 HowItWorks(board)
                 SectionTitle("Board") {
@@ -142,14 +158,21 @@ fun FactoryBoardScreen(nav: Nav, id: String) {
                     Choice("List", settings.factoryBoardList) { app.updateSettings { it.copy(factoryBoardList = true) } }
                 }
                 val open: (FactoryBoard.Card) -> Unit = { c -> nav.go(Screen.FactoryItem(board.id, c.workItem, c.title)) }
-                if (settings.factoryBoardList) BoardList(board, open) else BoardLanes(board, open)
+                if (settings.factoryBoardList) BoardList(board, queue, open) else BoardLanes(board, open, queue)
             }
         }
     }
 }
 
 @Composable
-private fun BoardHeader(b: FactoryBoard, nav: Nav, pending: String?, run: (String, JsonObject) -> Unit, onRequeueAll: () -> Unit) {
+private fun BoardHeader(
+    b: FactoryBoard,
+    nav: Nav,
+    pending: String?,
+    run: (String, JsonObject) -> Unit,
+    onRequeueAll: () -> Unit,
+    onAddTasks: (() -> Unit)?,
+) {
     var menu by remember { mutableStateOf(false) }
     Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.Top) {
         Column(Modifier.weight(1f)) {
@@ -169,8 +192,20 @@ private fun BoardHeader(b: FactoryBoard, nav: Nav, pending: String?, run: (Strin
             }
         }
     }
-    FactoryControls(b.status, pending, { a -> run(a, jsonOf("factory" to b.id)) }, Modifier.padding(top = 8.dp))
+    FactoryControls(b.status, pending, { a -> run(a, jsonOf("factory" to b.id)) }, Modifier.padding(top = 8.dp)) {
+        onAddTasks?.let { OutlinedButton(onClick = it) { Text("Add tasks") } }
+    }
 }
+
+/**
+ * Queueing Up next cards first (`factory.queue`): [queued] as the user last asked, before the board catches up;
+ * [busy] while the Mac hasn't answered.
+ */
+internal class QueueActions(
+    val queued: (FactoryBoard.Card) -> Boolean,
+    val busy: (FactoryBoard.Card) -> Boolean,
+    val toggle: (FactoryBoard.Card, Boolean) -> Unit,
+)
 
 /** What testing the default branch gives: the answer to "what's in main?". */
 @Composable
@@ -210,7 +245,7 @@ private fun HowItWorks(b: FactoryBoard) {
 
 /** The lanes side by side, like the Mac's board: slide sideways between lanes and down along each. */
 @Composable
-private fun BoardLanes(b: FactoryBoard, open: (FactoryBoard.Card) -> Unit) {
+private fun BoardLanes(b: FactoryBoard, open: (FactoryBoard.Card) -> Unit, queue: QueueActions?) {
     Row(
         Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(vertical = 4.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -221,7 +256,7 @@ private fun BoardLanes(b: FactoryBoard, open: (FactoryBoard.Card) -> Unit) {
                 color = MaterialTheme.colorScheme.surfaceContainerLow, shape = MaterialTheme.shapes.large,
                 modifier = Modifier.width(276.dp),
             ) {
-                Column(Modifier.padding(10.dp)) { LaneBody(lane, open) }
+                Column(Modifier.padding(10.dp)) { LaneBody(lane, open, queue) }
             }
         }
     }
@@ -229,14 +264,14 @@ private fun BoardLanes(b: FactoryBoard, open: (FactoryBoard.Card) -> Unit) {
 
 /** The lanes one after another, to scroll only up and down. */
 @Composable
-internal fun BoardList(b: FactoryBoard, open: (FactoryBoard.Card) -> Unit) {
+internal fun BoardList(b: FactoryBoard, queue: QueueActions? = null, open: (FactoryBoard.Card) -> Unit) {
     b.lanes.forEach { lane ->
-        Column(Modifier.fillMaxWidth().padding(top = 12.dp)) { LaneBody(lane, open) }
+        Column(Modifier.fillMaxWidth().padding(top = 12.dp)) { LaneBody(lane, open, queue) }
     }
 }
 
 @Composable
-private fun LaneBody(lane: FactoryBoard.Lane, open: (FactoryBoard.Card) -> Unit) {
+private fun LaneBody(lane: FactoryBoard.Lane, open: (FactoryBoard.Card) -> Unit, queue: QueueActions?) {
     Row(verticalAlignment = Alignment.CenterVertically) {
         Icon(laneIcon(lane.id), contentDescription = null, tint = laneColor(lane.id), modifier = Modifier.size(18.dp))
         Text(lane.title, style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(start = 6.dp).semantics { heading() })
@@ -250,7 +285,7 @@ private fun LaneBody(lane: FactoryBoard.Lane, open: (FactoryBoard.Card) -> Unit)
         Text(lane.empty, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(vertical = 4.dp))
     }
-    lane.cards.forEach { c -> BoardCard(c, onClick = { open(c) }) }
+    lane.cards.forEach { c -> BoardCard(c, onClick = { open(c) }, queue = queue?.takeIf { c.inUpNext }) }
     if (lane.more > 0) {
         Text("and ${lane.more} more", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(top = 4.dp))
@@ -258,7 +293,7 @@ private fun LaneBody(lane: FactoryBoard.Lane, open: (FactoryBoard.Card) -> Unit)
 }
 
 @Composable
-private fun BoardCard(c: FactoryBoard.Card, onClick: () -> Unit) {
+private fun BoardCard(c: FactoryBoard.Card, onClick: () -> Unit, queue: QueueActions? = null) {
     val needs = c.waits != null
     Surface(
         shape = RoundedCornerShape(12.dp),
@@ -287,12 +322,18 @@ private fun BoardCard(c: FactoryBoard.Card, onClick: () -> Unit) {
                     color = if (needs) extras.needsYou.content else MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(top = 4.dp))
             }
+            val queued = queue?.queued?.invoke(c) ?: c.queued
             ChipFlow(Modifier.padding(top = 6.dp)) {
+                if (queued) StatusChip("Queued", Status.RUNNING)
                 c.landing?.let { LandingChip(it) }
                 if (c.unassigned) InfoChip("Unassigned")
                 if (c.continues) InfoChip("Continues it")
                 c.strategy?.let { InfoChip(it) }
                 if (c.helpers > 0) InfoChip("+${c.helpers} session${if (c.helpers == 1) "" else "s"}")
+            }
+            queue?.let { q ->
+                if (q.busy(c)) Loading(text = if (queued) "Queueing…" else "Unqueueing…")
+                else TextButton(onClick = { q.toggle(c, !queued) }) { Text(if (queued) "Unqueue" else "Queue first") }
             }
         }
     }
@@ -400,6 +441,9 @@ fun FactoryItemScreen(nav: Nav, factory: String, workItem: Int) {
     var confirm by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
     val lock = sendLock()
+    val quickWork = rememberQuickWork()
+    var queuedNow by remember { mutableStateOf<Boolean?>(null) }
+    LaunchedEffect(board) { if (!busy) queuedNow = null }
 
     fun run(action: String, params: JsonObject, after: (ActionOutcome) -> Unit = {}) {
         busy = true
@@ -432,6 +476,7 @@ fun FactoryItemScreen(nav: Nav, factory: String, workItem: Int) {
         Text("#${card.workItem} ${card.title}", style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(vertical = 6.dp))
         ChipFlow {
             lane?.let { StatusChip(it.title, laneStatus(it.id)) }
+            if (queuedNow ?: card.queued) StatusChip("Queued", Status.RUNNING)
             card.landing?.let { LandingChip(it) }
             if (card.bug) InfoChip("Bug")
             card.strategy?.let { InfoChip(it) }
@@ -481,6 +526,15 @@ fun FactoryItemScreen(nav: Nav, factory: String, workItem: Int) {
                 }
             }
             else TextButton(onClick = { run("factory.item.skip", jsonOf("factory" to board.id, "work_item" to card.workItem)) }, enabled = !busy) { Text("Skip this run") }
+            if (quickWork && card.inUpNext) {
+                val queued = queuedNow ?: card.queued
+                TextButton(onClick = {
+                    queuedNow = !queued
+                    run("factory.queue", QuickWork.queueParams(board.id, listOf(card.workItem), remove = queued)) { o -> if (!o.ok) queuedNow = null }
+                }, enabled = !busy) {
+                    Text(if (queued) "Unqueue" else "Queue first")
+                }
+            }
         }
     }
 

@@ -179,6 +179,10 @@ class SessionGroupsTest {
         assertEquals(BackgroundPrompt("Use the new MCP server?", "", listOf("Use it", "Not now")), bare.background?.prompt)
         assertEquals(null, SessionInfo.parse(parseJsonObject("""{"id":"m3","background":{"id":"bg"}}""")!!).background?.prompt)
         assertEquals(null, SessionInfo.parse(parseJsonObject("""{"id":"m4","background":{"id":"bg","prompt":{}}}""")!!).background?.prompt)
+        val perm = SessionInfo.parse(parseJsonObject("""{"id":"m5","background":{"id":"bg","prompt":{"title":"Allow it to run a command?",
+            "detail":"rm -rf build","options":["Allow","Don’t allow"],"permission":true}}}""")!!)
+        assertEquals(BackgroundPrompt("Allow it to run a command?", "rm -rf build", listOf("Allow", "Don’t allow"), permission = true),
+            perm.background?.prompt)
     }
 
     @Test fun trustAsksCarryFoldersAndWhy() {

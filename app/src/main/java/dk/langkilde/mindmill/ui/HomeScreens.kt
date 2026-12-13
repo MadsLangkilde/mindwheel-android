@@ -39,6 +39,7 @@ import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.automirrored.filled.MergeType
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.AddTask
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilledTonalButton
@@ -48,10 +49,8 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -98,6 +97,7 @@ fun HomeScreen(nav: Nav) {
     }
     val (sessions, retrySessions) = rememberSessions()
     val (pending, retryPending) = rememberPendingFacts()
+    val quickWork = rememberQuickWork()
     val outcome = state.value
     val d = outcome?.data
     fun count(k: String) = d?.int(k) ?: 0
@@ -139,8 +139,9 @@ fun HomeScreen(nav: Nav) {
                     QuickAction("Meeting on the Mac", Icons.Default.Groups) { nav.go(Screen.MacMeeting) },
                     QuickAction(if (app.meeting.isLive) "Back to the phone meeting" else "Record on this phone", Icons.Default.RecordVoiceOver) { nav.go(Screen.LiveMeeting) },
                     QuickAction("New session", Icons.Default.Add) { nav.go(Screen.NewSession(Mode.PLAN.id, ask = false)) },
+                    QuickAction("New task", Icons.Default.AddTask) { nav.go(Screen.NewTask()) }.takeIf { quickWork },
                     QuickAction("All actions", Icons.Default.Bolt) { nav.go(Screen.AllActions()) },
-                ),
+                ).filterNotNull(),
             )
         }
         item(key = "nearby") { NearbyMindmills(nav) }
@@ -166,6 +167,7 @@ fun MyWorkScreen(nav: Nav) {
     }
     val (reviews, retryReviews) = rememberLoad { (app.readAction("prs.reviews") { null } as? kotlinx.serialization.json.JsonObject)?.objects("reviews").orEmpty() }
     val (pending, retryPending) = rememberPendingFacts()
+    val quickWork = rememberQuickWork()
     val all = SessionGroups.withOverrides(sessions.value.orEmpty(), SessionArchive.overrides).filter { it.id !in SessionArchive.gone }
     val waiting = SessionFilter.NEEDS_YOU.pick(all, Mode.BUILD)
     val running = SessionFilter.WORKING.pick(all, Mode.BUILD)
@@ -185,10 +187,11 @@ fun MyWorkScreen(nav: Nav) {
             QuickActions(
                 listOf(
                     QuickAction("New session", Icons.Default.Add) { nav.go(Screen.NewSession(Mode.BUILD.id, ask = false)) },
+                    QuickAction("New task", Icons.Default.AddTask) { nav.go(Screen.NewTask()) }.takeIf { quickWork },
                     QuickAction("Factories", Icons.Default.PrecisionManufacturing) { nav.go(Screen.Factories) },
                     QuickAction("Test", Icons.Default.Science) { nav.go(Screen.Test) },
                     QuickAction("Pull requests", Icons.AutoMirrored.Filled.MergeType) { nav.go(Screen.PullRequests) },
-                ),
+                ).filterNotNull(),
             )
         }
         item(key = "stats") {
@@ -239,8 +242,7 @@ private fun factsToApprove(n: Int) = Stat("Facts to approve", n, Icons.Default.L
 @Composable
 private fun rememberSessions(): Pair<Loaded<List<SessionInfo>>, () -> Unit> {
     val app = LocalApp.current
-    var tick by remember { mutableIntStateOf(0) }
-    LaunchedEffect(Unit) { app.events.collect { if (it.name == "session.changed") tick++ } }
+    val tick = rememberEventTick("session.changed")
     return rememberLoad(trigger = tick) { app.call("sessions.list").objects("sessions").map(SessionInfo::parse) }
 }
 

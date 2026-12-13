@@ -28,6 +28,11 @@ sealed interface Screen {
         val factory: String? = null,
         val factoryName: String? = null,
     ) : Screen
+    /**
+     * New tasks straight into the project's tracker, one per line, without a session (`work.create`); with [factory],
+     * queued first in that factory.
+     */
+    @Serializable data class NewTask(val factory: String? = null, val factoryName: String? = null) : Screen
     @Serializable data class Facts(val proposed: Boolean = false, val section: String = "facts") : Screen
     /** Facts proposed in every scope, to approve or decline (`facts.pending`). */
     @Serializable data object FactsToApprove : Screen
@@ -105,6 +110,7 @@ fun newSessionFrom(on: Screen, mode: Mode, ask: Boolean = true): Screen.NewSessi
     is Screen.FactoryBoard -> Screen.NewSession(Mode.BUILD.id, factory = on.id, factoryName = on.name)
     is Screen.FactoryItem -> Screen.NewSession(Mode.BUILD.id, factory = on.factory)
     is Screen.FactorySharing -> Screen.NewSession(Mode.BUILD.id, factory = on.id, factoryName = on.name)
+    is Screen.NewTask -> if (on.factory != null) Screen.NewSession(Mode.BUILD.id, factory = on.factory, factoryName = on.factoryName) else Screen.NewSession(mode.id, ask = ask)
     is Screen.FactoryEditor -> if (on.id != null && !on.duplicate) Screen.NewSession(Mode.BUILD.id, factory = on.id) else Screen.NewSession(mode.id, ask = ask)
     else -> Screen.NewSession(mode.id, ask = ask)
 }

@@ -58,8 +58,13 @@ data class FactoryBoard(
         val started: Double?,
         val waits: Waits?,
         val landing: Landing?,
+        /** The user queued it: the factory takes it first (`factory.queue`). */
+        val queued: Boolean = false,
     ) {
         val isTask get() = kind == "task"
+
+        /** In Up next, waiting to be taken: it can be queued first, or unqueued when [queued]. */
+        val inUpNext get() = kind == "next" && (lane.isEmpty() || lane == UP_NEXT)
     }
 
     /** Why a card needs the user: a factory question, a question its session ended with, or something it was refused. */
@@ -107,7 +112,8 @@ data class FactoryBoard(
 
     companion object {
         const val NEEDS_YOU = "needsYou"
-        val LANES = listOf("upNext", "working", NEEDS_YOU, "review", "done")
+        const val UP_NEXT = "upNext"
+        val LANES = listOf(UP_NEXT, "working", NEEDS_YOU, "review", "done")
 
         fun parse(o: JsonObject): FactoryBoard {
             val f = o.obj("factory")
@@ -145,6 +151,7 @@ data class FactoryBoard(
                     Waits(w.string("kind") ?: "session", w.string("text").orEmpty(), w.strings("options"), w.string("question"))
                 },
                 landing = o.obj("landing")?.let(Landing::parse),
+                queued = o.bool("queued") == true,
             )
         }
 

@@ -47,7 +47,6 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -65,18 +64,13 @@ import kotlinx.coroutines.launch
 fun SessionsScreen(nav: Nav, mode: Mode, filter: SessionFilter? = null) {
     val app = LocalApp.current
     val scope = rememberCoroutineScope()
-    var tick by remember { mutableIntStateOf(0) }
     var showArchived by rememberSaveable { mutableStateOf(false) }
     var showOlder by rememberSaveable { mutableStateOf(false) }
     var query by rememberSaveable { mutableStateOf("") }
-    var factoryTick by remember { mutableIntStateOf(0) }
     var bringBack by remember { mutableStateOf<SessionInfo?>(null) }
-    LaunchedEffect(Unit) {
-        app.events.collect {
-            if (it.name == "session.changed") tick++
-            if (it.name == "factory.changed") factoryTick++
-        }
-    }
+    val tick = rememberEventTick("session.changed")
+    val factoryTick = rememberEventTick("factory.changed")
+    val quickWork = rememberQuickWork()
     val scopeId = rememberCurrentScope()
     val (state, retry) = rememberLoad(scopeId, trigger = tick) {
         app.call("sessions.list", jsonOf("archived" to true, "scope" to if (mode == Mode.PLAN) app.currentScope else null))
@@ -108,6 +102,7 @@ fun SessionsScreen(nav: Nav, mode: Mode, filter: SessionFilter? = null) {
             if (filter == null) {
                 ChipFlow(Modifier.padding(top = 4.dp)) {
                     Button(onClick = { nav.go(Screen.NewSession(mode.id, ask = false)) }) { Text("New session") }
+                    if (mode == Mode.BUILD && quickWork) OutlinedButton(onClick = { nav.go(Screen.NewTask()) }) { Text("New task") }
                 }
             }
             if ((filter == null && fromMac.size > 8) || query.isNotBlank()) {

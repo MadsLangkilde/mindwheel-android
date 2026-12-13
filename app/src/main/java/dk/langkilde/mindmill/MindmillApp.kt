@@ -64,6 +64,9 @@ import dk.langkilde.mindmill.voice.VoiceEngine
 import dk.langkilde.mindmill.voice.VoiceRemote
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.async
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -101,6 +104,40 @@ class LastLoaded(private val max: Int = 120) {
     @Synchronized operator fun get(key: String): Any? = values[key]
     @Synchronized operator fun set(key: String, value: Any?) { values[key] = value }
     @Synchronized fun clear() = values.clear()
+}
+
+/**
+ * Loads under way, by [LastLoaded] key. Each runs in [scope], so it finishes and fills [last] even when the screen that
+ * asked has closed; a screen coming back joins the one under way instead of starting over. Only the newest load for a
+ * key writes its value.
+ */
+class SharedLoads(private val scope: CoroutineScope, private val last: LastLoaded) {
+    private class Run(val id: Long, val result: Deferred<Any?>)
+
+    private val running = HashMap<String, Run>()
+    private var next = 0L
+
+    /** [join]: wait for a load of [key] already under way rather than start another. */
+    @Suppress("UNCHECKED_CAST")
+    suspend fun <T> load(key: String, join: Boolean = false, load: suspend () -> T): T {
+        val run = synchronized(this) {
+            running[key]?.takeIf { join && it.result.isActive } ?: run {
+                val id = ++next
+                Run(id, scope.async(start = CoroutineStart.LAZY) {
+                    try {
+                        load().also { v -> synchronized(this@SharedLoads) { if (running[key]?.id == id) last[key] = v } }
+                    } finally {
+                        synchronized(this@SharedLoads) { if (running[key]?.id == id) running.remove(key) }
+                    }
+                }).also { running[key] = it }
+            }
+        }
+        run.result.start()
+        return run.result.await() as T
+    }
+
+    /** Another Mac: loads under way for the last one write nothing. */
+    @Synchronized fun clear() = running.clear()
 }
 
 /** A yes-or-no the Mac asked before a risky action. */
@@ -353,6 +390,7 @@ class MindmillApp : Application() {
         _usage.value = null
         _notice.value = null
         lastLoaded.clear()
+        loads.clear()
         deliveries.clear()
         _buildsStarting.value = emptySet()
         askedAt.clear()
@@ -436,6 +474,9 @@ class MindmillApp : Application() {
 
     /** What each place on screen loaded last, so going back to it shows that at once while it loads again. */
     val lastLoaded = LastLoaded()
+
+    /** Loads under way for [lastLoaded]; see [SharedLoads]. */
+    val loads = SharedLoads(scope, lastLoaded)
 
     /** Lists on screen load again, as after `index.changed`. */
     fun bumpRefresh() = _refresh.update { it + 1 }

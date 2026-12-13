@@ -128,7 +128,7 @@ data class SessionInfo(
     val asksArchive: Boolean = false,
     /** Its work is done and it waits for the user to archive it or keep it open (`offersArchive`). */
     val offersArchive: Boolean = false,
-    /** A Claude Code background session a project's skill started; its lead talks to it, so it has no message box. */
+    /** A Claude Code background session a project's skill started; its lead talks to it, and the user can too. */
     val background: SessionBackground? = null,
     /** It asked to have folders trusted in Claude Code, which `claude --bg` needs: answered with `session.trust`. */
     val trustAsk: TrustAsk? = null,
@@ -199,15 +199,18 @@ data class SessionBackground(val id: String, val name: String, val attach: Strin
     }
 }
 
-/** `background.prompt`: a permission, a new MCP server or a question; answered by the option's index. */
-data class BackgroundPrompt(val title: String, val detail: String, val options: List<String>) {
+/**
+ * `background.prompt`: a permission (`permission`, with the command or file in `detail`), a new MCP server or a
+ * question; answered by the option's index.
+ */
+data class BackgroundPrompt(val title: String, val detail: String, val options: List<String>, val permission: Boolean = false) {
     companion object {
         fun parse(o: JsonObject?): BackgroundPrompt? {
             if (o == null) return null
             val options = o.strings("options")
             val title = o.string("title")?.trim().orEmpty()
             if (title.isEmpty() && options.isEmpty()) return null
-            return BackgroundPrompt(title, o.string("detail")?.trim().orEmpty(), options)
+            return BackgroundPrompt(title, o.string("detail")?.trim().orEmpty(), options, o.bool("permission") == true)
         }
     }
 }

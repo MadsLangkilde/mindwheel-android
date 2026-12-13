@@ -102,6 +102,7 @@ import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.foundation.background
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
@@ -260,6 +261,7 @@ fun Composer(
     slash: SlashSource? = null,
     giveBack: String? = null,
     onGivenBack: () -> Unit = {},
+    canLive: Boolean = true,
 ) {
     var draft by rememberSaveable(draftKey, stateSaver = TextFieldValue.Saver) { mutableStateOf(TextFieldValue("")) }
     var pastes by rememberSaveable(draftKey) { mutableStateOf(listOf<String>()) }
@@ -297,7 +299,7 @@ fun Composer(
                 pastes = emptyList()
                 if (message.isNotEmpty()) onSend(message, display)
             },
-            liveHere, onLive, onEndLive, locked = lock != null,
+            liveHere, onLive, onEndLive, locked = lock != null, canLive = canLive,
         )
     }
 }
@@ -355,6 +357,7 @@ private fun ComposerRow(
     onLive: () -> Unit,
     onEndLive: () -> Unit,
     locked: Boolean,
+    canLive: Boolean = true,
 ) {
     Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
         OutlinedTextField(
@@ -362,13 +365,13 @@ private fun ComposerRow(
             modifier = Modifier.weight(1f), maxLines = 6, shape = RoundedCornerShape(20.dp),
         )
         val button = when {
-            canSend -> 0
+            canSend || !canLive -> 0
             liveHere -> 1
             else -> 2
         }
         Crossfade(button, Modifier.padding(start = 6.dp), animationSpec = tween(180), label = "composer") { b ->
             when (b) {
-                0 -> FilledIconButton(enabled = !locked, onClick = onSend) { Icon(Icons.AutoMirrored.Filled.Send, contentDescription = "Send") }
+                0 -> FilledIconButton(enabled = !locked && canSend, onClick = onSend) { Icon(Icons.AutoMirrored.Filled.Send, contentDescription = "Send") }
                 1 -> FilledIconButton(
                     onClick = onEndLive,
                     colors = IconButtonDefaults.filledIconButtonColors(
@@ -793,7 +796,7 @@ fun ChatPane(
         if (queued > 0) QueuedLine(queued)
         if (background) BackgroundSessionCard(id, state = session?.state?.ifEmpty { null } ?: log.state,
             prompt = session?.background?.prompt, onChanged = { scope.launch { chat.fetch() } })
-        else Composer(
+        Composer(
             placeholder = placeholder, draftKey = id, slash = SlashSource(id, null),
             onSend = { text, display -> send(text, display) },
             liveHere = liveHere,
@@ -801,14 +804,16 @@ fun ChatPane(
             onEndLive = { app.endLive() },
             giveBack = giveBack,
             onGivenBack = { giveBack = null },
+            // Live voice runs Mindmill's own chat; Claude Code runs a background session, so only typed messages go.
+            canLive = !background,
         )
     }
 }
 
 /**
- * In place of the message box for a Claude Code background session a project's skill started: its lead talks to it,
- * and the user answers it in Terminal on the Mac, or here when the Mac says what it waits for (`background.prompt`,
- * answered with `session.backgroundAnswer`). Stop stops it (`session.stop`).
+ * Above the message box of a Claude Code background session a project's skill started: its lead talks to it, and what
+ * the user writes goes to it too (the Mac types it in). While blocked it shows what it waits for (`background.prompt`,
+ * answered with `session.backgroundAnswer`), or that it waits for a reply. Stop stops it (`session.stop`).
  */
 @Composable
 private fun BackgroundSessionCard(session: String, state: String, prompt: BackgroundPrompt?, onChanged: () -> Unit) {
@@ -847,7 +852,8 @@ private fun BackgroundSessionCard(session: String, state: String, prompt: Backgr
             if (shownPrompt != null) {
                 Row(verticalAlignment = Alignment.Top) {
                     Icon(Icons.Default.Terminal, contentDescription = null, modifier = Modifier.padding(top = 1.dp).size(16.dp))
-                    Text("It waits for your answer in Claude Code", style = MaterialTheme.typography.labelMedium,
+                    Text(if (shownPrompt.permission) "It asks for your permission" else "It asks you",
+                        style = MaterialTheme.typography.labelMedium,
                         fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(start = 6.dp).weight(1f))
                 }
                 if (shownPrompt.title.isNotEmpty()) {
@@ -858,8 +864,15 @@ private fun BackgroundSessionCard(session: String, state: String, prompt: Backgr
                 }
                 if (shownPrompt.detail.isNotEmpty()) {
                     SelectionContainer {
-                        Text(shownPrompt.detail, style = MaterialTheme.typography.bodySmall,
-                            color = colors.content.copy(alpha = 0.8f), modifier = Modifier.padding(top = 2.dp))
+                        if (shownPrompt.permission) {
+                            Text(shownPrompt.detail,
+                                style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                                modifier = Modifier.padding(top = 6.dp).fillMaxWidth()
+                                    .background(colors.content.copy(alpha = 0.08f), RoundedCornerShape(6.dp)).padding(8.dp))
+                        } else {
+                            Text(shownPrompt.detail, style = MaterialTheme.typography.bodySmall,
+                                color = colors.content.copy(alpha = 0.8f), modifier = Modifier.padding(top = 2.dp))
+                        }
                     }
                 }
                 Column(Modifier.padding(top = 8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -872,11 +885,12 @@ private fun BackgroundSessionCard(session: String, state: String, prompt: Backgr
             } else {
                 Row(verticalAlignment = Alignment.Top) {
                     Icon(Icons.Default.Terminal, contentDescription = null, modifier = Modifier.padding(top = 2.dp).size(18.dp))
-                    Text(
-                        if (blocked) "It waits for you in Claude Code, for a permission or an answer. Open it on the Mac in Terminal to answer."
-                        else "Claude Code runs this session in the background, and its lead talks to it. To write to it, open it on the Mac in Terminal.",
-                        style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(start = 8.dp).weight(1f),
-                    )
+                    Column(Modifier.padding(start = 8.dp).weight(1f)) {
+                        if (blocked) Text("It finished and waits for a reply. Write it below.",
+                            style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
+                        Text("Claude Code runs this session in the background, and its lead talks to it. What you write below goes to it too.",
+                            style = MaterialTheme.typography.bodyMedium)
+                    }
                 }
             }
             if (state != "stopped") {

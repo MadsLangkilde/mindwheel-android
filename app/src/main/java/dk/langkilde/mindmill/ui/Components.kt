@@ -56,6 +56,8 @@ import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.mutableLongStateOf
 import dk.langkilde.mindmill.remote.macName
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.conflate
+import kotlinx.coroutines.flow.filter
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -429,13 +431,22 @@ class Loaded<T>(val value: T?, val loading: Boolean, val error: String?, val wai
 }
 
 /**
+ * Where [rememberLoad] keeps what a place on screen loaded. The calls in one composable share its composite key hash
+ * ([site]), so the load's own class tells them apart; [shared] names a value several screens show (a factory's board).
+ */
+internal fun loadCacheKey(site: Int, load: Any, keys: Array<out Any?>, shared: String? = null): String =
+    shared ?: "$site/${load.javaClass.name}/${keys.contentDeepHashCode()}"
+
+/**
  * Loads from the Mac, again on `index.changed`, on reconnect, when [trigger] changes and when the returned refresh is
- * called. New [keys] start from what this place on screen showed last (or empty); a reload keeps showing the old value
- * until the new one is in. Reloads asked for while one runs wait for it and then run once, so a stream of changes
- * (a session talking live) never keeps the list from loading. While the Mac isn't connected it waits instead of failing.
+ * called. New [keys] start from what this place on screen showed last (or empty), so coming back to a screen shows
+ * its last data at once while it loads again; a reload keeps showing the old value until the new one is in. A load
+ * finishes even when its screen closes, and a screen coming back joins it ([SharedLoads]). Reloads asked for while
+ * one runs wait for it and then run once, so a stream of changes (a session talking live) never keeps the list from
+ * loading. While the Mac isn't connected it waits instead of failing. [shared]: see [loadCacheKey].
  */
 @Composable
-fun <T> rememberLoad(vararg keys: Any?, trigger: Any? = null, load: suspend () -> T): Pair<Loaded<T>, () -> Unit> {
+fun <T> rememberLoad(vararg keys: Any?, trigger: Any? = null, shared: String? = null, load: suspend () -> T): Pair<Loaded<T>, () -> Unit> {
     val app = LocalApp.current
     val refresh by app.refresh.collectAsState()
     val conn by app.connection.state.collectAsState()
@@ -444,25 +455,27 @@ fun <T> rememberLoad(vararg keys: Any?, trigger: Any? = null, load: suspend () -
     var manual by remember { mutableIntStateOf(0) }
     var pulled by remember { mutableStateOf(false) }
     val site = currentCompositeKeyHash
-    val cacheKey = remember(*keys) { "$site/${keys.contentDeepHashCode()}" }
-    var state by remember(*keys) {
+    val cacheKey = remember(shared, *keys) { loadCacheKey(site, load, keys, shared) }
+    var state by remember(shared, *keys) {
         @Suppress("UNCHECKED_CAST")
         val last = app.lastLoaded[cacheKey] as T?
         mutableStateOf(Loaded(last, true, null, waiting = !connected && last == null))
     }
-    val asks = remember(*keys) { Channel<Unit>(Channel.CONFLATED) }
-    LaunchedEffect(*keys, trigger, refresh, manual) { asks.trySend(Unit) }
-    LaunchedEffect(*keys, connected) {
+    val asks = remember(shared, *keys) { Channel<Unit>(Channel.CONFLATED) }
+    LaunchedEffect(shared, *keys, trigger, refresh, manual) { asks.trySend(Unit) }
+    LaunchedEffect(shared, *keys, connected) {
         if (!connected) {
             state = Loaded(state.value, false, null, waiting = state.value == null)
             return@LaunchedEffect
         }
         asks.trySend(Unit)
+        var first = true
         for (ask in asks) {
             state = Loaded(state.value, true, null, pulled = pulled)
+            val join = first && !pulled
+            first = false
             state = try {
-                val value = latestLoad()
-                app.lastLoaded[cacheKey] = value
+                val value = app.loads.load(cacheKey, join) { latestLoad() }
                 Loaded(value, false, null)
             } catch (e: CancellationException) {
                 throw e
@@ -477,6 +490,24 @@ fun <T> rememberLoad(vararg keys: Any?, trigger: Any? = null, load: suspend () -
         pulled = true
         manual++
     }
+}
+
+/**
+ * Counts the Mac's [names] events, at most once per [gapMs]: a working session sends `session.changed` many times a
+ * second, and a list reloads once for a burst of them instead of once for each.
+ */
+@Composable
+fun rememberEventTick(vararg names: String, gapMs: Long = 1_000): Int {
+    val app = LocalApp.current
+    var tick by remember { mutableIntStateOf(0) }
+    val wanted = remember(*names) { names.toSet() }
+    LaunchedEffect(wanted, gapMs) {
+        app.events.filter { it.name in wanted }.conflate().collect {
+            tick++
+            delay(gapMs)
+        }
+    }
+    return tick
 }
 
 /** Loading, waiting for the Mac, or what went wrong, in the place the content goes. */
