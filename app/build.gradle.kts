@@ -5,11 +5,11 @@ plugins {
 }
 
 android {
-    namespace = "dk.langkilde.mindmill"
+    namespace = "dk.langkilde.mindwheel"
     compileSdk = 37
 
     defaultConfig {
-        applicationId = "dk.langkilde.mindmill"
+        applicationId = "dk.langkilde.mindwheel"
         minSdk = 29
         targetSdk = 36
         versionCode = 1

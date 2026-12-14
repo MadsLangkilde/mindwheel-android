@@ -13,7 +13,7 @@ export JAVA_HOME=$(/usr/libexec/java_home -v 21)
 ./gradlew testDebugUnitTest    # JVM unit tests
 ```
 
-Kotlin, Jetpack Compose and Material 3 in one `app` module (`dk.langkilde.mindmill`), minSdk 29, targetSdk 36,
+Kotlin, Jetpack Compose and Material 3 in one `app` module (`dk.langkilde.mindwheel`), minSdk 29, targetSdk 36,
 compileSdk 37 (the current AndroidX and OkHttp releases need it).
 
 ## Pairing
