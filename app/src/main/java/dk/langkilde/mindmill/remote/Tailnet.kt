@@ -12,7 +12,7 @@ import kotlin.concurrent.thread
 
 /**
  * A computer on the user's tailnet, as a Mac listed it (`network.nearby` → `computers`) or offered to pair from.
- * Bonjour doesn't cross Tailscale, so the phone asks these itself for a Mindmill each time the app opens.
+ * Bonjour doesn't cross Tailscale, so the phone asks these itself for a MindWheel each time the app opens.
  */
 data class TailnetComputer(val name: String, val hosts: List<String>) {
     fun toJson(): JsonObject = jsonOf("name" to name, "hosts" to hosts)
@@ -29,7 +29,7 @@ data class TailnetComputer(val name: String, val hosts: List<String>) {
  * A Mac showing its pairing code told the phone it wants to pair (`PairingOffer` on the Mac): where it is and the
  * certificate to pin. The code isn't in it; the user types it from the Mac's screen.
  */
-data class PairOffer(val link: MindmillLink, val expiresAt: Long) {
+data class PairOffer(val link: MindWheelLink, val expiresAt: Long) {
     fun live(now: Long) = now < expiresAt
 
     companion object {
@@ -43,7 +43,7 @@ data class PairOffer(val link: MindmillLink, val expiresAt: Long) {
             val hosts = o.strings("hosts").filter { it.isNotBlank() }.ifEmpty { return null }
             val port = o.int("port")?.takeIf { it in 1..65535 } ?: return null
             val left = (o.int("expiresIn") ?: 600).coerceIn(0, 3600)
-            val link = MindmillLink(MindmillLink.idOf(fp), o.string("name")?.ifBlank { null } ?: "Mac", o.string("owner").orEmpty(), null, hosts, port, fp,
+            val link = MindWheelLink(MindWheelLink.idOf(fp), o.string("name")?.ifBlank { null } ?: "Mac", o.string("owner").orEmpty(), null, hosts, port, fp,
                 pairing = if (o.bool("open") == true) "open" else "code")
             return PairOffer(link, now + left * 1000L)
         }

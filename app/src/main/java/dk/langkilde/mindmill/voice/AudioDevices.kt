@@ -286,7 +286,7 @@ class AndroidKeylessDevice(
 
     override fun begin() {
         if (!routing.acquireFocus(onLoss = { events?.focusLost() }, onGain = { events?.focusGained() })) {
-            events?.deviceProblem("Another app is using audio. Mindmill will talk once it's free.")
+            events?.deviceProblem("Another app is using audio. MindWheel will talk once it's free.")
         }
         val routed = routeToHeadset() && routing.routeToHeadset()
         speaker.usage = if (routed) AudioAttributes.USAGE_VOICE_COMMUNICATION else AudioAttributes.USAGE_ASSISTANT

@@ -32,9 +32,9 @@ data class HelloInfo(
     val scope: String?,
     val scopes: List<Scope>,
     val sections: List<String>,
-    /** The Mindmill instance open on the Mac; null from a Mac older than instances. */
+    /** The MindWheel instance open on the Mac; null from a Mac older than instances. */
     val instance: InstanceRef? = null,
-    /** The launcher's port when it may start Mindmill on the Mac; null when it is off or the Mac is older. */
+    /** The launcher's port when it may start MindWheel on the Mac; null when it is off or the Mac is older. */
     val launcherPort: Int? = null,
     /** What the Mac can do that older ones couldn't (`liveVoiceTranscript`, `queue`, …); empty from older Macs. */
     val features: Set<String> = emptySet(),
@@ -92,26 +92,26 @@ class RemoteConnection(
     private var machine: ConnectionMachine? = null
 
     private val _switching = MutableStateFlow<InstanceSwitch?>(null)
-    /** Set while the Mac restarts Mindmill on another instance the phone asked for, until it is back. */
+    /** Set while the Mac restarts MindWheel on another instance the phone asked for, until it is back. */
     val switching: StateFlow<InstanceSwitch?> = _switching
 
     private val _launch = MutableStateFlow<LaunchState>(LaunchState.Idle)
-    /** Asking the active Mac's launcher to start Mindmill, and what it said. */
+    /** Asking the active Mac's launcher to start MindWheel, and what it said. */
     val launch: StateFlow<LaunchState> = _launch
 
     private val _restart = MutableStateFlow<RestartState>(RestartState.Idle)
-    /** Restarting Mindmill on the active Mac from the phone, and how it went; see [restartMac]. */
+    /** Restarting MindWheel on the active Mac from the phone, and how it went; see [restartMac]. */
     val restart: StateFlow<RestartState> = _restart
 
-    /** The launcher said Mindmill runs, yet it doesn't take the connection: it may be stuck. Until it connects. */
+    /** The launcher said MindWheel runs, yet it doesn't take the connection: it may be stuck. Until it connects. */
     @Volatile private var startSaidRunning = false
     /** Counts the `hello`s that got through, so a restart can tell a new connection from the one it began on. */
     @Volatile private var hellos = 0
     @Volatile private var checkingAlive = false
 
-    /** The user said not now to starting Mindmill on the Mac; until it connects again. */
+    /** The user said not now to starting MindWheel on the Mac; until it connects again. */
     @Volatile private var declined = false
-    /** The next try shows itself (the user asked to connect) even while Mindmill is known to be closed. */
+    /** The next try shows itself (the user asked to connect) even while MindWheel is known to be closed. */
     @Volatile private var loud = false
 
     /** False while Android says there is no network at all; set by the app's network callback. */
@@ -140,7 +140,7 @@ class RemoteConnection(
     }
 
     /**
-     * The Mac said it restarts Mindmill on the instance [id] ([name]): the connection is about to close. Until the
+     * The Mac said it restarts MindWheel on the instance [id] ([name]): the connection is about to close. Until the
      * next `hello` the phone says it is switching rather than that it can't reach the Mac.
      */
     fun instanceSwitching(id: String?, name: String) {
@@ -154,7 +154,7 @@ class RemoteConnection(
     }
 
     /**
-     * Starts Mindmill on the active Mac: first just connects, in case it was opened there meanwhile; only then asks the
+     * Starts MindWheel on the active Mac: first just connects, in case it was opened there meanwhile; only then asks the
      * Mac's launcher to open it, and keeps trying while it starts.
      */
     fun startMac() {
@@ -187,13 +187,13 @@ class RemoteConnection(
         }
     }
 
-    /** The user doesn't want Mindmill started on the Mac now: a plain disconnected state, still checking quietly. */
+    /** The user doesn't want MindWheel started on the Mac now: a plain disconnected state, still checking quietly. */
     fun declineStart() {
         declined = true
         (state.value as? ConnectionState.MacClosed)?.let { _state.value = it.copy(declined = true) }
     }
 
-    /** Connect now, for when Mindmill was opened on the Mac by hand: the try shows itself. */
+    /** Connect now, for when MindWheel was opened on the Mac by hand: the try shows itself. */
     fun connectNow() {
         machine?.reset()
         loud = true
@@ -205,7 +205,7 @@ class RemoteConnection(
     }
 
     /**
-     * Restarts Mindmill on the active Mac: `app.restart` while it answers ([force] even with changes not saved there),
+     * Restarts MindWheel on the active Mac: `app.restart` while it answers ([force] even with changes not saved there),
      * else the Mac's launcher (`RESTART`), else it says to restart it on the Mac. While it restarts the phone says so,
      * reconnects by itself, and gives up after a minute.
      */
@@ -244,7 +244,7 @@ class RemoteConnection(
         }
     }
 
-    /** [begun]: [hellos] when the restart began; a later one means Mindmill is back. */
+    /** [begun]: [hellos] when the restart began; a later one means MindWheel is back. */
     private fun awaitRestart(mac: String, begun: Int) {
         fun back() = hellos != begun && state.value is ConnectionState.Connected
         if (back()) return restarted(mac)
@@ -270,7 +270,7 @@ class RemoteConnection(
         }
     }
 
-    /** A request got no answer in time: ask whether Mindmill still answers, and reconnect when it doesn't. */
+    /** A request got no answer in time: ask whether MindWheel still answers, and reconnect when it doesn't. */
     fun checkResponsive() {
         if (state.value !is ConnectionState.Connected || checkingAlive) return
         checkingAlive = true
@@ -565,10 +565,10 @@ class PairingFailed(val problem: ConnectionProblem, val macName: String) : Excep
 const val PLATFORM = "android"
 
 /**
- * Whether to offer starting Mindmill on [mac]: the phone can't reach it, the network is there, it is the Mac the phone
+ * Whether to offer starting MindWheel on [mac]: the phone can't reach it, the network is there, it is the Mac the phone
  * paired with (no certificate trouble), and the Mac said it has a launcher.
  */
-fun canStartMindmill(mac: StoredPairing?, state: ConnectionState): Boolean {
+fun canStartMindWheel(mac: StoredPairing?, state: ConnectionState): Boolean {
     if (state is ConnectionState.MacClosed) return mac?.launcherPort != null
     val problem = when (state) {
         is ConnectionState.Unreachable -> state.problem
@@ -578,40 +578,40 @@ fun canStartMindmill(mac: StoredPairing?, state: ConnectionState): Boolean {
     return mac?.launcherPort != null && problem.kind != ConnectionProblem.Kind.NO_NETWORK && !problem.needsUser
 }
 
-/** How long the phone says Mindmill is restarting on another instance before it shows the plain connection state again. */
+/** How long the phone says MindWheel is restarting on another instance before it shows the plain connection state again. */
 const val SWITCH_PATIENCE_MS = 60_000L
 
-/** How often the phone checks quietly whether Mindmill was opened on a Mac where it is closed. */
+/** How often the phone checks quietly whether MindWheel was opened on a Mac where it is closed. */
 const val CLOSED_RECHECK_MS = 10_000L
 
-/** How long the phone says Mindmill is starting after the launcher said OK. */
+/** How long the phone says MindWheel is starting after the launcher said OK. */
 const val START_PATIENCE_MS = 45_000L
 
-/** `app.restart` answers at once from a Mindmill that works; one that doesn't within this may hang. */
+/** `app.restart` answers at once from a MindWheel that works; one that doesn't within this may hang. */
 const val APP_RESTART_TIMEOUT_MS = 8_000L
 
-/** How long "Mindmill restarted" stays once the phone is back. */
+/** How long "MindWheel restarted" stays once the phone is back. */
 const val RESTARTED_NOTICE_MS = 8_000L
 
-/** Restarting Mindmill on the active Mac from the phone. */
+/** Restarting MindWheel on the active Mac from the phone. */
 sealed interface RestartState {
     data object Idle : RestartState
-    /** Asking Mindmill (`app.restart`) or the Mac's launcher. */
+    /** Asking MindWheel (`app.restart`) or the Mac's launcher. */
     data class Asking(val macName: String) : RestartState
     /** It restarts; the phone reconnects. */
     data class Restarting(val macName: String, val sinceMillis: Long) : RestartState
-    /** Mindmill has changes that aren't saved, so it didn't: show [reason] and offer "Restart anyway". */
+    /** MindWheel has changes that aren't saved, so it didn't: show [reason] and offer "Restart anyway". */
     data class Unsaved(val macName: String, val reason: String) : RestartState
     data class Failed(val macName: String, val message: String) : RestartState
     /** It restarted and the phone is connected again. */
     data class Done(val macName: String) : RestartState
 }
 
-/** Asking a Mac's launcher to start Mindmill there. */
+/** Asking a Mac's launcher to start MindWheel there. */
 sealed interface LaunchState {
     data object Idle : LaunchState
     data class Asking(val macName: String) : LaunchState
-    /** The launcher said OK; [wasRunning] when Mindmill ran already. */
+    /** The launcher said OK; [wasRunning] when MindWheel ran already. */
     data class Starting(val macName: String, val wasRunning: Boolean, val sinceMillis: Long) : LaunchState
     data class Failed(val macName: String, val result: LaunchResult) : LaunchState
 }

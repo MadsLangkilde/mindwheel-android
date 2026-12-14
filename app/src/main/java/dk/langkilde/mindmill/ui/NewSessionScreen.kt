@@ -51,9 +51,9 @@ private val buildQuestions = listOf(
 )
 
 /**
- * Ask Mindmill: what it can do and some things to try. Nothing is made until the user writes or says something;
+ * Ask MindWheel: what it can do and some things to try. Nothing is made until the user writes or says something;
  * then `session.new` starts a session with it as the first message, in the mode's space and the phone's project, and
- * the session opens in place of this screen. In Plan it is an assistant session, which can do anything Mindmill can;
+ * the session opens in place of this screen. In Plan it is an assistant session, which can do anything MindWheel can;
  * with [factory] (asked from a factory's screen) a Build session about that factory, in its scope. Incognito can be
  * switched on before anything is written. Talking live starts the session from the first thing said and keeps
  * talking in it: through the Mac's voice API (Gemini, OpenAI…) when it has one, else with the phone's own speech.
@@ -129,7 +129,7 @@ fun NewSessionScreen(nav: Nav, mode: Mode, ask: Boolean = true, factory: String?
                 when {
                     factory != null -> "Ask about ${factoryName ?: "this factory"} or tell it what to change: its work items, how it runs, why " +
                         "something is stuck. $brain works in the factory's project and asks before anything risky."
-                    mode == Mode.PLAN -> "Ask for anything Mindmill can do: start a meeting, find a decision, change a factory, answer a question. " +
+                    mode == Mode.PLAN -> "Ask for anything MindWheel can do: start a meeting, find a decision, change a factory, answer a question. " +
                         "It asks before anything risky; answer it in the session."
                     question -> "Ask about the project and its code. $brain looks in the code and answers; it is kept under Questions, " +
                         "apart from the work sessions."
@@ -141,7 +141,7 @@ fun NewSessionScreen(nav: Nav, mode: Mode, ask: Boolean = true, factory: String?
             )
             SwitchRow(
                 "Incognito", incognito, { incognito = it },
-                detail = "Never saved, nothing from it goes into the knowledge base, and it's gone when Mindmill closes on the Mac.",
+                detail = "Never saved, nothing from it goes into the knowledge base, and it's gone when MindWheel closes on the Mac.",
                 enabled = !starting && !liveHere,
             )
             SectionTitle("Try")
@@ -165,7 +165,7 @@ fun NewSessionScreen(nav: Nav, mode: Mode, ask: Boolean = true, factory: String?
         Composer(
             placeholder = when {
                 factory != null -> "Ask about ${factoryName ?: "the factory"}…"
-                mode == Mode.PLAN -> "Ask Mindmill…"
+                mode == Mode.PLAN -> "Ask MindWheel…"
                 question -> "Ask about the project…"
                 else -> "What should it build or fix?"
             },

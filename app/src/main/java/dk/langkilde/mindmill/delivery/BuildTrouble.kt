@@ -9,7 +9,7 @@ data class Diagnosis(val title: String, val detail: String?, val fixes: List<Fix
     enum class Fix(val id: String, val label: String) {
         RETRY("retry", "Build again"),
         REPAIR("repair", "Fix testing"),
-        RESTART("restart", "Restart Mindmill");
+        RESTART("restart", "Restart MindWheel");
 
         companion object {
             fun of(id: String?): Fix? = entries.firstOrNull { it.id == id }

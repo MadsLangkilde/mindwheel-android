@@ -12,8 +12,8 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
-import dk.langkilde.mindmill.ui.MindmillRoot
-import dk.langkilde.mindmill.ui.MindmillTheme
+import dk.langkilde.mindmill.ui.MindWheelRoot
+import dk.langkilde.mindmill.ui.MindWheelTheme
 import dk.langkilde.mindmill.ui.ProvideApp
 import dk.langkilde.mindmill.ui.Screen
 
@@ -25,13 +25,13 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         if (savedInstanceState == null) open.value = screenFor(intent)
-        val app = application as MindmillApp
+        val app = application as MindWheelApp
         setContent {
             ProvideApp(app) {
                 val settings by app.settings.collectAsState()
-                MindmillTheme(wallpaperColours = settings.wallpaperColours) {
+                MindWheelTheme(wallpaperColours = settings.wallpaperColours) {
                     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-                        MindmillRoot(open = open.value, onOpened = { open.value = null })
+                        MindWheelRoot(open = open.value, onOpened = { open.value = null })
                     }
                 }
             }
@@ -45,13 +45,13 @@ class MainActivity : ComponentActivity() {
 
     override fun onStart() {
         super.onStart()
-        (application as MindmillApp).connection.onForeground()
-        (application as MindmillApp).appShown()
+        (application as MindWheelApp).connection.onForeground()
+        (application as MindWheelApp).appShown()
     }
 
     override fun onStop() {
         super.onStop()
-        (application as MindmillApp).appHidden()
+        (application as MindWheelApp).appHidden()
     }
 
     companion object {
@@ -61,7 +61,7 @@ class MainActivity : ComponentActivity() {
         const val OPEN_LIVE = "live"
         const val EXTRA_SESSION = "dk.langkilde.mindmill.SESSION"
 
-        fun screenFor(intent: Intent?): Screen? = if (intent?.data?.scheme == "mindmill") Screen.OtherMindmills(intent.data.toString())
+        fun screenFor(intent: Intent?): Screen? = if (intent?.data?.scheme == "mindmill") Screen.OtherMindWheels(intent.data.toString())
         else when (intent?.getStringExtra(EXTRA_OPEN)) {
             OPEN_VOICE -> Screen.Voice
             OPEN_MEETING -> Screen.LiveMeeting

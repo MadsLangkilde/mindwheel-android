@@ -96,25 +96,25 @@ class ConnectionMachineTest {
         assertTrue("Wi-Fi" in tips)
         assertTrue("Tailscale" in tips)
         assertTrue("Settings → Remote" in tips)
-        assertTrue("Mindmill is open" in tips)
+        assertTrue("MindWheel is open" in tips)
         assertFalse(timeout.message("Studio").contains("null"))
     }
 
-    @Test fun aMindmillThatTakesTheConnectionButDoesntAnswerIsStuckNotClosed() {
+    @Test fun aMindWheelThatTakesTheConnectionButDoesntAnswerIsStuckNotClosed() {
         val stuck = ConnectionProblem(ConnectionProblem.Kind.NOT_ANSWERING)
-        assertEquals("Mindmill on Studio doesn't answer.", stuck.message("Studio"))
+        assertEquals("MindWheel on Studio doesn't answer.", stuck.message("Studio"))
         assertTrue(stuck.tips("Studio").single().contains("restart it"))
         assertFalse(mindmillClosed(stuck, launcherGreets = true))
         assertEquals(ConnectionProblem.Kind.NOT_ANSWERING, ConnectionProblem.mostTelling(listOf(timeout, stuck))?.kind)
 
         val mac = dk.langkilde.mindmill.store.StoredPairing("Studio", listOf("10.0.0.2"), 7878, "ab".repeat(32), "t", launcherPort = 7879)
-        assertTrue(canRestartMindmill(mac, ConnectionState.Reconnecting("Studio", stuck, 1, 0, true)))
-        assertTrue(canRestartMindmill(mac, ConnectionState.Unreachable("Studio", stuck, 4, 0)))
-        assertTrue(canRestartMindmill(mac, ConnectionState.MacClosed("Studio", canStart = true, declined = false, notAnswering = true)))
-        assertFalse(canRestartMindmill(mac, ConnectionState.MacClosed("Studio", canStart = true, declined = false)))
-        assertFalse(canRestartMindmill(mac, ConnectionState.Unreachable("Studio", timeout, 4, 0)))
-        assertFalse(canRestartMindmill(mac.copy(launcherPort = null), ConnectionState.Unreachable("Studio", stuck, 4, 0)))
-        assertFalse(canRestartMindmill(mac, ConnectionState.Connected("Studio", "10.0.0.2", hello)))
+        assertTrue(canRestartMindWheel(mac, ConnectionState.Reconnecting("Studio", stuck, 1, 0, true)))
+        assertTrue(canRestartMindWheel(mac, ConnectionState.Unreachable("Studio", stuck, 4, 0)))
+        assertTrue(canRestartMindWheel(mac, ConnectionState.MacClosed("Studio", canStart = true, declined = false, notAnswering = true)))
+        assertFalse(canRestartMindWheel(mac, ConnectionState.MacClosed("Studio", canStart = true, declined = false)))
+        assertFalse(canRestartMindWheel(mac, ConnectionState.Unreachable("Studio", timeout, 4, 0)))
+        assertFalse(canRestartMindWheel(mac.copy(launcherPort = null), ConnectionState.Unreachable("Studio", stuck, 4, 0)))
+        assertFalse(canRestartMindWheel(mac, ConnectionState.Connected("Studio", "10.0.0.2", hello)))
     }
 
     @Test fun whatAppRestartAnswered() {
@@ -131,14 +131,14 @@ class ConnectionMachineTest {
         assertEquals(AppRestartAnswer.Failed("It broke."), AppRestartAnswer.from(RemoteException(ErrorCodes.FAILED, "It broke."), wasOpen = true))
     }
 
-    @Test fun restartingGoesThroughMindmillThenTheLauncherThenTheUser() {
+    @Test fun restartingGoesThroughMindWheelThenTheLauncherThenTheUser() {
         assertEquals(RestartStep.Reconnect, RestartFlow.afterApp(AppRestartAnswer.Restarting, hasLauncher = false, mac = "Studio"))
         assertEquals(RestartStep.AskForce("Unsaved entry."), RestartFlow.afterApp(AppRestartAnswer.Unsaved("Unsaved entry."), true, "Studio"))
         assertEquals(RestartStep.UseLauncher, RestartFlow.afterApp(AppRestartAnswer.NoAnswer, hasLauncher = true, mac = "Studio"))
         assertEquals(RestartStep.UseLauncher, RestartFlow.afterApp(AppRestartAnswer.TooOld, hasLauncher = true, mac = "Studio"))
         assertEquals(RestartStep.UseLauncher, RestartFlow.afterApp(AppRestartAnswer.Failed("x"), hasLauncher = true, mac = "Studio"))
         val hung = RestartFlow.afterApp(AppRestartAnswer.NoAnswer, hasLauncher = false, mac = "Studio") as RestartStep.Explain
-        assertTrue(hung.message.contains("Quit Mindmill on Studio and open it again"))
+        assertTrue(hung.message.contains("Quit MindWheel on Studio and open it again"))
         val old = RestartFlow.afterApp(AppRestartAnswer.TooOld, hasLauncher = false, mac = "Studio") as RestartStep.Explain
         assertTrue(old.message.contains("needs updating"))
 
@@ -147,7 +147,7 @@ class ConnectionMachineTest {
         assertEquals(RestartStep.Explain(RestartResult.OLD_LAUNCHER.message("Studio")), RestartFlow.afterLauncher(RestartResult.OLD_LAUNCHER, "Studio"))
         assertEquals(RestartStep.Explain(RestartResult.NO_ANSWER.message("Studio")), RestartFlow.afterLauncher(RestartResult.NO_ANSWER, "Studio"))
 
-        assertTrue(RestartFlow.gaveUp("Studio", neverLeft = true).startsWith("Mindmill on Studio didn't restart"))
+        assertTrue(RestartFlow.gaveUp("Studio", neverLeft = true).startsWith("MindWheel on Studio didn't restart"))
         assertTrue(RestartFlow.gaveUp("Studio", neverLeft = false).contains("within a minute"))
     }
 }

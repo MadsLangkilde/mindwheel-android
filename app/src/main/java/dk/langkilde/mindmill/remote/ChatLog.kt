@@ -10,7 +10,7 @@ import kotlinx.serialization.json.JsonObject
 
 /**
  * Who sent a message that is neither the user's nor Claude's (`from{name, kind}`): another session, the overview,
- * Mindmill itself, a factory, live voice, the command line, or a person the user shares a factory with. A kind the
+ * MindWheel itself, a factory, live voice, the command line, or a person the user shares a factory with. A kind the
  * phone doesn't know yet is drawn as a session.
  */
 data class Sender(val name: String, val kind: String) {
@@ -42,10 +42,10 @@ data class Sender(val name: String, val kind: String) {
             return rest to ""
         }
 
-        /** The label of an old sender line as the Mac names it: "Overview", "Mindmill", "Session “Login” (lead)". */
+        /** The label of an old sender line as the Mac names it: "Overview", "MindWheel", "Session “Login” (lead)". */
         fun name(label: String): String = when {
             label == "the overview session" -> "Overview"
-            label == "the Mindmill app" -> "Mindmill"
+            label in APP_LABELS -> "MindWheel"
             label == "the command line" -> "The command line"
             label.endsWith(" (lead)") -> "Session “${label.dropLast(7)}” (lead)"
             label.startsWith("the ") -> label.replaceFirstChar { it.uppercase() }
@@ -56,7 +56,7 @@ data class Sender(val name: String, val kind: String) {
             val l = label.lowercase()
             return when {
                 label == "the overview session" -> "overview"
-                label == "the Mindmill app" -> "app"
+                label in APP_LABELS -> "app"
                 label == "the command line" -> "cli"
                 l.startsWith("the ") && "factory" in l -> "factory"
                 l.startsWith("the ") && "voice" in l -> "voice"
@@ -65,6 +65,9 @@ data class Sender(val name: String, val kind: String) {
         }
 
         fun of(label: String) = Sender(name(label), kind(label))
+
+        /** The app's own label; Macs from before the rename, and the messages they kept, say "the Mindmill app". */
+        private val APP_LABELS = setOf("the MindWheel app", "the Mindmill app")
     }
 }
 
@@ -180,7 +183,7 @@ class ChatLog {
     /** What the session suggests adding to the knowledge base, waiting for the user. */
     var suggestions: List<Suggestion> = emptyList()
         private set
-    /** A question from Ask Mindmill: where it most likely belongs if kept (`plan`/`build`); null from older Macs. */
+    /** A question from Ask MindWheel: where it most likely belongs if kept (`plan`/`build`); null from older Macs. */
     var fileGuess: String? = null
         private set
 

@@ -162,7 +162,7 @@ fun MacMeetingScreen(nav: Nav) {
             }
             status.value?.takeIf { it.status == ActionOutcome.Status.FAILED }?.let {
                 ErrorState(
-                    if (it.speech.contains("can't do", true)) "The Mac's Mindmill can't run meetings from the phone yet. Update it on the Mac." else it.speech,
+                    if (it.speech.contains("can't do", true)) "The Mac's MindWheel can't run meetings from the phone yet. Update it on the Mac." else it.speech,
                     retryStatus, compact = true,
                 )
             }

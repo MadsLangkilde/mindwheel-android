@@ -79,8 +79,8 @@ import dk.langkilde.mindmill.remote.BuildSource
 import dk.langkilde.mindmill.remote.ActionOutcome
 import dk.langkilde.mindmill.remote.ActionRunner
 import dk.langkilde.mindmill.remote.ConnectionState
-import dk.langkilde.mindmill.remote.canRestartMindmill
-import dk.langkilde.mindmill.remote.canStartMindmill
+import dk.langkilde.mindmill.remote.canRestartMindWheel
+import dk.langkilde.mindmill.remote.canStartMindWheel
 import dk.langkilde.mindmill.remote.isMissingAction
 import dk.langkilde.mindmill.remote.repairTesting
 import dk.langkilde.mindmill.remote.stopTest
@@ -166,7 +166,7 @@ fun TestScreen(nav: Nav) {
                 val o = runner.repairTesting(scopeId)
                 when {
                     o.isMissingAction("test.repair") ->
-                        RepairNote(from, "Update Mindmill on $mac to fix testing from the phone. Restarting Mindmill there does much the same.", error = true)
+                        RepairNote(from, "Update MindWheel on $mac to fix testing from the phone. Restarting MindWheel there does much the same.", error = true)
                     o.status == ActionOutcome.Status.DONE -> RepairNote(from, o.speech.ifBlank { "Testing on $mac is fixed. Build again." })
                     o.status == ActionOutcome.Status.CANCELLED -> null
                     else -> RepairNote(from, o.speech.ifBlank { "Fixing testing didn't work." }, error = true)
@@ -184,7 +184,7 @@ fun TestScreen(nav: Nav) {
             try {
                 val o = app.actions.stopTest(t.id, scopeId)
                 when {
-                    o.isMissingAction("test.stop") -> app.problem("Update Mindmill on $mac to stop a build from the phone.")
+                    o.isMissingAction("test.stop") -> app.problem("Update MindWheel on $mac to stop a build from the phone.")
                     o.status == ActionOutcome.Status.FAILED -> app.problem(o.speech.ifBlank { "Couldn't stop building ${t.title}." })
                     else -> Unit
                 }
@@ -223,7 +223,7 @@ fun TestScreen(nav: Nav) {
                 }
                 else -> {
                     Text(
-                        state.value.string("note") ?: "Mindmill hasn't found anything to build in this project yet.",
+                        state.value.string("note") ?: "MindWheel hasn't found anything to build in this project yet.",
                         style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(vertical = 4.dp),
                     )
                     OutlinedButton(enabled = !detecting, onClick = {
@@ -273,7 +273,7 @@ private const val TROUBLESHOOTING = "troubleshooting"
 private const val REPAIR_TIMEOUT_MS = 3 * 60_000L
 
 /**
- * For when testing misbehaves in a way the Mac can't tell: fix testing, restart Mindmill, look at the Mac's tools
+ * For when testing misbehaves in a way the Mac can't tell: fix testing, restart MindWheel, look at the Mac's tools
  * again. Always on Test, folded away, and usable while the Mac doesn't answer.
  */
 @Composable
@@ -292,9 +292,9 @@ private fun Troubleshooting(mac: String, repair: RepairNote?, rechecking: Boolea
             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         RepairResult(repair)
-        TroubleRow("Nothing else helps, or $mac stops answering.") { RestartMindmillButton(outlined = true) }
+        TroubleRow("Nothing else helps, or $mac stops answering.") { RestartMindWheelButton(outlined = true) }
         Text(
-            "Quits Mindmill on $mac and opens it again; the phone reconnects by itself. Builds under way stop.",
+            "Quits MindWheel on $mac and opens it again; the phone reconnects by itself. Builds under way stop.",
             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         TroubleRow("A tool was installed or set up since.") {
@@ -544,11 +544,11 @@ private fun FixComposer(d: Delivery, mac: String, onDone: () -> Unit) {
     }
 }
 
-/** One fix a failed build offers: build again, fix testing on the Mac, or restart Mindmill there. */
+/** One fix a failed build offers: build again, fix testing on the Mac, or restart MindWheel there. */
 @Composable
 private fun FixButton(fix: Diagnosis.Fix, primary: Boolean, repairing: Boolean, onBuild: () -> Unit, onRepair: () -> Unit) {
     when (fix) {
-        Diagnosis.Fix.RESTART -> RestartMindmillButton(outlined = !primary, short = true)
+        Diagnosis.Fix.RESTART -> RestartMindWheelButton(outlined = !primary, short = true)
         else -> {
             val label = if (fix == Diagnosis.Fix.REPAIR && repairing) "Fixing testing…" else fix.label
             val enabled = !(fix == Diagnosis.Fix.REPAIR && repairing)
@@ -671,9 +671,9 @@ private fun InstallPermissionGuide(d: Delivery) {
     val context = LocalContext.current
     Card(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
         Column(Modifier.padding(12.dp)) {
-            Text("Let Mindmill install test builds", style = MaterialTheme.typography.titleSmall)
+            Text("Let MindWheel install test builds", style = MaterialTheme.typography.titleSmall)
             Text(
-                "1. Tap Open settings.\n2. Turn on “Allow from this source” for Mindmill.\n3. Come back here and tap Check again.",
+                "1. Tap Open settings.\n2. Turn on “Allow from this source” for MindWheel.\n3. Come back here and tap Check again.",
                 style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(vertical = 6.dp),
             )
             ChipFlow {
@@ -685,7 +685,7 @@ private fun InstallPermissionGuide(d: Delivery) {
                     }
                 }) { Text("Open settings") }
                 OutlinedButton(onClick = {
-                    if (app.deliveries.canInstall()) app.deliveries.install(d) else app.problem("Not allowed yet. Turn on “Allow from this source” for Mindmill.")
+                    if (app.deliveries.canInstall()) app.deliveries.install(d) else app.problem("Not allowed yet. Turn on “Allow from this source” for MindWheel.")
                 }) { Text("Check again") }
             }
         }
@@ -826,7 +826,7 @@ fun ConnectionScreen(nav: Nav) {
                         is ConnectionState.Connecting -> "Connecting to ${c.macName}" + (c.host?.let { " at $it" } ?: "") + "…"
                         is ConnectionState.Reconnecting -> c.problem.message(c.macName) + " Trying again shortly."
                         is ConnectionState.Unreachable -> c.problem.message(c.macName)
-                        is ConnectionState.MacClosed -> "Mindmill is closed on ${c.macName}."
+                        is ConnectionState.MacClosed -> "MindWheel is closed on ${c.macName}."
                         else -> "Not paired."
                     },
                     style = MaterialTheme.typography.bodyLarge,
@@ -835,15 +835,15 @@ fun ConnectionScreen(nav: Nav) {
                     c.problem.tips(c.macName).forEach { Text("• $it", style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 4.dp)) }
                 }
                 if (c !is ConnectionState.Connected) {
-                    val canStart = canStartMindmill(pairings.active, c)
+                    val canStart = canStartMindWheel(pairings.active, c)
                     ChipFlow(Modifier.padding(top = 8.dp)) {
                         if (canStart) {
-                            StartMindmillButton(c, outlined = false)
+                            StartMindWheelButton(c, outlined = false)
                             OutlinedButton(onClick = { app.connection.connectNow() }) { Text(if (c is ConnectionState.MacClosed) "Connect" else "Retry now") }
                         } else {
                             Button(onClick = { app.connection.connectNow() }) { Text(if (c is ConnectionState.MacClosed) "Connect" else "Retry now") }
                         }
-                        if (canRestartMindmill(pairings.active, c)) RestartMindmillButton(outlined = true)
+                        if (canRestartMindWheel(pairings.active, c)) RestartMindWheelButton(outlined = true)
                     }
                 } else {
                     TextButton(onClick = { nav.go(Screen.RunAction("app.show", mapOf("screen" to "settings", "id" to "remote"))) }) {
@@ -881,7 +881,7 @@ fun ConnectionScreen(nav: Nav) {
             if (android.os.Build.VERSION.SDK_INT >= 31) {
                 SectionCard("Look") {
                     SwitchRow("Wallpaper colours", settings.wallpaperColours, { v -> app.updateSettings { it.copy(wallpaperColours = v) } },
-                        detail = "Off: Mindmill's own navy and cream. On: colours from your wallpaper.")
+                        detail = "Off: MindWheel's own teal and cream. On: colours from your wallpaper.")
                 }
             }
         }

@@ -30,7 +30,7 @@ class VoiceKeyFieldUiTest {
 
     private val sent = mutableListOf<String>()
 
-    private fun show() = rule.setContent { MindmillTheme { VoiceKeyField("Gemini key", enabled = true, onSend = { sent += it }) } }
+    private fun show() = rule.setContent { MindWheelTheme { VoiceKeyField("Gemini key", enabled = true, onSend = { sent += it }) } }
 
     private fun field() = rule.onNode(hasSetTextAction(), useUnmergedTree = true)
 

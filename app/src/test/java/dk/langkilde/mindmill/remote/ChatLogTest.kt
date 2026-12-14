@@ -7,7 +7,7 @@ import org.junit.Test
 
 class ChatLogTest {
     private fun answer(count: Int, vararg items: Pair<String, String>, busy: Boolean = false) = jsonOf(
-        "session" to jsonOf("id" to "s1", "title" to "Ask Mindmill", "busy" to busy, "state" to "working"),
+        "session" to jsonOf("id" to "s1", "title" to "Ask MindWheel", "busy" to busy, "state" to "working"),
         "items" to items.map { (r, t) -> jsonOf("role" to r, "text" to t) },
         "count" to count,
     )
@@ -19,7 +19,7 @@ class ChatLogTest {
         log.apply(answer(3, "tool" to "ran overview", busy = true), log.since)
         assertEquals(listOf("user", "assistant", "tool"), log.items.map { it.role })
         assertTrue(log.busy)
-        assertEquals("Ask Mindmill", log.title)
+        assertEquals("Ask MindWheel", log.title)
     }
 
     @Test fun askForAFullReloadWhenTheSessionShrank() {
@@ -159,10 +159,11 @@ class ChatLogTest {
             assertEquals(Sender("Session “Login” (lead)", "session"), it.from)
             assertEquals("Ready for review.", it.body)
         }
-        old("[From the Mindmill app] The tests passed.").let {
-            assertEquals(Sender("Mindmill", "app"), it.from)
+        old("[From the MindWheel app] The tests passed.").let {
+            assertEquals(Sender("MindWheel", "app"), it.from)
             assertEquals("The tests passed.", it.body)
         }
+        assertEquals("a Mac from before the rename", Sender("MindWheel", "app"), old("[From the Mindmill app] Done.").from)
         assertEquals(Sender("The command line", "cli"), old("[From the command line] hi").from)
         assertEquals(Sender("The release factory", "factory"), old("✉ the release factory\nShipped").from)
         assertEquals(Sender("The voice conversation", "voice"), old("✉ the voice conversation\nHello").from)

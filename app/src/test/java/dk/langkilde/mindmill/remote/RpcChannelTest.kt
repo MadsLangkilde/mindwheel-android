@@ -40,7 +40,7 @@ class RpcChannelTest {
         rpc.onText("""{"id":"$id","error":{"code":"unknown_method","message":"The Mac doesn't know meeting.start."}}""")
         val e = call.await().exceptionOrNull() as RemoteException
         assertTrue(e.isUnknownMethod)
-        assertTrue(e.userMessage().contains("Update Mindmill on the Mac"))
+        assertTrue(e.userMessage().contains("Update MindWheel on the Mac"))
     }
 
     @Test

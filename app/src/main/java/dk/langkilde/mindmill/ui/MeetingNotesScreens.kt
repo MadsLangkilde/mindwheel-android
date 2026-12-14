@@ -97,7 +97,7 @@ fun rememberMeetingNotesSupport(): Boolean? {
 }
 
 /** Records what a request learned about the active Mac's meeting notes. */
-private fun learnSupport(app: dk.langkilde.mindmill.MindmillApp, supported: Boolean) {
+private fun learnSupport(app: dk.langkilde.mindmill.MindWheelApp, supported: Boolean) {
     val hello = app.connection.lastHello.value ?: return
     MeetingNotesSupport.known["${hello.name}|${hello.instance?.id.orEmpty()}"] = supported
 }
@@ -168,7 +168,7 @@ fun MeetingNotesScreen(nav: Nav) {
         }
         if (state.value != null && page == null) {
             item {
-                EmptyState("Meeting notes need a newer Mindmill on the Mac.", detail = "Update Mindmill on the Mac to read and edit them here.")
+                EmptyState("Meeting notes need a newer MindWheel on the Mac.", detail = "Update MindWheel on the Mac to read and edit them here.")
             }
             return@RefreshList
         }
@@ -399,7 +399,7 @@ fun MeetingNoteScreen(nav: Nav, id: String, title: String, date: String?, scope:
         LoadStatus(state, { saved = null; retry() })
         val looked = state.value ?: return@Column
         if (!looked.supported) {
-            EmptyState("Meeting notes need a newer Mindmill on the Mac.", detail = "Update Mindmill on the Mac to edit them here.")
+            EmptyState("Meeting notes need a newer MindWheel on the Mac.", detail = "Update MindWheel on the Mac to edit them here.")
             return@Column
         }
         if (busy) LinearProgressIndicator(Modifier.fillMaxWidth().padding(vertical = 6.dp))

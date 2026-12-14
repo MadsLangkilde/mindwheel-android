@@ -85,7 +85,7 @@ class PairingInviteTest {
         val colons = fp.uppercase().chunked(2).joinToString(":")
         val i = PairingInvite.parse("  kb://pair?hosts=10.0.0.2&port=9000&fp=$colons&code=000111\n")!!
         assertEquals(fp, i.fingerprint)
-        assertEquals("Mindmill", i.name)
+        assertEquals("MindWheel", i.name)
         assertEquals(9000, i.port)
     }
 
@@ -184,8 +184,8 @@ class MessageTest {
             RemoteMessage.decode("""{"id":"2","result":{"token":"t"}}"""),
         )
         assertEquals(
-            RemoteMessage.Failure("3", "unknown_method", "Update Mindmill on the Mac."),
-            RemoteMessage.decode("""{"id":"3","error":{"code":"unknown_method","message":"Update Mindmill on the Mac."}}"""),
+            RemoteMessage.Failure("3", "unknown_method", "Update MindWheel on the Mac."),
+            RemoteMessage.decode("""{"id":"3","error":{"code":"unknown_method","message":"Update MindWheel on the Mac."}}"""),
         )
         assertEquals(
             RemoteMessage.Event("index.changed", JsonObject(emptyMap())),
@@ -196,7 +196,7 @@ class MessageTest {
 
     @Test
     fun unknownMethodReadsAsUpdateTheMac() {
-        assertTrue(RemoteException(ErrorCodes.UNKNOWN_METHOD, "x").userMessage().contains("Update Mindmill on the Mac"))
+        assertTrue(RemoteException(ErrorCodes.UNKNOWN_METHOD, "x").userMessage().contains("Update MindWheel on the Mac"))
     }
 
     @Test

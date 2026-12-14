@@ -22,7 +22,7 @@ data class LinkSet(val links: List<ReplyLink>, val files: List<MacFile>) {
 
 /**
  * The things a reply points at that the user may want to look at, for when the Mac sent no `previews` (an older
- * Mindmill, or a reply that only links): Markdown links and images, `<…>` links and bare http(s) URLs, each with a
+ * MindWheel, or a reply that only links): Markdown links and images, `<…>` links and bare http(s) URLs, each with a
  * title (the link's text, a label before a bare URL, else the file or site name) and a [LinkKind]; and paths of
  * viewable files on the Mac. A ```previews block (`Title | path or URL`) counts too; ```choices blocks and code in a
  * programming language don't.

@@ -173,7 +173,7 @@ class ContinuousRecognizer(
                 }
                 SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> {
                     active = false
-                    listener.onProblem("Mindmill needs the microphone permission to listen.")
+                    listener.onProblem("MindWheel needs the microphone permission to listen.")
                 }
                 SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED, SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE -> {
                     if (detecting()) {

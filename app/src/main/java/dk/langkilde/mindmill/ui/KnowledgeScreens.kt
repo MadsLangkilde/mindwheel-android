@@ -93,7 +93,7 @@ fun FactsScreen(nav: Nav, startProposed: Boolean, startSection: String = "facts"
                 if (proposed) EmptyState("No proposed facts are waiting.", detail = "Sessions and meetings propose facts; they show here for your yes or no.")
                 else if (query.isNotBlank()) EmptyState("Nothing matches “$query”.")
                 else if (section == "notes") EmptyState("No notes yet.", "Write a note", { nav.go(Screen.NewEntry(section)) },
-                    detail = "Jot down what doesn't fit anywhere else yet; Mindmill helps sort it later.")
+                    detail = "Jot down what doesn't fit anywhere else yet; MindWheel helps sort it later.")
                 else EmptyState("Nothing here yet.", "Add one", { nav.go(Screen.NewEntry(section)) })
             }
         }
@@ -403,7 +403,7 @@ fun MoreScreen(nav: Nav) {
     val instance = rememberOpenInstance()
     val groups = listOf(
         "Ask and do" to listOf(
-            MoreRow("Voice", "Talk to Mindmill, hands free", "voice", Screen.Voice),
+            MoreRow("Voice", "Talk to MindWheel, hands free", "voice", Screen.Voice),
             MoreRow("All actions", "Everything the Mac can do, by area, with a form for each", "allActions", Screen.AllActions()),
             MoreRow("Strategies", "How Build sessions work", "strategies",
                 Screen.ActionView("Strategies", "strategies.list", "Strategies", listOf("strategy", "list"), "The strategies Build sessions and factories can use.")),
@@ -418,8 +418,8 @@ fun MoreScreen(nav: Nav) {
             MoreRow("Projects", "The Mac's projects: their folders and scopes", "projects", Screen.Projects),
             instance?.let { MoreRow("Instances", "Knowledge bases of their own, one open at a time. Open: ${it.name}", "instances", Screen.Instances) },
             MoreRow("Private and shared", "Which kinds of entries go into the project's repository", "sharing", Screen.SharingDefaults()),
-            MoreRow("Network and sharing", "Who may connect to your Mac from their own Mindmill, and join requests", "sharing", Screen.Network),
-            MoreRow("Other Mindmills", "Other people's Mindmills nearby, and the factories they share with you", "factories", Screen.OtherMindmills()),
+            MoreRow("Network and sharing", "Who may connect to your Mac from their own MindWheel, and join requests", "sharing", Screen.Network),
+            MoreRow("Other MindWheels", "Other people's MindWheels nearby, and the factories they share with you", "factories", Screen.OtherMindWheels()),
             MoreRow("Skills and tools", "The AI's skills, plugins and tools", "skills", Screen.SkillsTools()),
             MoreRow("Connection", "Your Macs, switching between them, voice options, links, colours", "connection", Screen.Connection),
         ),

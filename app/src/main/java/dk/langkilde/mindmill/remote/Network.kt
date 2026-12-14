@@ -7,7 +7,7 @@ import java.security.MessageDigest
 import java.util.Base64
 
 /**
- * Other people's Mindmills (remote-api.md, "Other people's Mindmills"): the phone joins one with its own key and sees
+ * Other people's MindWheels (remote-api.md, "Other people's MindWheels"): the phone joins one with its own key and sees
  * only the factories its owner shares; on the phone's own Mac it manages who may join and what each factory shares.
  */
 enum class FactoryPermission(val id: String, val title: String) {
@@ -145,7 +145,7 @@ data class NetworkInfo(
     }
 }
 
-/** A factory shared with the phone on someone else's Mindmill (`factories.shared`). */
+/** A factory shared with the phone on someone else's MindWheel (`factories.shared`). */
 data class SharedFactory(
     val id: String,
     val name: String,
@@ -175,11 +175,11 @@ data class SharedFactory(
 }
 
 /**
- * Someone else's Mindmill the phone connects to as a guest: found nearby or from an invite link. Known by its
+ * Someone else's MindWheel the phone connects to as a guest: found nearby or from an invite link. Known by its
  * certificate (`id` is the start of its fingerprint), which is pinned. Nothing secret: the phone's key stays in the
  * Keystore and no token is kept.
  */
-data class MindmillLink(
+data class MindWheelLink(
     val id: String,
     val name: String,
     val owner: String = "",
@@ -196,14 +196,14 @@ data class MindmillLink(
     /** Its owner lets any phone pair without a code. */
     val pairsWithoutCode: Boolean get() = pairing == "open"
 
-    /** Takes other people's Mindmills, as far as its announcement says. */
+    /** Takes other people's MindWheels, as far as its announcement says. */
     val takesOthers: Boolean get() = joining != "off"
 
     fun toJson(): JsonObject = jsonOf("id" to id, "name" to name, "owner" to owner, "service" to service, "hosts" to hosts,
         "port" to port, "fingerprint" to fingerprint, "invite" to invite)
 
     /** What was saved, updated with how it was just found. */
-    fun merged(found: MindmillLink) = copy(
+    fun merged(found: MindWheelLink) = copy(
         name = found.name, owner = found.owner.ifBlank { owner }, service = found.service ?: service,
         hosts = found.hosts.ifEmpty { hosts }, port = if (found.hosts.isEmpty()) port else found.port,
         invite = found.invite ?: invite, joining = found.joining ?: joining, pairing = found.pairing ?: pairing,
@@ -212,22 +212,22 @@ data class MindmillLink(
     companion object {
         fun idOf(fingerprint: String) = fingerprint.lowercase().take(16)
 
-        fun fromJson(o: JsonObject): MindmillLink? {
+        fun fromJson(o: JsonObject): MindWheelLink? {
             val fp = o.string("fingerprint")?.takeIf { it.length >= 16 } ?: return null
-            return MindmillLink(o.string("id") ?: idOf(fp), o.string("name") ?: "Mindmill", o.string("owner") ?: "", o.string("service"),
+            return MindWheelLink(o.string("id") ?: idOf(fp), o.string("name") ?: "MindWheel", o.string("owner") ?: "", o.string("service"),
                 o.strings("hosts"), o.int("port") ?: 7878, fp.lowercase(), o.string("invite"))
         }
 
         /** One entry of the Mac's `network.nearby`. */
-        fun fromNearby(o: JsonObject): MindmillLink? {
+        fun fromNearby(o: JsonObject): MindWheelLink? {
             val fp = o.string("fingerprint")?.takeIf { it.length >= 16 } ?: return null
             val hosts = o.strings("hosts").ifEmpty { return null }
-            return MindmillLink(idOf(fp), o.string("name") ?: "Mindmill", o.string("owner") ?: "", null, hosts, o.int("port") ?: 7878,
+            return MindWheelLink(idOf(fp), o.string("name") ?: "MindWheel", o.string("owner") ?: "", null, hosts, o.int("port") ?: 7878,
                 fp.lowercase(), joining = when (o.bool("takesOthers")) { true -> "on"; false -> "off"; null -> null })
         }
 
         /** `mindmill://join?v=1&hosts=…&port=…&fp=…&invite=…&name=…&owner=…`; null when it isn't one. */
-        fun parseInvite(text: String): MindmillLink? {
+        fun parseInvite(text: String): MindWheelLink? {
             val uri = runCatching { URI(text.trim()) }.getOrNull() ?: return null
             if (uri.scheme != "mindmill" || uri.host != "join") return null
             val q = (uri.rawQuery ?: "").split('&').mapNotNull { kv ->
@@ -237,14 +237,14 @@ data class MindmillLink(
             val fp = q["fp"]?.takeIf { it.length >= 16 } ?: return null
             val hosts = q["hosts"].orEmpty().split(',').map { it.trim() }.filter { it.isNotEmpty() }
             if (hosts.isEmpty()) return null
-            return MindmillLink(idOf(fp), q["name"]?.ifBlank { null } ?: "Mindmill", q["owner"].orEmpty(), null, hosts,
+            return MindWheelLink(idOf(fp), q["name"]?.ifBlank { null } ?: "MindWheel", q["owner"].orEmpty(), null, hosts,
                 q["port"]?.toIntOrNull() ?: 7878, fp.lowercase(), q["invite"]?.ifBlank { null })
         }
 
-        /** A Mindmill announced nearby, from its service name, TXT record and resolved address. */
-        fun nearby(service: String, txt: Map<String, String>, host: String?, port: Int?): MindmillLink? {
+        /** A MindWheel announced nearby, from its service name, TXT record and resolved address. */
+        fun nearby(service: String, txt: Map<String, String>, host: String?, port: Int?): MindWheelLink? {
             val fp = txt["fp"]?.takeIf { it.length >= 16 } ?: return null
-            return MindmillLink(idOf(fp), service, txt["owner"].orEmpty(), service, listOfNotNull(host), port ?: 7878, fp.lowercase(),
+            return MindWheelLink(idOf(fp), service, txt["owner"].orEmpty(), service, listOfNotNull(host), port ?: 7878, fp.lowercase(),
                 joining = txt["joining"]?.ifBlank { null }, pairing = txt["pair"]?.ifBlank { null })
         }
     }

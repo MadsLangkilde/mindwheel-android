@@ -18,7 +18,7 @@ sealed interface Screen {
     @Serializable data object Voice : Screen
     @Serializable data object More : Screen
     /**
-     * Ask Mindmill: the description and suggestions; a session is made from the first thing written or said. [ask]:
+     * Ask MindWheel: the description and suggestions; a session is made from the first thing written or said. [ask]:
      * a question, kept apart from the work sessions; false for a work session started from a sessions list. With
      * [factory], a Build session about that software factory.
      */
@@ -57,7 +57,7 @@ sealed interface Screen {
     @Serializable data class PairMac(val name: String = "", val hosts: List<String> = emptyList(), val port: Int = 0, val fingerprint: String = "") : Screen
     @Serializable data object Projects : Screen
     @Serializable data class ProjectEditor(val id: String?) : Screen
-    /** The Mac's Mindmill instances: knowledge bases of their own, one open at a time. */
+    /** The Mac's MindWheel instances: knowledge bases of their own, one open at a time. */
     @Serializable data object Instances : Screen
     @Serializable data class AllActions(val area: String? = null) : Screen
     @Serializable data class RunAction(val name: String, val defaults: Map<String, String> = emptyMap()) : Screen
@@ -88,13 +88,13 @@ sealed interface Screen {
     @Serializable data class SkillEditor(val name: String?, val location: String = "user", val scope: String? = null) : Screen
     /** Whether each kind of entry is private or shared by default, in [scope] (the current one when null). */
     @Serializable data class SharingDefaults(val scope: String? = null) : Screen
-    /** Other people's Mindmills: nearby, joined before, or by an [invite] link. */
-    @Serializable data class OtherMindmills(val invite: String? = null) : Screen
-    /** Someone else's Mindmill, by its link id. */
-    @Serializable data class GuestMindmill(val id: String) : Screen
-    /** A factory someone else's Mindmill shares with the phone. */
+    /** Other people's MindWheels: nearby, joined before, or by an [invite] link. */
+    @Serializable data class OtherMindWheels(val invite: String? = null) : Screen
+    /** Someone else's MindWheel, by its link id. */
+    @Serializable data class GuestMindWheel(val id: String) : Screen
+    /** A factory someone else's MindWheel shares with the phone. */
     @Serializable data class GuestFactory(val mindmill: String, val factory: String, val name: String) : Screen
-    /** On the phone's Mac: who may connect from other Mindmills, and join requests. */
+    /** On the phone's Mac: who may connect from other MindWheels, and join requests. */
     @Serializable data object Network : Screen
     /** A Mermaid diagram on the whole screen, to zoom. */
     @Serializable data class Diagram(val title: String, val source: String) : Screen
@@ -104,7 +104,7 @@ sealed interface Screen {
 
 /**
  * Where a new session starts when the user asks from [on]: on one of the phone's Mac's factories, a Build session
- * about it; elsewhere, one in [mode], a question from Ask Mindmill with [ask] or a work session without.
+ * about it; elsewhere, one in [mode], a question from Ask MindWheel with [ask] or a work session without.
  */
 fun newSessionFrom(on: Screen, mode: Mode, ask: Boolean = true): Screen.NewSession = when (on) {
     is Screen.FactoryBoard -> Screen.NewSession(Mode.BUILD.id, factory = on.id, factoryName = on.name)

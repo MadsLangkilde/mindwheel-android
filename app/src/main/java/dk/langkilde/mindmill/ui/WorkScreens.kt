@@ -302,7 +302,7 @@ private fun FactoryCard(f: Factory, nav: Nav, pending: String?, run: (String, Js
  * The software factories that work in [scopeId] (`factories.status` with `scope`; every one without). A Mac that
  * ignores `scope` sends them all, so they are also picked here by the scopes each says it works in.
  */
-suspend fun loadFactories(app: dk.langkilde.mindmill.MindmillApp, scopeId: String?): List<Factory> {
+suspend fun loadFactories(app: dk.langkilde.mindmill.MindWheelApp, scopeId: String?): List<Factory> {
     val o = app.runAction("factories.status", jsonOf("scope" to scopeId))
     if (!o.ok) throw IllegalStateException(o.speech.ifBlank { "The Mac couldn't list its factories." })
     val all = o.data.objects("factories").map(Factory::parse)

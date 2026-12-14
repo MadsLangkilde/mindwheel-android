@@ -2,7 +2,7 @@ package dk.langkilde.mindmill.remote
 
 import kotlinx.serialization.json.JsonObject
 
-/** The Mindmill instance open on the Mac, as `hello` names it; a Mac older than instances sends none. */
+/** The MindWheel instance open on the Mac, as `hello` names it; a Mac older than instances sends none. */
 data class InstanceRef(val id: String, val name: String) {
     companion object {
         fun parse(o: JsonObject?): InstanceRef? {
@@ -51,12 +51,12 @@ data class InstanceList(val current: String?, val instances: List<InstanceInfo>)
     }
 }
 
-/** What `instance.switch` and `instance.create` answer: [switching] is true when Mindmill now restarts on the Mac. */
+/** What `instance.switch` and `instance.create` answer: [switching] is true when MindWheel now restarts on the Mac. */
 data class InstanceSwitchAnswer(val id: String?, val switching: Boolean) {
     companion object {
         fun parse(o: JsonObject) = InstanceSwitchAnswer(o.text("id")?.takeIf { it.isNotBlank() }, o.bool("switching") == true)
     }
 }
 
-/** The phone asked the Mac to open another instance and waits for Mindmill to come back with it. */
+/** The phone asked the Mac to open another instance and waits for MindWheel to come back with it. */
 data class InstanceSwitch(val id: String?, val name: String, val sinceMillis: Long)

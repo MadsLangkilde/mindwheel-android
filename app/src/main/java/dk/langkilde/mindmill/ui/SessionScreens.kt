@@ -233,7 +233,7 @@ private fun FoldedHeader(text: String, open: Boolean, what: String, onToggle: ()
  * Opens a session's chat; a conversation that lives elsewhere on the Mac (a meeting's chat, a goal's coach, the Ask
  * window) opens the phone's screen for it, or the Mac.
  */
-internal fun openSession(app: dk.langkilde.mindmill.MindmillApp, scope: kotlinx.coroutines.CoroutineScope, nav: Nav, s: SessionInfo) {
+internal fun openSession(app: dk.langkilde.mindmill.MindWheelApp, scope: kotlinx.coroutines.CoroutineScope, nav: Nav, s: SessionInfo) {
     if (!s.isLink) { nav.go(Screen.SessionChat(s.id, s.title, s.archived)); return }
     when (s.linkScreen) {
         "meeting" -> s.linkId?.let { nav.go(Screen.MeetingDetail(it, s.title)) }
@@ -405,7 +405,7 @@ fun SessionChatScreen(nav: Nav, id: String, title: String) {
 }
 
 /**
- * Leaving a conversation started from Ask Mindmill asks whether to keep it: in Plan or in Build (the Mac's guess
+ * Leaving a conversation started from Ask MindWheel asks whether to keep it: in Plan or in Build (the Mac's guess
  * first), or not at all. Dismissing the question stays in it. Incognito ones, and those on a Mac that can't file them,
  * are left without asking.
  */
@@ -447,7 +447,7 @@ private fun KeepQuestion(nav: Nav, id: String) {
         title = { Text("Keep this conversation?") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("You asked Mindmill this. Keep it with your ${first.title} sessions, or let it go.")
+                Text("You asked MindWheel this. Keep it with your ${first.title} sessions, or let it go.")
                 Button(onClick = { answer(first) }, modifier = Modifier.fillMaxWidth()) { Text("Keep in ${first.title}") }
                 OutlinedButton(onClick = { answer(other) }, modifier = Modifier.fillMaxWidth()) { Text("Keep in ${other.title}") }
                 OutlinedButton(onClick = { answer(null) }, modifier = Modifier.fillMaxWidth()) { Text("Don't keep it") }

@@ -113,7 +113,7 @@ data class SessionInfo(
     val landing: FactoryBoard.Landing? = null,
     /** What became of a Build session's pull request once it merged or closed, and whether it offers to archive. */
     val prOutcome: dk.langkilde.mindmill.remote.PROutcome? = null,
-    /** Started from Ask Mindmill: a question, listed apart from the work sessions. */
+    /** Started from Ask MindWheel: a question, listed apart from the work sessions. */
     val ask: Boolean = false,
     /** Whether the user keeps it: `undecided`, `saved` or `incognito`; null for sessions without the choice. */
     val keeping: String? = null,

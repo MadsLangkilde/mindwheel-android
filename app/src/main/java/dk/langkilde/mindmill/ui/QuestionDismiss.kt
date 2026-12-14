@@ -8,7 +8,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import dk.langkilde.mindmill.MindmillApp
+import dk.langkilde.mindmill.MindWheelApp
 import dk.langkilde.mindmill.remote.jsonOf
 
 /** What a Mac from before dismissing is told instead; it settles the question all the same. */
@@ -18,7 +18,7 @@ const val DISMISS_WORDS = "(Dismissed: that question needs no answer any more. D
  * Dismisses what a session waits on the user for: its question, or its ask to be archived (then it stays open).
  * A Mac from before dismissing is told in words.
  */
-suspend fun MindmillApp.dismissQuestion(session: String) {
+suspend fun MindWheelApp.dismissQuestion(session: String) {
     if ("dismissQuestion" in (connection.hello?.features ?: emptySet())) call("session.dismissQuestion", jsonOf("id" to session))
     else call("session.send", jsonOf("id" to session, "text" to DISMISS_WORDS))
 }

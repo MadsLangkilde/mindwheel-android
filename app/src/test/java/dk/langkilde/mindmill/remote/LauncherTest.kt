@@ -54,21 +54,21 @@ class LauncherProofTest {
     fun startIsOfferedOnlyWhenItCanHelp() {
         val mac = StoredPairing("Studio", listOf("192.168.1.5"), 7878, "aa".repeat(32), "tok", launcherPort = 7879)
         val refused = ConnectionState.Unreachable("Studio", ConnectionProblem(ConnectionProblem.Kind.REFUSED), 4, 0)
-        assertTrue(canStartMindmill(mac, refused))
-        assertTrue(canStartMindmill(mac, ConnectionState.Reconnecting("Studio", ConnectionProblem(ConnectionProblem.Kind.TIMEOUT), 1, 0, true)))
-        assertFalse(canStartMindmill(mac.copy(launcherPort = null), refused))
-        assertFalse(canStartMindmill(mac, ConnectionState.Unreachable("Studio", ConnectionProblem(ConnectionProblem.Kind.NO_NETWORK), 1, 0)))
-        assertFalse(canStartMindmill(mac, ConnectionState.Unreachable("Studio", ConnectionProblem(ConnectionProblem.Kind.CERTIFICATE), 1, 0)))
-        assertFalse(canStartMindmill(mac, ConnectionState.Connecting("Studio", null, 0, false)))
-        assertFalse(canStartMindmill(null, refused))
+        assertTrue(canStartMindWheel(mac, refused))
+        assertTrue(canStartMindWheel(mac, ConnectionState.Reconnecting("Studio", ConnectionProblem(ConnectionProblem.Kind.TIMEOUT), 1, 0, true)))
+        assertFalse(canStartMindWheel(mac.copy(launcherPort = null), refused))
+        assertFalse(canStartMindWheel(mac, ConnectionState.Unreachable("Studio", ConnectionProblem(ConnectionProblem.Kind.NO_NETWORK), 1, 0)))
+        assertFalse(canStartMindWheel(mac, ConnectionState.Unreachable("Studio", ConnectionProblem(ConnectionProblem.Kind.CERTIFICATE), 1, 0)))
+        assertFalse(canStartMindWheel(mac, ConnectionState.Connecting("Studio", null, 0, false)))
+        assertFalse(canStartMindWheel(null, refused))
     }
 
     @Test
     fun saysWhyInWordsForTheLayout() {
         assertTrue(LaunchResult.NO_ANSWER.message("Studio").contains("asleep"))
         assertTrue(LaunchResult.REFUSED.message("Studio").startsWith("Studio said no"))
-        assertTrue(RestartResult.OLD_LAUNCHER.message("Studio").contains("update Mindmill there"))
-        assertTrue(RestartResult.NO_ANSWER.message("Studio").endsWith("Restart Mindmill on Studio."))
+        assertTrue(RestartResult.OLD_LAUNCHER.message("Studio").contains("update MindWheel there"))
+        assertTrue(RestartResult.NO_ANSWER.message("Studio").endsWith("Restart MindWheel on Studio."))
         assertTrue(RestartResult.RESTARTED.ok && RestartResult.STARTED.ok)
         assertFalse(RestartResult.OLD_LAUNCHER.ok || RestartResult.REFUSED.ok || RestartResult.NO_ANSWER.ok)
     }
@@ -112,7 +112,7 @@ class MacLauncherTest {
     }
 
     @Test
-    fun startsMindmillWithTheProofAndNeverTheToken() = runBlocking {
+    fun startsMindWheelWithTheProofAndNeverTheToken() = runBlocking {
         val port = mac { line -> if (line == "START $proof") "OK started" else "NO" }
         assertEquals(LaunchResult.STARTED, launcher.start(listOf("127.0.0.1"), port, token))
         assertEquals(listOf("START $proof"), heard)
@@ -120,7 +120,7 @@ class MacLauncherTest {
     }
 
     @Test
-    fun saysWhenMindmillRanAlready() = runBlocking {
+    fun saysWhenMindWheelRanAlready() = runBlocking {
         val port = mac { "OK running" }
         assertEquals(LaunchResult.RUNNING, launcher.start(listOf("127.0.0.1"), port, token))
     }
@@ -146,8 +146,8 @@ class MacLauncherTest {
         assertFalse(mindmillClosed(p(ConnectionProblem.Kind.NO_NETWORK), launcherGreets = true))
         assertFalse(mindmillClosed(p(ConnectionProblem.Kind.CERTIFICATE), launcherGreets = true))
         val mac = dk.langkilde.mindmill.store.StoredPairing("Studio", listOf("10.0.0.2"), 7878, "ab".repeat(32), "t", null, null, 7879)
-        assertTrue(canStartMindmill(mac, ConnectionState.MacClosed("Studio", canStart = true, declined = true)))
-        assertFalse(canStartMindmill(mac.copy(launcherPort = null), ConnectionState.MacClosed("Studio", canStart = false, declined = false)))
+        assertTrue(canStartMindWheel(mac, ConnectionState.MacClosed("Studio", canStart = true, declined = true)))
+        assertFalse(canStartMindWheel(mac.copy(launcherPort = null), ConnectionState.MacClosed("Studio", canStart = false, declined = false)))
         assertEquals("Studio", ConnectionState.MacClosed("Studio", true, false).macName)
     }
 
@@ -187,7 +187,7 @@ class MacLauncherTest {
     }
 
     @Test
-    fun aVersion2LauncherRestartsMindmillWithTheProof() = runBlocking {
+    fun aVersion2LauncherRestartsMindWheelWithTheProof() = runBlocking {
         val port = mac(greeting = "MINDMILL 2 $nonce") { line -> if (line == "RESTART $proof") "OK restarted" else "NO" }
         assertEquals(RestartResult.RESTARTED, launcher.restart(listOf("127.0.0.1"), port, token))
         assertEquals(listOf("RESTART $proof"), heard)
@@ -201,7 +201,7 @@ class MacLauncherTest {
     }
 
     @Test
-    fun restartingWhereMindmillIsClosedStartsIt() = runBlocking {
+    fun restartingWhereMindWheelIsClosedStartsIt() = runBlocking {
         val port = mac(greeting = "MINDMILL 2 $nonce") { "OK started" }
         assertEquals(RestartResult.STARTED, launcher.restart(listOf("127.0.0.1"), port, token))
     }

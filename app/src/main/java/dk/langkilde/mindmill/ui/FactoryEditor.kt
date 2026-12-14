@@ -82,7 +82,7 @@ fun FactoryEditorScreen(nav: Nav, id: String?, duplicate: Boolean) {
 
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = 24.dp)) {
         LoadStatus(state, retry, skeletonRows = 6)
-        (state.error)?.takeIf { it.contains("Update Mindmill") }?.let {
+        (state.error)?.takeIf { it.contains("Update MindWheel") }?.let {
             Text("Until then, use All actions → Factories for start, pause and settings.", style = MaterialTheme.typography.bodySmall)
         }
         val cfg = state.value ?: return@Column
@@ -248,7 +248,7 @@ fun FactoryEditorScreen(nav: Nav, id: String?, duplicate: Boolean) {
     }
 }
 
-suspend fun deleteFactory(app: dk.langkilde.mindmill.MindmillApp, id: String, name: String): Boolean = try {
+suspend fun deleteFactory(app: dk.langkilde.mindmill.MindWheelApp, id: String, name: String): Boolean = try {
     app.call("factory.config.delete", jsonOf("id" to id))
     app.bumpRefresh()
     true

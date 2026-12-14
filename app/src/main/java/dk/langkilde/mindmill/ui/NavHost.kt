@@ -53,7 +53,7 @@ private val LocalListPane = compositionLocalOf<Long?> { null }
  * shows its detail beside it.
  */
 @Composable
-fun MindmillNavDisplay(
+fun MindWheelNavDisplay(
     navigator: Navigator,
     twoPane: Boolean,
     modifier: Modifier = Modifier,

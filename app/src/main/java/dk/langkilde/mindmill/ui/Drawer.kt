@@ -72,7 +72,7 @@ object DrawerModel {
     /**
      * The mode's sessions for the drawer: every one that needs the user first (newest first), then the [recent] most
      * recently touched others. Archived ones stay out, and so do Build's overview session and its questions from Ask
-     * Mindmill unless they need the user: the work is what Build lists here.
+     * MindWheel unless they need the user: the work is what Build lists here.
      */
     fun sessions(all: List<SessionInfo>, mode: Mode, recent: Int = 8): List<SessionInfo> {
         val mine = all.filter { inDrawer(it, mode) }.sortedByDescending { it.updated }
@@ -165,7 +165,7 @@ fun DrawerContent(
     Column(modifier.fillMaxHeight().verticalScroll(rememberScrollState()).padding(horizontal = 12.dp, vertical = 12.dp)) {
         Row(Modifier.padding(start = 12.dp, bottom = 10.dp, top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             BrandMark(Modifier.size(28.dp))
-            Text("Mindmill", style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(start = 10.dp))
+            Text("MindWheel", style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(start = 10.dp))
         }
         DrawerModeSwitch(mode, Mode.entries.associateWith { DrawerModel.modeBadge(structure.sections(it), it, inbox) }) { navigator.switchMode(it) }
 

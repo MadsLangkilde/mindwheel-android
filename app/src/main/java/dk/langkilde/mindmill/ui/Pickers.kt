@@ -54,7 +54,7 @@ fun macStatus(mac: StoredPairing, active: Boolean, conn: ConnectionState): Pair<
     conn is ConnectionState.Connecting -> "Connecting…" to Status.RUNNING
     conn is ConnectionState.Reconnecting -> "Reconnecting…" to Status.RUNNING
     conn is ConnectionState.Unreachable -> "Can't reach it right now" to Status.FAILED
-    conn is ConnectionState.MacClosed -> "Mindmill is closed there" to Status.IDLE
+    conn is ConnectionState.MacClosed -> "MindWheel is closed there" to Status.IDLE
     conn is ConnectionState.Unauthorized -> "Needs pairing again" to Status.NEEDS_YOU
     else -> "Not connected" to Status.IDLE
 }

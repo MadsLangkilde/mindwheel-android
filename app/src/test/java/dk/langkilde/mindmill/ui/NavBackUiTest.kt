@@ -29,14 +29,14 @@ class NavBackUiTest {
 
     private fun show(navigator: Navigator, twoPane: Boolean = false) {
         rule.setContent {
-            MindmillTheme {
+            MindWheelTheme {
                 Column {
                     Row {
                         listOf(Screen.Home, Screen.Sessions("plan"), Screen.More).forEach { s ->
                             Button(onClick = { navigator.selectTab(s) }) { Text("tab " + s.title()) }
                         }
                     }
-                    MindmillNavDisplay(navigator, twoPane, Modifier.weight(1f)) { nav, screen ->
+                    MindWheelNavDisplay(navigator, twoPane, Modifier.weight(1f)) { nav, screen ->
                         Column {
                             Text("screen " + screen.title())
                             if (screen == Screen.More) Button(onClick = { nav.go(Screen.Tags) }) { Text("open Tags") }
@@ -74,7 +74,7 @@ class NavBackUiTest {
         assertFalse(rule.activity.isFinishing)
 
         pressBack()
-        showing("Mindmill")
+        showing("MindWheel")
         gone("More")
         assertFalse(rule.activity.isFinishing)
 
@@ -96,7 +96,7 @@ class NavBackUiTest {
         assertFalse(rule.activity.isFinishing)
 
         pressBack()
-        showing("Mindmill")
+        showing("MindWheel")
         pressBack()
         assertTrue(rule.activity.isFinishing)
     }

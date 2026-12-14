@@ -1,7 +1,7 @@
-# Mindmill for Android
+# MindWheel for Android
 
-The phone companion to [Mindmill](https://github.com/MadsLangkilde/mindmill-macos) on the Mac. The Mac is the server; the phone talks to it over one TLS WebSocket on
-the same network or over Tailscale. The contract is [`docs/remote-api.md`](https://github.com/MadsLangkilde/mindmill-macos/blob/main/docs/remote-api.md) in the [Mindmill repo](https://github.com/MadsLangkilde/mindmill-macos).
+The phone companion to [MindWheel](https://github.com/MadsLangkilde/mindwheel-macos) on the Mac. The Mac is the server; the phone talks to it over one TLS WebSocket on
+the same network or over Tailscale. The contract is [`docs/remote-api.md`](https://github.com/MadsLangkilde/mindwheel-macos/blob/main/docs/remote-api.md) in the [MindWheel repo](https://github.com/MadsLangkilde/mindwheel-macos).
 
 ## Build
 
@@ -36,7 +36,7 @@ API key.
 
 `remote/ConnectionMachine.kt` decides what the phone shows (tested without a network): a quiet "Connecting to
 <Mac>…" on the first try, "Retrying in Ns" with Retry now after a failure (backoff 1, 2, 4, 8, 15, 30 s), and after
-four failed tries "Can't reach <Mac>" with the reason and what to check (same Wi-Fi or Tailscale, Mindmill open, Remote
+four failed tries "Can't reach <Mac>" with the reason and what to check (same Wi-Fi or Tailscale, MindWheel open, Remote
 on). It starts over and tries at once when the network changes or the app comes to the front. Screens wait for the
 connection instead of failing; a request made while it can't reach the Mac waits a few seconds, then fails with a
 sentence and Retry.
@@ -64,7 +64,7 @@ and more, it stays open beside the content). From the top:
    lists when opened: Inbox (the Inbox screen's own entries, everything in it waits to be sorted), Build's Overview
    (the overview session needs you), Factories (questions), and in the switch the sessions that need you (listed
    first in the drawer, each marked). The Mac's other counts (today's plan, open items, due reminders, facts to
-   approve, sessions in all) are totals the screen doesn't pick out, so they show nothing; the Home tiles name them. Then **More** (Ask Mindmill, Voice, All actions, Strategies, Knowledge, Tags, People,
+   approve, sessions in all) are totals the screen doesn't pick out, so they show nothing; the Home tiles name them. Then **More** (Ask MindWheel, Voice, All actions, Strategies, Knowledge, Tags, People,
    Projects, Connection, and every area of the Mac).
 3. **New session**, then the mode's sessions in the current project: every one that needs you first, then the most
    recent; **All** opens the Sessions screen with search, Older and Archived.
@@ -78,7 +78,7 @@ The top bar has one navigation button (`ui/NavButton.kt`): on a place's root (a 
 which opens the drawer; deeper in it is a back arrow, one level up. Its three bars turn into the arrow on the way in
 and back on the way out, in the same place. On a wide window, where the drawer stays open, there is only the arrow,
 when there is somewhere to go up to. Then the screen's headline, a session's own menu
-(⋮) in a session, and **Ask Mindmill** (the sparkle) at the far right on every screen (on a factory's screen it
+(⋮) in a session, and **Ask MindWheel** (the sparkle) at the far right on every screen (on a factory's screen it
 starts a Build session about that factory). Connection problems and
 notices show under the top bar, in the layout. While a usage limit is reached, an amber banner with an hourglass
 says so there on every screen, with the Mac's words on when it resets, until `usage.changed` says it's lifted.
@@ -100,8 +100,8 @@ closes the detail first. Search boxes clear before back leaves the screen; dialo
 
 ## Look
 
-Navy and warm cream, from the app icon, with a navy-night dark theme; coral only marks what needs you, teal what
-runs, green what's done, amber what is held up but not by you (a usage limit, code not in main yet) (`ui/Theme.kt`, contrast checked in `ThemeContrastTest`). Connection → Look switches to the
+The brand teal on warm cream, from the app icon, with a night dark theme in a soft teal tint; coral only marks what
+needs you, sea green what runs, green what's done, amber what is held up but not by you (a usage limit, code not in main yet) (`ui/Theme.kt`, contrast checked in `ThemeContrastTest`). Connection → Look switches to the
 wallpaper's colours on Android 12 and later.
 
 ## Screens
@@ -110,14 +110,14 @@ The **project** (in the drawer): the Mac's scopes by project (the project-wide s
 kept per Mac and independent of the Mac's unless **Switch the Mac too** is ticked (or "Make … current on the Mac");
 Manage projects… opens Projects.
 
-- **New session** (Ask Mindmill, the drawer's New session, Home's quick action): what it can do and things to try.
+- **New session** (Ask MindWheel, the drawer's New session, Home's quick action): what it can do and things to try.
   Nothing is made until you write or say something; then `session.new` starts a session in the mode's space and the
-  phone's project with it as the first message (in Plan an assistant session, which can do anything Mindmill can),
+  phone's project with it as the first message (in Plan an assistant session, which can do anything MindWheel can),
   and the session opens in place of this screen; every list of sessions loads again at once, so it shows there.
   Started while a factory's screen is open (the sparkle, the drawer's New session, or the board's ⋮ → New session
   about it), it is a Build session about that factory (`factory`, in the factory's scope). **Incognito**, switched on
   before writing anything, starts it incognito (`incognito: true`): not saved, nothing from it goes into the
-  knowledge base, and it's gone when Mindmill closes on the Mac. Sessions are saved by themselves, where they
+  knowledge base, and it's gone when MindWheel closes on the Mac. Sessions are saved by themselves, where they
   belong; there is nothing to save or abandon.
 - **A session**: an incognito one says so in a quiet line at the top. The transcript, with the steps Claude takes (commands, files read, searches) folded into one
   "Working… · n steps" row between messages, showing the latest step; tap it to see every step and command. A
@@ -145,7 +145,7 @@ Manage projects… opens Projects.
   options (an option's name in its title or file name) says which, and while the reply waits for an answer offers
   "Choose <option>", sent like the reply's own buttons.
   Files the reply names on the Mac (`/Users/…/x.png`, `~/…/x.html`, or a previews block's paths) are listed in the
-  same card as "On the Mac: <file>", with a note that they can be viewed here once Mindmill on the Mac is updated
+  same card as "On the Mac: <file>", with a note that they can be viewed here once MindWheel on the Mac is updated
   (`ReplyParts.previewsOf`, tested). A session that put a question to the overview session (`asks{question, options}`) shows it in a card
   above the message box: an option's button, or anything typed, answers it (`session.send`); the card goes once the
   Mac no longer lists the question. When Claude was refused a tool, a card says
@@ -180,7 +180,7 @@ Manage projects… opens Projects.
   helpers under their lead, each with where its code is. A session a usage limit stopped says when it carries on.
   New session opens the New session screen.
 - **Home**: a dashboard: the day and how many things need you, what needs you as tiles (the Mac's `overview`), Ask
-  Mindmill, quick actions (talk, meeting on the Mac or the phone, new session, all actions), the meetings still to
+  MindWheel, quick actions (talk, meeting on the Mac or the phone, new session, all actions), the meetings still to
   come today with Start on Mac, then sessions that wait for you or are working. Each tile opens just what it counts:
   **Facts to approve** (`facts.pending`, every scope; a Mac without it gets the current scope's Proposed facts),
   follow-ups on you or waiting on others, factory questions or factories running. **Facts to approve** lists them by
@@ -241,4 +241,4 @@ Manage projects… opens Projects.
 
 Lists pull to refresh, load with placeholders, say what to do when empty, and offer Retry when a request fails.
 Finished actions say so at the bottom of the screen (in the layout, not over it); deleting asks first. If the Mac's
-Mindmill is older than the phone's, screens say "Update Mindmill on the Mac".
+MindWheel is older than the phone's, screens say "Update MindWheel on the Mac".

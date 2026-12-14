@@ -100,12 +100,12 @@ import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import dk.langkilde.mindmill.MindmillApp
+import dk.langkilde.mindmill.MindWheelApp
 import dk.langkilde.mindmill.remote.ConnectionState
 import dk.langkilde.mindmill.remote.userMessage
 import kotlinx.coroutines.CancellationException
 
-val LocalApp = staticCompositionLocalOf<MindmillApp> { error("No app") }
+val LocalApp = staticCompositionLocalOf<MindWheelApp> { error("No app") }
 
 /**
  * A container colour and its text colour that read well in light and dark themes and with any wallpaper
@@ -127,7 +127,7 @@ fun readableContainer(): Pair<Color, Color> {
 }
 
 @Composable
-fun ProvideApp(app: MindmillApp, content: @Composable () -> Unit) =
+fun ProvideApp(app: MindWheelApp, content: @Composable () -> Unit) =
     CompositionLocalProvider(LocalApp provides app, content = content)
 
 /** A message in the layout, never over content. */
@@ -415,7 +415,7 @@ fun ConfirmationDialog() {
     )
 }
 
-/** The scope requests go to ([MindmillApp.currentScope]), as state: lists that depend on it load again when it changes. */
+/** The scope requests go to ([MindWheelApp.currentScope]), as state: lists that depend on it load again when it changes. */
 @Composable
 fun rememberCurrentScope(): String? {
     val app = LocalApp.current
@@ -527,10 +527,10 @@ fun WaitingForMac(onRetry: () -> Unit) {
     val conn by app.connection.state.collectAsState()
     val name = conn.macName ?: "your Mac"
     when (conn) {
-        is ConnectionState.MacClosed -> Text("This shows once Mindmill runs on $name.", style = MaterialTheme.typography.bodyMedium,
+        is ConnectionState.MacClosed -> Text("This shows once MindWheel runs on $name.", style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(vertical = 12.dp))
         is ConnectionState.Unreachable, is ConnectionState.Reconnecting -> Column(Modifier.fillMaxWidth().padding(vertical = 12.dp)) {
-            Text("This shows once Mindmill reaches $name.", style = MaterialTheme.typography.bodyMedium,
+            Text("This shows once MindWheel reaches $name.", style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
             OutlinedButton(onClick = onRetry, modifier = Modifier.padding(top = 8.dp)) { Text("Retry now") }
         }

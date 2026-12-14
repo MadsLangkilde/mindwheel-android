@@ -168,7 +168,7 @@ class LiveChatTest {
     }
 
     @Test fun stopCommandsAreWholeUtterances() {
-        listOf("Stop", "stop it.", "Hold op", "annuller", "Mindmill, stop", "cancel that").forEach {
+        listOf("Stop", "stop it.", "Hold op", "annuller", "MindWheel, stop", "Mind Wheel stop", "Mindmill, stop", "cancel that").forEach {
             assertTrue(it, StopCommand.matches(it))
         }
         listOf("stop the build after the tests", "don't stop", "cancel the meeting").forEach {
@@ -357,7 +357,7 @@ class LiveChatTest {
         assertEquals(listOf("One.", "Two?", "Three!", "Four…", "Five"), SpokenText.sentences("One. Two?  Three! Four… Five"))
         assertEquals(listOf("Version 1.2 is out."), SpokenText.sentences("Version 1.2 is out."))
         assertEquals("About the message from Overview:", LivePhrases.about(listOf("Overview"), LiveLanguage.EN))
-        assertEquals("About the messages from Mindmill and Session “API”:", LivePhrases.about(listOf("Mindmill", "Session “API”"), LiveLanguage.EN))
+        assertEquals("About the messages from MindWheel and Session “API”:", LivePhrases.about(listOf("MindWheel", "Session “API”"), LiveLanguage.EN))
         assertEquals("Om beskeden fra Overview:", LivePhrases.about(listOf("Overview"), LiveLanguage.DA))
     }
 

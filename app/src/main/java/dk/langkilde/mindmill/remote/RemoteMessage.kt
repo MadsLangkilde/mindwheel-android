@@ -40,7 +40,7 @@ object ErrorCodes {
     const val UNKNOWN_METHOD = "unknown_method"
     const val UNAVAILABLE = "unavailable"
     const val FAILED = "failed"
-    /** Someone else's Mindmill doesn't let the phone do that. */
+    /** Someone else's MindWheel doesn't let the phone do that. */
     const val FORBIDDEN = "forbidden"
     const val TIMEOUT = "timeout"
     const val OFFLINE = "offline"
@@ -52,7 +52,7 @@ class RemoteException(val code: String, message: String) : Exception(message) {
     val isUnknownMethod get() = code == ErrorCodes.UNKNOWN_METHOD
     val isUnavailable get() = code == ErrorCodes.UNAVAILABLE
     /**
-     * For a method newer than the Mac's Mindmill: it answers `unknown_method`, or `unavailable` for the `voice.*`,
+     * For a method newer than the Mac's MindWheel: it answers `unknown_method`, or `unavailable` for the `voice.*`,
      * `test.*` and `preview.get` families, which it maps to platform features.
      */
     val isMissingOnMac get() = isUnknownMethod || isUnavailable
@@ -63,7 +63,7 @@ class RemoteException(val code: String, message: String) : Exception(message) {
 
 /** A sentence for the user about what went wrong. */
 fun Throwable.userMessage(): String = when {
-    this is RemoteException && isUnknownMethod -> "The Mac's Mindmill doesn't know this yet. Update Mindmill on the Mac."
+    this is RemoteException && isUnknownMethod -> "The Mac's MindWheel doesn't know this yet. Update MindWheel on the Mac."
     this is RemoteException && code == ErrorCodes.OFFLINE -> message?.takeIf { it.isNotBlank() } ?: OFFLINE_MESSAGE
     this is RemoteException && code == ErrorCodes.TIMEOUT -> "The Mac didn't answer in time. Try again."
     this is RemoteException -> message?.takeIf { it.isNotBlank() } ?: "The Mac said no ($code)."

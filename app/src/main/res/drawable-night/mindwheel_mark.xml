@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The MindWheel mark on dark backgrounds: the teal tint, with the spark for dark. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="48dp" android:height="48dp" android:viewportWidth="200" android:viewportHeight="200">
+    <path android:strokeColor="#FF7CC4CF" android:strokeWidth="6" android:pathData="M26.00,100.00a74,74 0 1,0 148,0a74,74 0 1,0 -148,0z"/>
+    <path android:strokeColor="#FF7CC4CF" android:strokeWidth="6" android:strokeLineCap="round" android:pathData="M100,100L100.00,30.00"/>
+    <path android:strokeColor="#FF7CC4CF" android:strokeWidth="6" android:strokeLineCap="round" android:pathData="M100,100L137.30,69.79"/>
+    <path android:fillColor="#FF7CC4CF" android:pathData="M129.30,69.79a8,8 0 1,0 16,0a8,8 0 1,0 -16,0z"/>
+    <path android:strokeColor="#FF7CC4CF" android:strokeWidth="6" android:strokeLineCap="round" android:pathData="M100,100L168.21,115.75"/>
+    <path android:strokeColor="#FF7CC4CF" android:strokeWidth="6" android:strokeLineCap="round" android:pathData="M100,100L118.41,137.75"/>
+    <path android:fillColor="#FF7CC4CF" android:pathData="M110.41,137.75a8,8 0 1,0 16,0a8,8 0 1,0 -16,0z"/>
+    <path android:strokeColor="#FF7CC4CF" android:strokeWidth="6" android:strokeLineCap="round" android:pathData="M100,100L69.31,162.92"/>
+    <path android:strokeColor="#FF7CC4CF" android:strokeWidth="6" android:strokeLineCap="round" android:pathData="M100,100L47.38,112.15"/>
+    <path android:fillColor="#FF7CC4CF" android:pathData="M39.38,112.15a8,8 0 1,0 16,0a8,8 0 1,0 -16,0z"/>
+    <path android:strokeColor="#FF7CC4CF" android:strokeWidth="6" android:strokeLineCap="round" android:pathData="M100,100L64.25,71.05"/>
+    <path android:fillColor="#FFFF8A65" android:pathData="M55.25,71.05a9,9 0 1,0 18,0a9,9 0 1,0 -18,0z"/>
+    <path android:fillColor="#FF7CC4CF" android:pathData="M87.00,100.00a13,13 0 1,0 26,0a13,13 0 1,0 -26,0z"/>
+</vector>

@@ -33,7 +33,7 @@ import java.security.MessageDigest
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.Executors
 
-/** Two Mindmills on two computers, each with its own certificate and device token, and the phone's one connection. */
+/** Two MindWheels on two computers, each with its own certificate and device token, and the phone's one connection. */
 class TwoComputersTest {
     private val executor = Executors.newSingleThreadExecutor()
     private val main = executor.asCoroutineDispatcher()
@@ -130,13 +130,13 @@ class TwoComputersTest {
     }
 }
 
-/** A Mindmill on another computer, as far as the phone can tell: its own certificate, pairing code and device token. */
+/** A MindWheel on another computer, as far as the phone can tell: its own certificate, pairing code and device token. */
 private class FakeMac(val name: String) : AutoCloseable {
     @Volatile var reportedName = name
     val token = "token-of-$name"
     val greetedWith = CopyOnWriteArrayList<String>()
     private val sockets = CopyOnWriteArrayList<WebSocket>()
-    private val held = HeldCertificate.Builder().commonName("Mindmill on $name").addSubjectAlternativeName("127.0.0.1").build()
+    private val held = HeldCertificate.Builder().commonName("MindWheel on $name").addSubjectAlternativeName("127.0.0.1").build()
     val fingerprint: String = MessageDigest.getInstance("SHA-256").digest(held.certificate.encoded).joinToString("") { "%02x".format(it) }
     private val server = MockWebServer()
 

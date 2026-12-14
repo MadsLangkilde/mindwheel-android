@@ -59,8 +59,8 @@ import com.google.mlkit.vision.barcode.BarcodeScannerOptions
 import com.google.mlkit.vision.barcode.BarcodeScanning
 import com.google.mlkit.vision.barcode.common.Barcode
 import com.google.mlkit.vision.common.InputImage
-import dk.langkilde.mindmill.remote.MindmillLink
-import dk.langkilde.mindmill.remote.NearbyMindmill
+import dk.langkilde.mindmill.remote.MindWheelLink
+import dk.langkilde.mindmill.remote.NearbyMindWheel
 import dk.langkilde.mindmill.remote.PairingInvite
 import dk.langkilde.mindmill.remote.userMessage
 import kotlinx.coroutines.launch
@@ -105,7 +105,7 @@ fun PairingScreen(reason: String?, embedded: Boolean = false, onPaired: () -> Un
     var scanProblem by remember { mutableStateOf<String?>(null) }
 
     val cameraPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
-        if (ok) scanning = true else scanProblem = "Mindmill needs the camera to scan the code. You can paste the invite instead."
+        if (ok) scanning = true else scanProblem = "MindWheel needs the camera to scan the code. You can paste the invite instead."
     }
 
     fun accept(text: String): Boolean {
@@ -153,12 +153,12 @@ fun PairingScreen(reason: String?, embedded: Boolean = false, onPaired: () -> Un
                 if (embedded) {
                     "Pair this phone with another Mac. The Macs you've paired stay; switch between them from the top bar or Connection."
                 } else {
-                    "The phone works through Mindmill on your Mac. Pair them once; after that it connects by itself on the same " +
+                    "The phone works through MindWheel on your Mac. Pair them once; after that it connects by itself on the same " +
                         "Wi-Fi or over Tailscale."
                 },
                 style = MaterialTheme.typography.bodyMedium,
             )
-            fun pick(l: MindmillLink) {
+            fun pick(l: MindWheelLink) {
                 val i = PairingInvite(l.hosts, l.port, l.fingerprint, "", l.name)
                 invite = i
                 code = ""
@@ -179,7 +179,7 @@ fun PairingScreen(reason: String?, embedded: Boolean = false, onPaired: () -> Un
                 PairWay.FIND -> FindMacs(::pick)
                 PairWay.QR -> {
                     SectionCard("On the Mac") {
-                        Text("1. Open Mindmill → Settings → Remote and turn Remote on.", style = MaterialTheme.typography.bodyMedium)
+                        Text("1. Open MindWheel → Settings → Remote and turn Remote on.", style = MaterialTheme.typography.bodyMedium)
                         Text("2. Click Show Pairing Code.", style = MaterialTheme.typography.bodyMedium)
                         Text("3. Scan the QR code it shows.", style = MaterialTheme.typography.bodyMedium)
                     }
@@ -187,7 +187,7 @@ fun PairingScreen(reason: String?, embedded: Boolean = false, onPaired: () -> Un
                     if (scanning) {
                         Text("Point the camera at the QR code.", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = 8.dp))
                         QrScanner(
-                            onCode = { text -> if (!accept(text)) scanProblem = "That QR code isn't a Mindmill pairing code." },
+                            onCode = { text -> if (!accept(text)) scanProblem = "That QR code isn't a MindWheel pairing code." },
                             modifier = Modifier.fillMaxWidth().aspectRatio(1f).padding(vertical = 12.dp),
                         )
                         TextButton(onClick = { scanning = false }) { Text("Stop scanning") }
@@ -213,7 +213,7 @@ fun PairingScreen(reason: String?, embedded: Boolean = false, onPaired: () -> Un
                                 clip?.getItemAt(0)?.coerceToText(context)?.toString()?.let { pasted = it }
                             }) { Text("Paste") }
                             Button(
-                                onClick = { if (!accept(pasted)) scanProblem = "That isn't a Mindmill invite. It starts with kb://pair?" },
+                                onClick = { if (!accept(pasted)) scanProblem = "That isn't a MindWheel invite. It starts with kb://pair?" },
                                 enabled = pasted.isNotBlank(),
                             ) { Text("Use this invite") }
                         }
@@ -223,7 +223,7 @@ fun PairingScreen(reason: String?, embedded: Boolean = false, onPaired: () -> Un
         } else {
             SectionCard("Pairing with ${found.name}") {
                 Text(
-                    if (found.code.isEmpty()) "On ${found.name}, open Mindmill → Settings → Remote and click Show Pairing Code. Type the 6-digit code it shows, then tap Pair."
+                    if (found.code.isEmpty()) "On ${found.name}, open MindWheel → Settings → Remote and click Show Pairing Code. Type the 6-digit code it shows, then tap Pair."
                     else "Check that the 6-digit code matches the one the Mac shows, then tap Pair.",
                     style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(bottom = 8.dp),
                 )
@@ -287,7 +287,7 @@ private enum class PairWay(val title: String) { FIND("Find"), QR("QR code"), NAM
  * shows, or found on the tailnet computers the phone knows. Paired Macs are left out.
  */
 @Composable
-private fun FindMacs(pick: (MindmillLink) -> Unit) {
+private fun FindMacs(pick: (MindWheelLink) -> Unit) {
     val app = LocalApp.current
     val scope = rememberCoroutineScope()
     val found by app.guests.found.collectAsState()
@@ -305,8 +305,8 @@ private fun FindMacs(pick: (MindmillLink) -> Unit) {
     }
     LookViaMac()
     val live = offers.filter { it.live(now) }.map { it.link.id }.toSet()
-    val list = NearbyMindmill.of(found, pairings.macs.map { it.fingerprint }.toSet(), pairings.active?.fingerprint, emptySet(), live)
-        .filter { it.kind == NearbyMindmill.Kind.NEW }
+    val list = NearbyMindWheel.of(found, pairings.macs.map { it.fingerprint }.toSet(), pairings.active?.fingerprint, emptySet(), live)
+        .filter { it.kind == NearbyMindWheel.Kind.NEW }
     val looking = searching || now - startedAt < LOOK_MS
     Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
         if (looking) CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
@@ -331,7 +331,7 @@ private fun FindMacs(pick: (MindmillLink) -> Unit) {
                     ListRow(
                         n.link.name,
                         subtitle = listOfNotNull(
-                            n.link.owner.ifBlank { null }?.let { "$it's Mindmill" },
+                            n.link.owner.ifBlank { null }?.let { "$it's MindWheel" },
                             when {
                                 n.link.pairsWithoutCode -> "pairs without a code"
                                 n.offering -> "showing its pairing code"
@@ -359,13 +359,13 @@ private fun FindMacs(pick: (MindmillLink) -> Unit) {
         looking -> SectionCard {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.5.dp)
-                Text("Searching for Macs with Mindmill…", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(start = 14.dp))
+                Text("Searching for Macs with MindWheel…", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(start = 14.dp))
             }
         }
         else -> SectionCard {
             Text("No Mac found yet", style = MaterialTheme.typography.titleSmall)
             Text(
-                "On the Mac, open Mindmill → Settings → Remote and click Show Pairing Code, or let phones pair without a " +
+                "On the Mac, open MindWheel → Settings → Remote and click Show Pairing Code, or let phones pair without a " +
                     "code. A Mac on the same Wi-Fi or on Tailscale then shows up here by itself; keep this screen open.",
                 style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = 4.dp),
             )

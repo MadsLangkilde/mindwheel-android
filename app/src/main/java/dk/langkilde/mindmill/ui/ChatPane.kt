@@ -170,7 +170,7 @@ fun rememberDictation(onText: (String) -> Unit): Dictation {
         })
     }
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
-        if (ok) { d.listening = true; recognizer.start(Locale.getDefault()) } else app.problem("Mindmill needs the microphone for dictation.")
+        if (ok) { d.listening = true; recognizer.start(Locale.getDefault()) } else app.problem("MindWheel needs the microphone for dictation.")
     }
     d.startFn = {
         when {
@@ -197,7 +197,7 @@ fun rememberLiveStarter(): (() -> Unit) -> Unit {
     var pending by remember { mutableStateOf<(() -> Unit)?>(null) }
     val permissions = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { granted ->
         if (granted[Manifest.permission.RECORD_AUDIO] == true) pending?.invoke()
-        else app.problem("Mindmill needs the microphone to talk live.")
+        else app.problem("MindWheel needs the microphone to talk live.")
         pending = null
     }
     return { start ->
@@ -555,7 +555,7 @@ private fun LiveLine(text: String, action: String? = null, onAction: () -> Unit 
 /**
  * One session's chat: loads with `session.get`, follows `session.changed`, and sends with `session.send`, on the
  * transcript it shares with live chat ([dk.langkilde.mindmill.voice.LiveChat.chats]). The steps Claude takes fold into
- * one row between messages; messages from others than the user (another session, Mindmill, a factory, live voice)
+ * one row between messages; messages from others than the user (another session, MindWheel, a factory, live voice)
  * show on the left with who sent them; the last reply's options are buttons while the session waits; a refused tool
  * can be allowed here; messages that wait for the turn under way are counted above the message box. [header] goes
  * above the messages (inside the list, so it scrolls away), with the session as the Mac last described it.
@@ -652,7 +652,7 @@ fun ChatPane(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                if (e is RemoteException && e.isUnknownMethod) app.problem("Update Mindmill on the Mac to answer this here.")
+                if (e is RemoteException && e.isUnknownMethod) app.problem("Update MindWheel on the Mac to answer this here.")
                 else app.problem(e)
             } finally {
                 trustBusy = false
@@ -799,7 +799,7 @@ fun ChatPane(
             onEndLive = { app.endLive() },
             giveBack = giveBack,
             onGivenBack = { giveBack = null },
-            // Live voice runs Mindmill's own chat; Claude Code runs a background session, so only typed messages go.
+            // Live voice runs MindWheel's own chat; Claude Code runs a background session, so only typed messages go.
             canLive = !background,
         )
     }
@@ -831,7 +831,7 @@ private fun BackgroundSessionCard(session: String, state: String, prompt: Backgr
             } catch (e: Exception) {
                 when {
                     e is RemoteException && e.code == "gone" -> onChanged()
-                    e is RemoteException && e.isUnknownMethod -> app.problem("Update Mindmill on the Mac to answer this here.")
+                    e is RemoteException && e.isUnknownMethod -> app.problem("Update MindWheel on the Mac to answer this here.")
                     else -> app.problem(e)
                 }
             }
@@ -1138,7 +1138,7 @@ private fun senderIcon(kind: String): ImageVector = when (kind) {
 }
 
 /**
- * A message the session got from someone other than the user (another session, the overview, Mindmill, a factory,
+ * A message the session got from someone other than the user (another session, the overview, MindWheel, a factory,
  * live voice, the command line, a person): on the left like a reply, in a colour of its own, with an icon for the
  * kind and who sent it above it. A long one starts folded.
  */
@@ -1192,7 +1192,7 @@ private const val FOLD_LINES = 14
 /**
  * A reply: Markdown, with its ```choices blocks as buttons when [onChoose] is given (the latest reply, while the
  * session waits for the user); otherwise the options are listed as plain text. A ```capture block's pages are buttons
- * that open them to share with Mindmill ([onCapture]); without it, links.
+ * that open them to share with MindWheel ([onCapture]); without it, links.
  */
 @Composable
 private fun AssistantMessage(
@@ -1230,7 +1230,7 @@ private fun CaptureButton(url: String, onOpen: () -> Unit) {
     OutlinedButton(onClick = onOpen, modifier = Modifier.fillMaxWidth()) {
         Icon(Icons.Default.Language, contentDescription = null, modifier = Modifier.size(18.dp))
         Column(Modifier.weight(1f).padding(start = 8.dp)) {
-            Text("Open and share with Mindmill")
+            Text("Open and share with MindWheel")
             Text(url, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1, overflow = TextOverflow.MiddleEllipsis)
         }

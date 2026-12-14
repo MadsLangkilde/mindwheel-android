@@ -225,7 +225,7 @@ fun linkKindIcon(kind: LinkKind): ImageVector = when (kind) {
 
 /**
  * Under a reply the Mac sent no previews for: what it links to, each opening the viewer on its slide, and the files
- * it names on the Mac, which the phone can't fetch until the Mac's Mindmill serves previews.
+ * it names on the Mac, which the phone can't fetch until the Mac's MindWheel serves previews.
  */
 @Composable
 fun LinkPreviewsCard(links: List<ReplyLink>, files: List<MacFile>, onOpen: (Int) -> Unit) {
@@ -266,8 +266,8 @@ fun LinkPreviewsCard(links: List<ReplyLink>, files: List<MacFile>, onOpen: (Int)
             }
             if (files.isNotEmpty()) {
                 Text(
-                    if (files.size == 1) "It can be viewed here once Mindmill on the Mac is updated."
-                    else "They can be viewed here once Mindmill on the Mac is updated.",
+                    if (files.size == 1) "It can be viewed here once MindWheel on the Mac is updated."
+                    else "They can be viewed here once MindWheel on the Mac is updated.",
                     style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 6.dp),
                 )
             }
@@ -745,7 +745,7 @@ private const val PAGE_TEXT_SCRIPT =
 
 /**
  * A page a reply in [session] asks for (a ```capture block), opened in the app's own web view so the user can sign
- * in. Share with Mindmill sends the page's title and visible text, and where it is by then, with `session.capture`,
+ * in. Share with MindWheel sends the page's title and visible text, and where it is by then, with `session.capture`,
  * then goes back to the session, where the Mac's note says it was shared.
  */
 @SuppressLint("SetJavaScriptEnabled")
@@ -780,7 +780,7 @@ fun CaptureScreen(nav: Nav, session: String, url: String) {
             } catch (e: CancellationException) {
                 throw e
             } catch (e: RemoteException) {
-                if (e.isUnknownMethod) app.problem("The Mac can't take pages yet; update Mindmill on the Mac.") else app.problem(e)
+                if (e.isUnknownMethod) app.problem("The Mac can't take pages yet; update MindWheel on the Mac.") else app.problem(e)
             } catch (e: Exception) {
                 app.problem(e)
             } finally {
@@ -802,7 +802,7 @@ fun CaptureScreen(nav: Nav, session: String, url: String) {
                     Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = "Open in $browserName", tint = cs.primary)
                 }
             }
-            Text("Sign in if the page asks. Share it once it shows what you want Mindmill to read.",
+            Text("Sign in if the page asks. Share it once it shows what you want MindWheel to read.",
                 style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
             Button(
                 enabled = !sharing && web != null && failed == null,
@@ -813,7 +813,7 @@ fun CaptureScreen(nav: Nav, session: String, url: String) {
                 },
                 modifier = Modifier.fillMaxWidth(),
             ) {
-                Crossfade(sharing, animationSpec = tween(180), label = "share") { s -> Text(if (s) "Sharing…" else "Share with Mindmill") }
+                Crossfade(sharing, animationSpec = tween(180), label = "share") { s -> Text(if (s) "Sharing…" else "Share with MindWheel") }
             }
         }
         LinearProgressIndicator(progress = { progress / 100f }, modifier = Modifier.fillMaxWidth().height(3.dp).alpha(barAlpha))

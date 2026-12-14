@@ -197,7 +197,7 @@ enum class SessionFilter(val id: String, val title: String, val empty: String) {
     NEEDS_YOU("needsYou", "Need you", "Nothing needs you right now."),
     WORKING("working", "Working now", "Nothing is working right now.");
 
-    /** Working now is the work: a question from Ask Mindmill that is answering doesn't count. */
+    /** Working now is the work: a question from Ask MindWheel that is answering doesn't count. */
     fun matches(s: SessionInfo): Boolean = !s.archived && when (this) {
         NEEDS_YOU -> s.needsYou
         WORKING -> !s.ask && (s.busy || s.state == "working")
@@ -270,7 +270,7 @@ object SessionGroups {
 
     /**
      * Build sessions by scope, in the order of the Mac's projects, then scopes it doesn't list, then those without
-     * one. A helper goes under its lead when the Mac says which. Questions asked from Ask Mindmill go in their own
+     * one. A helper goes under its lead when the Mac says which. Questions asked from Ask MindWheel go in their own
      * section after the scopes' sessions, never among them. The overview session (the overseer) stays out, except at
      * the top while it needs the user: "Need you" counts it, so it must be findable. A session started about one of
      * [factories] goes under that factory instead of its scope; about another factory, in its scope.
@@ -328,7 +328,7 @@ object SessionGroups {
         return GroupedSessions(first + rest.groups, emptyList())
     }
 
-    /** Build's section for what was asked from Ask Mindmill; an id no scope has. */
+    /** Build's section for what was asked from Ask MindWheel; an id no scope has. */
     const val QUESTIONS = ":questions"
 
     fun stateTitle(state: String): String = when (state) {

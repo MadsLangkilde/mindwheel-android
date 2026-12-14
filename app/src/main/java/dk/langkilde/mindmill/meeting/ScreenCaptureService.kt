@@ -25,7 +25,7 @@ import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 import androidx.core.graphics.createBitmap
-import dk.langkilde.mindmill.MindmillApp
+import dk.langkilde.mindmill.MindWheelApp
 import dk.langkilde.mindmill.R
 import java.io.ByteArrayOutputStream
 
@@ -45,7 +45,7 @@ class ScreenCaptureService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
-            ACTION_CAPTURE -> { (application as MindmillApp).meeting.captureScreen(); return START_NOT_STICKY }
+            ACTION_CAPTURE -> { (application as MindWheelApp).meeting.captureScreen(); return START_NOT_STICKY }
             ACTION_STOP -> { stopSelf(); return START_NOT_STICKY }
         }
         val type = ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION
@@ -61,7 +61,7 @@ class ScreenCaptureService : Service() {
             return START_NOT_STICKY
         }
         runCatching { begin(code, data) }.onFailure {
-            (application as MindmillApp).meeting.screenCaptureEnded("Screen capture couldn't start.")
+            (application as MindWheelApp).meeting.screenCaptureEnded("Screen capture couldn't start.")
             stopSelf()
         }
         return START_NOT_STICKY
@@ -95,7 +95,7 @@ class ScreenCaptureService : Service() {
         )
         projection = p
         instance = this
-        (application as MindmillApp).meeting.screenCaptureStarted()
+        (application as MindWheelApp).meeting.screenCaptureStarted()
     }
 
     /** The current screen as a JPEG, or null when nothing has been drawn yet. */
@@ -133,7 +133,7 @@ class ScreenCaptureService : Service() {
         display = null
         reader = null
         projection = null
-        (application as MindmillApp).meeting.screenCaptureEnded(null)
+        (application as MindWheelApp).meeting.screenCaptureEnded(null)
         super.onDestroy()
     }
 
@@ -148,7 +148,7 @@ class ScreenCaptureService : Service() {
         )
         NotificationCompat.Builder(this, CHANNEL)
             .setSmallIcon(R.drawable.ic_mindmill)
-            .setContentTitle("Mindmill meeting")
+            .setContentTitle("MindWheel meeting")
             .setContentText("Screen capture is on. Tap Capture to send the screen to the notes.")
             .setOngoing(true)
             .addAction(0, "Capture", capture)

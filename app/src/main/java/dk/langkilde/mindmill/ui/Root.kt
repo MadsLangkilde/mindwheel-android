@@ -24,7 +24,6 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Image
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -46,7 +45,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.text.TextAutoSize
@@ -97,9 +95,6 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.ColorFilter
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -119,8 +114,8 @@ import dk.langkilde.mindmill.remote.ConnectionState
 import dk.langkilde.mindmill.remote.PairingInvite
 import dk.langkilde.mindmill.remote.LaunchState
 import dk.langkilde.mindmill.remote.RestartState
-import dk.langkilde.mindmill.remote.canRestartMindmill
-import dk.langkilde.mindmill.remote.canStartMindmill
+import dk.langkilde.mindmill.remote.canRestartMindWheel
+import dk.langkilde.mindmill.remote.canStartMindWheel
 import dk.langkilde.mindmill.remote.macName
 import dk.langkilde.mindmill.remote.message
 import dk.langkilde.mindmill.remote.RemoteException
@@ -135,11 +130,11 @@ import kotlinx.serialization.json.JsonObject
 
 /**
  * The app's frame. Navigation is a [NavState] owned here (saved across rotation and process death) and drawn by
- * Navigation 3 in [MindmillNavDisplay]; see [NavState] for the back rules. [open] is a screen a notification asked
+ * Navigation 3 in [MindWheelNavDisplay]; see [NavState] for the back rules. [open] is a screen a notification asked
  * for: it goes on top of where the user is.
  */
 @Composable
-fun MindmillRoot(open: Screen? = null, onOpened: () -> Unit = {}) {
+fun MindWheelRoot(open: Screen? = null, onOpened: () -> Unit = {}) {
     val app = LocalApp.current
     val conn by app.connection.state.collectAsState()
     val settings by app.settings.collectAsState()
@@ -244,31 +239,25 @@ private fun androidx.compose.foundation.layout.ColumnScope.MainColumn(
         LimitBanner()
         AppNotice(nav)
     }
-    MindmillNavDisplay(navigator, twoPane, Modifier.weight(1f).fillMaxWidth()) { n, s -> ScreenContent(n, s) }
+    MindWheelNavDisplay(navigator, twoPane, Modifier.weight(1f).fillMaxWidth()) { n, s -> ScreenContent(n, s) }
 }
 
 /**
- * The windmill from the app icon, cropped out of its adaptive-icon safe zone so it follows whatever icon is installed.
- * As a tile it sits on the icon's cream, which reads in light and dark; [mono] draws the monochrome layer in [tint].
+ * The MindWheel mark: teal with the coral spark, in its dark-mode colours at night. [onBrand] draws it white for the
+ * teal Ask card, keeping the spark coral.
  */
 @Composable
-fun BrandMark(modifier: Modifier = Modifier, mono: Boolean = false, tint: Color = Color.White) {
-    Box(
-        modifier.clip(CircleShape).let { if (mono) it else it.background(Brand.Cream) },
-        contentAlignment = Alignment.Center,
-    ) {
-        Image(
-            painterResource(if (mono) R.drawable.ic_launcher_monochrome else R.drawable.ic_launcher_foreground),
-            contentDescription = null,
-            colorFilter = if (mono) ColorFilter.tint(tint) else null,
-            modifier = Modifier.fillMaxSize().graphicsLayer { scaleX = 1.5f; scaleY = 1.5f },
-        )
-    }
+fun BrandMark(modifier: Modifier = Modifier, onBrand: Boolean = false) {
+    Image(
+        painterResource(if (onBrand) R.drawable.mindwheel_mark_white else R.drawable.mindwheel_mark),
+        contentDescription = null,
+        modifier = modifier,
+    )
 }
 
 /**
  * One navigation button on the left ([NavButton]: the menu on a section's root, a back arrow deeper in), the
- * screen's headline, and Ask Mindmill at the far right. A session's own menu sits just before Ask Mindmill.
+ * screen's headline, and Ask MindWheel at the far right. A session's own menu sits just before Ask MindWheel.
  */
 @Composable
 private fun TopBar(navigator: Navigator, openDrawer: (() -> Unit)?) {
@@ -477,7 +466,7 @@ private fun EndLiveWhenLeft(navigator: Navigator) {
 }
 
 fun Screen.title(): String = when (this) {
-    Screen.Home -> "Mindmill"
+    Screen.Home -> "MindWheel"
     Screen.MyWork -> "Overview"
     Screen.Backlog -> "Backlog"
     is Screen.Sessions -> SessionFilter.of(filter)?.title ?: "Sessions"
@@ -485,7 +474,7 @@ fun Screen.title(): String = when (this) {
     Screen.More -> "More"
     is Screen.NewSession -> when {
         factory != null -> "New session" + (factoryName?.let { " about $it" } ?: "")
-        ask -> "Ask Mindmill"
+        ask -> "Ask MindWheel"
         else -> "New session"
     }
     is Screen.NewTask -> "New task"
@@ -508,8 +497,8 @@ fun Screen.title(): String = when (this) {
     is Screen.ProjectEditor -> if (id == null) "New project" else "Edit project"
     Screen.Instances -> "Instances"
     is Screen.Diagram -> title
-    is Screen.OtherMindmills -> "Other Mindmills"
-    is Screen.GuestMindmill -> "Mindmill"
+    is Screen.OtherMindWheels -> "Other MindWheels"
+    is Screen.GuestMindWheel -> "MindWheel"
     is Screen.GuestFactory -> name
     Screen.Network -> "Network and sharing"
     is Screen.FactorySharing -> "Share $name"
@@ -574,7 +563,7 @@ object SessionArchive {
     val overrides = mutableStateMapOf<String, Boolean>()
 
     /** `session.archive`, or the action of that name on a Mac that has no method for it. */
-    suspend fun set(app: dk.langkilde.mindmill.MindmillApp, id: String, archived: Boolean) {
+    suspend fun set(app: dk.langkilde.mindmill.MindWheelApp, id: String, archived: Boolean) {
         overrides[id] = archived
         try {
             try {
@@ -597,7 +586,7 @@ object SessionArchive {
      * Brings an archived session back: `session.restore`, or on a Mac without it `session.archive` (as for a linked
      * conversation, which lives in its own place and is only taken out of the archive).
      */
-    suspend fun restore(app: dk.langkilde.mindmill.MindmillApp, s: SessionInfo): RestoreOutcome {
+    suspend fun restore(app: dk.langkilde.mindmill.MindWheelApp, s: SessionInfo): RestoreOutcome {
         if (s.isLink) {
             set(app, s.id, false)
             return RestoreOutcome.Restored(s.copy(archived = false))
@@ -627,7 +616,7 @@ object SessionArchive {
      * Archives or restores [id]; archiving an [incognito] session deletes it. The lists show the change.
      */
     fun toggle(
-        app: dk.langkilde.mindmill.MindmillApp, scope: kotlinx.coroutines.CoroutineScope, id: String, title: String, archive: Boolean,
+        app: dk.langkilde.mindmill.MindWheelApp, scope: kotlinx.coroutines.CoroutineScope, id: String, title: String, archive: Boolean,
         incognito: Boolean = false,
     ) {
         scope.launch {
@@ -678,7 +667,7 @@ private fun rememberStructure(): AppStructure {
 
 /**
  * How the connection is, in the layout: quiet while connecting, a countdown while retrying, reasons and tips when stuck.
- * While Mindmill restarts (on another instance, or because the phone asked), or starts after the phone asked, it says
+ * While MindWheel restarts (on another instance, or because the phone asked), or starts after the phone asked, it says
  * that instead; how restarting went shows here too, connected or not.
  */
 @Composable
@@ -690,36 +679,36 @@ fun ConnectionBanner(conn: ConnectionState) {
     val pairings by app.connection.pairings.collectAsState()
     val mac = conn.macName ?: app.connection.pairedMacName ?: "the Mac"
     switching?.let {
-        ProgressLine("Switching to ${it.name}: Mindmill restarts on $mac, and the phone reconnects by itself.")
+        ProgressLine("Switching to ${it.name}: MindWheel restarts on $mac, and the phone reconnects by itself.")
         return
     }
     val dismissRestart = { app.connection.dismissRestart() }
     when (val r = restart) {
         is RestartState.Asking -> {
-            ProgressLine("Asking ${r.macName} to restart Mindmill…")
+            ProgressLine("Asking ${r.macName} to restart MindWheel…")
             return
         }
         is RestartState.Restarting -> {
-            ProgressLine("Restarting Mindmill on ${r.macName}. The phone reconnects by itself…")
+            ProgressLine("Restarting MindWheel on ${r.macName}. The phone reconnects by itself…")
             return
         }
         is RestartState.Unsaved -> NoticeBar(
-            "Mindmill on ${r.macName} didn't restart: ${r.reason.trimEnd().removeSuffix(".")}. Restarting anyway loses those changes.",
+            "MindWheel on ${r.macName} didn't restart: ${r.reason.trimEnd().removeSuffix(".")}. Restarting anyway loses those changes.",
             Modifier.padding(vertical = 4.dp),
             actionLabel = "Restart anyway", onAction = { app.connection.restartMac(force = true) }, onDismiss = dismissRestart,
         )
         is RestartState.Failed -> NoticeBar(r.message, Modifier.padding(vertical = 4.dp), error = true, onDismiss = dismissRestart)
-        is RestartState.Done -> NoticeBar("Mindmill restarted on ${r.macName}.", Modifier.padding(vertical = 4.dp), onDismiss = dismissRestart)
+        is RestartState.Done -> NoticeBar("MindWheel restarted on ${r.macName}.", Modifier.padding(vertical = 4.dp), onDismiss = dismissRestart)
         RestartState.Idle -> Unit
     }
     if (conn is ConnectionState.Connected) return
     when (val l = launch) {
         is LaunchState.Asking -> {
-            ProgressLine("Starting Mindmill on ${l.macName}…")
+            ProgressLine("Starting MindWheel on ${l.macName}…")
             return
         }
         is LaunchState.Starting -> {
-            ProgressLine(if (l.wasRunning) "Mindmill is running on ${l.macName}. Connecting…" else "Starting Mindmill on ${l.macName}. It takes a few seconds…")
+            ProgressLine(if (l.wasRunning) "MindWheel is running on ${l.macName}. Connecting…" else "Starting MindWheel on ${l.macName}. It takes a few seconds…")
             return
         }
         is LaunchState.Failed -> NoticeBar(
@@ -737,11 +726,11 @@ fun ConnectionBanner(conn: ConnectionState) {
         )
         is ConnectionState.Reconnecting -> {
             val left = secondsUntil(conn.retryAtMillis)
-            val stuck = canRestartMindmill(pairings.active, conn)
+            val stuck = canRestartMindWheel(pairings.active, conn)
             NoticeBar(
                 conn.problem.message(conn.macName) + if (left > 0) " Retrying in ${left}s." else " Retrying…",
                 Modifier.padding(vertical = 4.dp),
-                actionLabel = if (stuck) "Restart Mindmill" else "Retry now",
+                actionLabel = if (stuck) "Restart MindWheel" else "Retry now",
                 onAction = { if (stuck) app.connection.restartMac() else app.connection.retryNow() },
             )
         }
@@ -752,7 +741,7 @@ fun ConnectionBanner(conn: ConnectionState) {
 }
 
 /**
- * Mindmill is closed on the Mac: not an error. First it asks whether to start it there; after "Not now" it is a plain
+ * MindWheel is closed on the Mac: not an error. First it asks whether to start it there; after "Not now" it is a plain
  * disconnected state, with starting it and connecting (for when it was opened by hand) still at hand.
  */
 @Composable
@@ -765,28 +754,28 @@ fun MacClosedCard(conn: ConnectionState.MacClosed, modifier: Modifier = Modifier
         Column(Modifier.padding(14.dp)) {
             Text(
                 when {
-                    stuck -> "Mindmill doesn't answer on ${conn.macName}"
+                    stuck -> "MindWheel doesn't answer on ${conn.macName}"
                     conn.declined || !conn.canStart -> "Not connected to ${conn.macName}"
-                    else -> "Mindmill is closed on ${conn.macName}"
+                    else -> "MindWheel is closed on ${conn.macName}"
                 },
                 style = MaterialTheme.typography.titleSmall,
             )
             Text(
                 when {
                     stuck -> "It may be stuck, or closed. Restart it from here, or quit it on ${conn.macName} and open it again."
-                    !conn.canStart -> "Mindmill isn't running there. Open it on ${conn.macName}, and the phone connects by itself."
-                    conn.declined -> "Mindmill is closed there. Start it from here, or open it on ${conn.macName} and the phone connects by itself."
+                    !conn.canStart -> "MindWheel isn't running there. Open it on ${conn.macName}, and the phone connects by itself."
+                    conn.declined -> "MindWheel is closed there. Start it from here, or open it on ${conn.macName} and the phone connects by itself."
                     else -> "Start it on ${conn.macName} from here?"
                 },
                 style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 2.dp),
             )
             ChipFlow(Modifier.padding(top = 10.dp)) {
                 if (stuck) {
-                    RestartMindmillButton(outlined = false, short = true)
-                    OutlinedButton(enabled = !asking, onClick = { app.connection.startMac() }) { Text(if (asking) "Starting…" else "Start Mindmill") }
+                    RestartMindWheelButton(outlined = false, short = true)
+                    OutlinedButton(enabled = !asking, onClick = { app.connection.startMac() }) { Text(if (asking) "Starting…" else "Start MindWheel") }
                     OutlinedButton(onClick = { app.connection.connectNow() }) { Text("Connect") }
                 } else if (conn.canStart) {
-                    Button(enabled = !asking, onClick = { app.connection.startMac() }) { Text(if (asking) "Starting…" else "Start Mindmill") }
+                    Button(enabled = !asking, onClick = { app.connection.startMac() }) { Text(if (asking) "Starting…" else "Start MindWheel") }
                     if (!conn.declined) OutlinedButton(enabled = !asking, onClick = { app.connection.declineStart() }) { Text("Not now") }
                 }
                 if (!stuck && (conn.declined || !conn.canStart)) OutlinedButton(onClick = { app.connection.connectNow() }) { Text("Connect") }
@@ -807,11 +796,11 @@ private fun ProgressLine(text: String) {
 }
 
 /**
- * "Restart Mindmill on <Mac>" ([short]: "Restart Mindmill"): through Mindmill while it answers, else the Mac's launcher;
+ * "Restart MindWheel on <Mac>" ([short]: "Restart MindWheel"): through MindWheel while it answers, else the Mac's launcher;
  * how it goes shows in [ConnectionBanner].
  */
 @Composable
-fun RestartMindmillButton(outlined: Boolean = true, short: Boolean = false) {
+fun RestartMindWheelButton(outlined: Boolean = true, short: Boolean = false) {
     val app = LocalApp.current
     val restart by app.connection.restart.collectAsState()
     val pairings by app.connection.pairings.collectAsState()
@@ -820,7 +809,7 @@ fun RestartMindmillButton(outlined: Boolean = true, short: Boolean = false) {
     val label = when (restart) {
         is RestartState.Asking -> "Asking $mac…"
         is RestartState.Restarting -> "Restarting…"
-        else -> if (short) "Restart Mindmill" else "Restart Mindmill on $mac"
+        else -> if (short) "Restart MindWheel" else "Restart MindWheel on $mac"
     }
     if (outlined) {
         OutlinedButton(enabled = !busy, onClick = { app.connection.restartMac() }) { Text(label) }
@@ -829,16 +818,16 @@ fun RestartMindmillButton(outlined: Boolean = true, short: Boolean = false) {
     }
 }
 
-/** "Start Mindmill on <Mac>", when the phone can't reach the Mac and the Mac said it has a launcher. */
+/** "Start MindWheel on <Mac>", when the phone can't reach the Mac and the Mac said it has a launcher. */
 @Composable
-fun StartMindmillButton(conn: ConnectionState, outlined: Boolean = true) {
+fun StartMindWheelButton(conn: ConnectionState, outlined: Boolean = true) {
     val app = LocalApp.current
     val pairings by app.connection.pairings.collectAsState()
     val launch by app.connection.launch.collectAsState()
     val mac = pairings.active ?: return
-    if (!canStartMindmill(mac, conn)) return
+    if (!canStartMindWheel(mac, conn)) return
     val busy = launch is LaunchState.Asking || launch is LaunchState.Starting
-    val label = if (launch is LaunchState.Asking) "Asking ${mac.macName}…" else "Start Mindmill on ${mac.macName}"
+    val label = if (launch is LaunchState.Asking) "Asking ${mac.macName}…" else "Start MindWheel on ${mac.macName}"
     if (outlined) {
         OutlinedButton(enabled = !busy, onClick = { app.connection.startMac() }) { Text(label) }
     } else {
@@ -878,8 +867,8 @@ private fun UnreachableCard(conn: ConnectionState.Unreachable) {
                 }
             }
             ChipFlow(Modifier.padding(top = 4.dp, end = 8.dp)) {
-                if (canRestartMindmill(pairings.active, conn)) RestartMindmillButton(outlined = false)
-                StartMindmillButton(conn)
+                if (canRestartMindWheel(pairings.active, conn)) RestartMindWheelButton(outlined = false)
+                StartMindWheelButton(conn)
                 OutlinedButton(onClick = { app.connection.retryNow() }) { Text("Retry") }
             }
             if (left > 0) {
@@ -945,8 +934,8 @@ private fun ScreenContent(nav: Nav, screen: Screen) {
         is Screen.SkillEditor -> SkillEditorScreen(nav, s.name, s.location, s.scope)
         is Screen.SharingDefaults -> SharingDefaultsScreen(s.scope)
         is Screen.Diagram -> DiagramScreen(s.source)
-        is Screen.OtherMindmills -> OtherMindmillsScreen(nav, s.invite)
-        is Screen.GuestMindmill -> GuestMindmillScreen(nav, s.id)
+        is Screen.OtherMindWheels -> OtherMindWheelsScreen(nav, s.invite)
+        is Screen.GuestMindWheel -> GuestMindWheelScreen(nav, s.id)
         is Screen.GuestFactory -> GuestFactoryScreen(nav, s.mindmill, s.factory)
         Screen.Network -> NetworkScreen(nav)
         is Screen.FactorySharing -> FactorySharingScreen(nav, s.id)

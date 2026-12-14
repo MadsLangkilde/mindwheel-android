@@ -160,7 +160,7 @@ class BuildProgressTest {
         assertEquals("Another build is in the way", p.steps.single().detail)
         assertEquals("A Gradle daemon holds the files.", p.diagnosis?.detail)
         assertEquals(listOf(Diagnosis.Fix.REPAIR, Diagnosis.Fix.RETRY, Diagnosis.Fix.RESTART), p.fixes)
-        assertEquals(listOf("Fix testing", "Build again", "Restart Mindmill"), p.fixes.map { it.label })
+        assertEquals(listOf("Fix testing", "Build again", "Restart MindWheel"), p.fixes.map { it.label })
 
         val plain = of(built.copy(state = "failed", message = "Gradle failed."))
         assertEquals("Gradle failed.", plain.steps.single().detail)

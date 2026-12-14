@@ -42,7 +42,7 @@ fun rememberOpenInstance(): InstanceRef? {
 }
 
 /**
- * The Mac's Mindmill instances (`instances.list`): which one is open, switching to another (Mindmill restarts on the
+ * The Mac's MindWheel instances (`instances.list`): which one is open, switching to another (MindWheel restarts on the
  * Mac, so it asks first), and making a new one in a folder picked on the Mac.
  */
 @Composable
@@ -62,7 +62,7 @@ fun InstancesScreen() {
             Column {
                 LoadStatus(state, retry)
                 if (list == null && !state.loading && !state.waiting && state.error == null) {
-                    ListEmptyState("Mindmill on $mac doesn't have instances yet. Update Mindmill on the Mac to use them.")
+                    ListEmptyState("MindWheel on $mac doesn't have instances yet. Update MindWheel on the Mac to use them.")
                 }
                 if (list != null) {
                     Text(
@@ -102,7 +102,7 @@ fun InstancesScreen() {
     confirm?.let { i ->
         ConfirmDialog(
             "Open ${i.name}?",
-            "Mindmill restarts on $mac with ${i.name} open, which takes a few seconds. The phone reconnects by itself.",
+            "MindWheel restarts on $mac with ${i.name} open, which takes a few seconds. The phone reconnects by itself.",
             "Switch",
             destructive = false,
             onConfirm = {
@@ -188,7 +188,7 @@ private fun NewInstanceForm(mac: String, onCreated: (InstanceSwitchAnswer, Strin
         OutlinedButton(onClick = { picking = true }, modifier = Modifier.padding(top = 4.dp)) {
             Text(if (path == null) "Choose a folder" else "Choose another folder")
         }
-        SwitchRow("Open it now", open, { open = it }, detail = "Mindmill restarts on $mac with the new instance open.")
+        SwitchRow("Open it now", open, { open = it }, detail = "MindWheel restarts on $mac with the new instance open.")
         val local = if (tried) InstanceList.createProblem(name, path) else null
         (macProblem ?: local)?.let { NoticeBar(it, Modifier.padding(vertical = 6.dp), error = true) }
         ChipFlow(Modifier.padding(top = 6.dp)) {

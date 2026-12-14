@@ -160,7 +160,7 @@ object SpokenText {
 /**
  * Follows a session's transcript from where live chat joined it: every reply Claude adds, in order, whichever message
  * it answers, the user's or another's. Nothing is skipped when more is sent meanwhile. A reply to messages that all
- * came from someone else (another session, Mindmill, a factory) carries who they were from.
+ * came from someone else (another session, MindWheel, a factory) carries who they were from.
  */
 class ReplyFollower {
     private var next = -1
@@ -235,9 +235,13 @@ object StopCommand {
 
     fun matches(text: String): Boolean {
         val t = text.lowercase().replace(Regex("[^\\p{L}\\p{N} ]"), " ").replace(Regex("\\s+"), " ").trim()
-            .removePrefix("mindmill ").removePrefix("okay ").removePrefix("ok ").trim()
+            .let { s -> NAMES.firstOrNull { s.startsWith(it) }?.let { s.removePrefix(it) } ?: s }
+            .removePrefix("okay ").removePrefix("ok ").trim()
         return t in PHRASES
     }
+
+    /** The app's name before a command, as recognisers write it; the old name still works for those used to it. */
+    private val NAMES = listOf("mindwheel ", "mind wheel ", "mindmill ", "mind mill ")
 }
 
 /**

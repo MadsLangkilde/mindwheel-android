@@ -10,7 +10,7 @@ import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebView
 import android.webkit.WebViewClient
-import dk.langkilde.mindmill.MindmillApp
+import dk.langkilde.mindmill.MindWheelApp
 import dk.langkilde.mindmill.remote.BinaryFrame
 import dk.langkilde.mindmill.remote.RemoteException
 import dk.langkilde.mindmill.remote.RpcChannel
@@ -420,7 +420,7 @@ object ApkInstaller {
 
 class InstallResultReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
-        val app = context.applicationContext as MindmillApp
+        val app = context.applicationContext as MindWheelApp
         val delivery = intent.getStringExtra(ApkInstaller.EXTRA_DELIVERY) ?: return
         when (intent.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE)) {
             PackageInstaller.STATUS_PENDING_USER_ACTION -> {

@@ -41,7 +41,7 @@ import dk.langkilde.mindmill.remote.FixAsked
 import dk.langkilde.mindmill.remote.deliverTest
 import dk.langkilde.mindmill.remote.fixBuild
 import dk.langkilde.mindmill.remote.jsonOf
-import dk.langkilde.mindmill.remote.MindmillLink
+import dk.langkilde.mindmill.remote.MindWheelLink
 import dk.langkilde.mindmill.remote.PairOfferListener
 import dk.langkilde.mindmill.remote.TailnetComputer
 import dk.langkilde.mindmill.remote.objects
@@ -171,7 +171,7 @@ private class RpcVoiceRemote(private val rpc: RpcChannel, private val loadConfig
         val conv = r.text("conversation") ?: throw RemoteException("failed", "The Mac didn't start a conversation.")
         if (newSession != null && r.bool("newSession") != true) {
             runCatching { rpc.call("voice.end", jsonOf("conversation" to conv)) }
-            throw RemoteException("unavailable", "Update Mindmill on the Mac to talk live with its voice API in a new chat.")
+            throw RemoteException("unavailable", "Update MindWheel on the Mac to talk live with its voice API in a new chat.")
         }
         return conv to VoiceEngine.from(r.string("engine"))
     }
@@ -185,7 +185,7 @@ private class RpcVoiceRemote(private val rpc: RpcChannel, private val loadConfig
 /** A test build runs the project's tests and builds it on the Mac: allow for a slow one. */
 const val TEST_BUILD_TIMEOUT_MS = 45 * 60_000L
 
-class MindmillApp : Application() {
+class MindWheelApp : Application() {
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     lateinit var store: PairingStore
     lateinit var connection: RemoteConnection
@@ -197,7 +197,7 @@ class MindmillApp : Application() {
     lateinit var deliveries: Deliveries
     val confirmations = ConfirmationBroker()
     lateinit var actions: ActionRunner
-    /** Other people's Mindmills the phone joins as a guest. */
+    /** Other people's MindWheels the phone joins as a guest. */
     lateinit var guests: Guests
 
     private val _settings = MutableStateFlow(AppSettings())
@@ -414,7 +414,7 @@ class MindmillApp : Application() {
     }
 
     /**
-     * Opens the instance [id] on the Mac. Mindmill restarts there and the connection closes; until it is back the
+     * Opens the instance [id] on the Mac. MindWheel restarts there and the connection closes; until it is back the
      * phone says it is switching. False when it was open already.
      */
     suspend fun switchInstance(id: String, name: String): Boolean =
@@ -445,7 +445,7 @@ class MindmillApp : Application() {
         store.saveSettings(s)
     }
 
-    /** The phone's Mindmill identity for joining other people's Mindmills; null where the Keystore can't make a key. */
+    /** The phone's MindWheel identity for joining other people's MindWheels; null where the Keystore can't make a key. */
     fun personSigner(): PersonSigner? = runCatching {
         val s = settings.value
         KeystoreSigner(s.personName.ifBlank { deviceName() }, s.personEmail).also { it.publicKey }
@@ -500,11 +500,11 @@ class MindmillApp : Application() {
 
     suspend fun runAction(name: String, params: JsonObject = EmptyJson): ActionOutcome = actions.run(name, params)
 
-    /** Asks the Mac for the Mindmills it finds on its network and tailnet; an older Mac without it is left alone. */
+    /** Asks the Mac for the MindWheels it finds on its network and tailnet; an older Mac without it is left alone. */
     suspend fun lookViaMac(refresh: Boolean = false) {
         if (connection.state.value !is ConnectionState.Connected) return
         val r = runCatching { rpc.call("network.nearby", jsonOf("refresh" to refresh), 30_000) }.getOrNull() ?: return
-        guests.foundByMac(r.objects("mindmills").mapNotNull(MindmillLink::fromNearby), r.objects("computers").mapNotNull(TailnetComputer::fromJson))
+        guests.foundByMac(r.objects("mindmills").mapNotNull(MindWheelLink::fromNearby), r.objects("computers").mapNotNull(TailnetComputer::fromJson))
     }
 
     /** Macs on the tailnet offering to pair reach the phone here while the app is open. */
@@ -623,7 +623,7 @@ class MindmillApp : Application() {
 
     /**
      * After `test.status`: a build the phone still waits on that the Mac doesn't list as building (its answer got
-     * lost, Mindmill restarted) isn't starting any more, so the card stops saying it builds.
+     * lost, MindWheel restarted) isn't starting any more, so the card stops saying it builds.
      */
     fun reconcileBuilds(status: JsonObject) {
         val stale = BuildsStarting.stale(askedAt.toMap(), TestTarget.building(status), TestTarget.saysStates(status), System.currentTimeMillis())

@@ -19,12 +19,12 @@ class MicService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        val app = application as MindmillApp
+        val app = application as MindWheelApp
         when (intent?.action) {
             ACTION_END_VOICE -> { app.voice.end(); app.liveChat.end() }
             ACTION_STOP -> { stopSelf(); return START_NOT_STICKY }
         }
-        val text = intent?.getStringExtra(EXTRA_TEXT) ?: "Mindmill is listening"
+        val text = intent?.getStringExtra(EXTRA_TEXT) ?: "MindWheel is listening"
         val notification = notification(
             this, text, showEnd = intent?.getBooleanExtra(EXTRA_VOICE, false) == true,
             liveSession = intent?.getStringExtra(EXTRA_LIVE_SESSION), live = intent?.getBooleanExtra(EXTRA_LIVE, false) == true,
@@ -85,7 +85,7 @@ class MicService : Service() {
             )
             return NotificationCompat.Builder(context, CHANNEL)
                 .setSmallIcon(R.drawable.ic_mindmill)
-                .setContentTitle("Mindmill")
+                .setContentTitle("MindWheel")
                 .setContentText(text)
                 .setOngoing(true)
                 .setContentIntent(open)

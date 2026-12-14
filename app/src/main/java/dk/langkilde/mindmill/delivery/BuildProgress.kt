@@ -31,7 +31,7 @@ data class BuildProgress(
         INSTALL,
         /** The copy already on the phone has to go first. */
         UNINSTALL,
-        /** Mindmill may not install apps yet. */
+        /** MindWheel may not install apps yet. */
         ALLOW_INSTALLS,
         /** A link or preview to open. */
         OPEN,
@@ -106,7 +106,7 @@ data class BuildProgress(
                     if (step.uninstall != null) Next.UNINSTALL else Next.INSTALL, Headline.NOT_INSTALLED, offerFix = step.uninstall == null,
                 )
                 InstallStep.NeedsPermission -> BuildProgress(
-                    listOf(built, Step(SEND, State.TODO), Step(INSTALL, State.FAILED, "Mindmill isn't allowed to install apps on this phone yet.")),
+                    listOf(built, Step(SEND, State.TODO), Step(INSTALL, State.FAILED, "MindWheel isn't allowed to install apps on this phone yet.")),
                     Next.ALLOW_INSTALLS, Headline.NOT_INSTALLED,
                 )
                 null -> when {

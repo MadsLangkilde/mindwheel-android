@@ -16,7 +16,7 @@ import okhttp3.WebSocket
 import okhttp3.WebSocketListener
 import java.util.concurrent.TimeUnit
 
-/** The phone's own Mindmill identity: a P-256 key in the Keystore, and the name and email it goes by. */
+/** The phone's own MindWheel identity: a P-256 key in the Keystore, and the name and email it goes by. */
 interface PersonSigner {
     /** SubjectPublicKeyInfo DER, base64. */
     val publicKey: String
@@ -45,7 +45,7 @@ sealed interface GuestState {
     }
 }
 
-/** Who the owner is, as the Mindmill said when it let the phone in. */
+/** Who the owner is, as the MindWheel said when it let the phone in. */
 data class GuestWelcome(val ownerName: String, val ownerWords: String, val youAreOwner: Boolean, val via: String) {
     companion object {
         fun parse(o: JsonObject) = GuestWelcome(o.obj("owner").string("name") ?: "", o.obj("owner").string("words") ?: "",
@@ -54,22 +54,22 @@ data class GuestWelcome(val ownerName: String, val ownerWords: String, val youAr
 }
 
 /**
- * One connection to someone else's Mindmill, as a guest: it joins with the phone's key on every connection (no
+ * One connection to someone else's MindWheel, as a guest: it joins with the phone's key on every connection (no
  * token), keeps the factories shared with the phone, and reconnects while wanted.
  */
 class GuestConnection(
-    link: MindmillLink,
+    link: MindWheelLink,
     private val signer: () -> PersonSigner?,
     private val deviceName: String,
     private val scope: CoroutineScope,
-    private val onLinkChanged: (MindmillLink) -> Unit,
+    private val onLinkChanged: (MindWheelLink) -> Unit,
     private val ask: suspend (String) -> Boolean,
 ) {
     val rpc = RpcChannel()
     val actions = ActionRunner({ m, p -> rpc.call(m, p) }, ask)
 
     private val _link = MutableStateFlow(link)
-    val link: StateFlow<MindmillLink> = _link
+    val link: StateFlow<MindWheelLink> = _link
 
     private val _state = MutableStateFlow<GuestState>(GuestState.Idle)
     val state: StateFlow<GuestState> = _state
@@ -95,7 +95,7 @@ class GuestConnection(
         }
     }
 
-    fun update(l: MindmillLink) { _link.value = l }
+    fun update(l: MindWheelLink) { _link.value = l }
 
     fun connect() {
         wanted = true
@@ -137,7 +137,7 @@ class GuestConnection(
 
     private suspend fun joinOnce() {
         val me = signer() ?: run {
-            _state.value = GuestState.Failed("This phone has no Mindmill key yet.")
+            _state.value = GuestState.Failed("This phone has no MindWheel key yet.")
             return
         }
         val l = link.value
@@ -148,7 +148,7 @@ class GuestConnection(
         val challenge = rpc.call("join.challenge", EmptyJson, 8_000)
         if (challenge.bool("joining") == false) {
             wanted = false
-            _state.value = GuestState.Denied("${challenge.obj("owner").string("name") ?: l.name} doesn't take other people's Mindmills now.")
+            _state.value = GuestState.Denied("${challenge.obj("owner").string("name") ?: l.name} doesn't take other people's MindWheels now.")
             return
         }
         val nonce = challenge.string("nonce") ?: ""
@@ -191,7 +191,7 @@ class GuestConnection(
         }
     }
 
-    private suspend fun open(l: MindmillLink): Boolean {
+    private suspend fun open(l: MindWheelLink): Boolean {
         val tm = runCatching { PinnedTrustManager(l.fingerprint) }.getOrNull() ?: return false
         val client = OkHttpClient.Builder()
             .connectTimeout(3, TimeUnit.SECONDS)

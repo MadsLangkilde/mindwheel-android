@@ -100,7 +100,7 @@ fun VoiceScreen(nav: Nav) {
         if (granted[Manifest.permission.RECORD_AUDIO] == true) {
             scope.launch { app.voice.begin(app.currentScope, settings.keylessOnly) }
         } else {
-            app.problem("Mindmill needs the microphone to talk.")
+            app.problem("MindWheel needs the microphone to talk.")
         }
     }
 
@@ -156,7 +156,7 @@ fun VoiceScreen(nav: Nav) {
                             }
                             VoiceEngineLine(Modifier.padding(top = 6.dp))
                             Text(
-                                "Talk as you would to a colleague: it can do anything Mindmill on the Mac can. Start speaking while it " +
+                                "Talk as you would to a colleague: it can do anything MindWheel on the Mac can. Start speaking while it " +
                                     "answers to interrupt. It keeps going with the screen off.",
                                 style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(vertical = 8.dp),
                             )
@@ -378,7 +378,7 @@ fun VoiceApiSection(modifier: Modifier = Modifier) {
 
     if (providers?.supported == false) {
         Column(modifier.fillMaxWidth()) {
-            Text("Update Mindmill on the Mac to add and pick its voice API keys from here.", style = MaterialTheme.typography.bodySmall,
+            Text("Update MindWheel on the Mac to add and pick its voice API keys from here.", style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
             VoiceKeyTest(Modifier.padding(top = 6.dp))
         }
@@ -412,7 +412,7 @@ fun VoiceApiSection(modifier: Modifier = Modifier) {
             if (providers.later.isNotEmpty()) {
                 FoldToggle(if (showLater) "Fewer providers" else "More providers", showLater, { showLater = !showLater })
                 if (showLater) {
-                    Text("Listed for later: Mindmill can't talk through these yet.", style = MaterialTheme.typography.bodySmall,
+                    Text("Listed for later: MindWheel can't talk through these yet.", style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant)
                     providers.later.forEach { panel(it) }
                 }

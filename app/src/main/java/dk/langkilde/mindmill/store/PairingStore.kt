@@ -1,7 +1,7 @@
 package dk.langkilde.mindmill.store
 
 import dk.langkilde.mindmill.remote.HelloInfo
-import dk.langkilde.mindmill.remote.MindmillLink
+import dk.langkilde.mindmill.remote.MindWheelLink
 import dk.langkilde.mindmill.remote.TailnetComputer
 import dk.langkilde.mindmill.remote.bool
 import dk.langkilde.mindmill.remote.int
@@ -25,7 +25,7 @@ data class StoredPairing(
     val lastHost: String? = null,
     /** The phone's own current scope on this Mac; the Mac's current one is separate. */
     val scope: String? = null,
-    /** The port of the Mac's launcher, which starts Mindmill when asked, as the last `hello` said; null when it is off. */
+    /** The port of the Mac's launcher, which starts MindWheel when asked, as the last `hello` said; null when it is off. */
     val launcherPort: Int? = null,
 ) {
     fun toJson(): JsonObject = jsonOf(
@@ -133,13 +133,13 @@ data class AppSettings(
     val meetingAutoScreens: Boolean = false,
     /** Plan or Build, as last chosen at the top. */
     val mode: String = "plan",
-    /** Take the app's colours from the wallpaper (Android 12 and later) instead of Mindmill's own. */
+    /** Take the app's colours from the wallpaper (Android 12 and later) instead of MindWheel's own. */
     val wallpaperColours: Boolean = false,
     /** Picking a scope on the phone also makes it the Mac's current one (`project.select`). */
     val alsoSwitchMac: Boolean = false,
     /** A factory's board as one list to scroll down, instead of lanes side by side. */
     val factoryBoardList: Boolean = false,
-    /** The name and email other people's Mindmills see when the phone joins them. */
+    /** The name and email other people's MindWheels see when the phone joins them. */
     val personName: String = "",
     val personEmail: String = "",
     /** Where links in replies open: `ask`, `app` (the phone's viewer) or `browser`; see [dk.langkilde.mindmill.remote.OpenLinks]. */
@@ -224,15 +224,15 @@ class PairingStore(private val kv: KeyValueStore, private val cipher: BlobCipher
 
     fun saveSettings(s: AppSettings) = kv.put(ENTRY_SETTINGS, s.toJson().toString())
 
-    /** Other people's Mindmills the phone joined: where they are and the certificate to pin. Encrypted like the Macs. */
-    fun loadLinks(): List<MindmillLink> = kv.get(ENTRY_LINKS)?.let { sealed ->
-        cipher.decrypt(sealed)?.let { parseJsonObject(String(it, Charsets.UTF_8)) }.objects(FIELD_LINKS).mapNotNull(MindmillLink::fromJson)
+    /** Other people's MindWheels the phone joined: where they are and the certificate to pin. Encrypted like the Macs. */
+    fun loadLinks(): List<MindWheelLink> = kv.get(ENTRY_LINKS)?.let { sealed ->
+        cipher.decrypt(sealed)?.let { parseJsonObject(String(it, Charsets.UTF_8)) }.objects(FIELD_LINKS).mapNotNull(MindWheelLink::fromJson)
     }.orEmpty()
 
-    fun saveLinks(links: List<MindmillLink>) =
+    fun saveLinks(links: List<MindWheelLink>) =
         kv.put(ENTRY_LINKS, cipher.encrypt(jsonOf(FIELD_LINKS to links.map { it.toJson() }).toString().toByteArray(Charsets.UTF_8)))
 
-    /** The computers on the user's tailnet, as a Mac last listed them: where the phone looks for Mindmills itself. */
+    /** The computers on the user's tailnet, as a Mac last listed them: where the phone looks for MindWheels itself. */
     fun loadTailnet(): List<TailnetComputer> = kv.get(ENTRY_TAILNET)?.let { sealed ->
         cipher.decrypt(sealed)?.let { parseJsonObject(String(it, Charsets.UTF_8)) }.objects(FIELD_COMPUTERS).mapNotNull(TailnetComputer::fromJson)
     }.orEmpty()

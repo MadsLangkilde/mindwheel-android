@@ -53,8 +53,8 @@ fun AllActionsScreen(nav: Nav, area: String?) {
     RefreshList(state.refreshing, { retry() }) {
         item {
             Text(
-                if (area == null) "Everything Mindmill on the Mac can do. Pick one to fill in what it needs and run it."
-                else "What Mindmill can do here. Pick one to fill in what it needs and run it.",
+                if (area == null) "Everything MindWheel on the Mac can do. Pick one to fill in what it needs and run it."
+                else "What MindWheel can do here. Pick one to fill in what it needs and run it.",
                 style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(vertical = 4.dp),
             )
@@ -65,7 +65,7 @@ fun AllActionsScreen(nav: Nav, area: String?) {
                     if (query.isNotBlank()) "No action matches “$query”." else "The Mac offers no actions here yet.",
                     actionLabel = if (area != null) "Show all actions" else null,
                     onAction = { nav.replace(Screen.AllActions()) },
-                    detail = "Or ask Mindmill in your own words.",
+                    detail = "Or ask MindWheel in your own words.",
                 )
             }
         }

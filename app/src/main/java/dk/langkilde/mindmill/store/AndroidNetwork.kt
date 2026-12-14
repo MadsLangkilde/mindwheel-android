@@ -7,7 +7,7 @@ import android.os.Build
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
-import dk.langkilde.mindmill.remote.MindmillLink
+import dk.langkilde.mindmill.remote.MindWheelLink
 import dk.langkilde.mindmill.remote.NearbyBrowser
 import dk.langkilde.mindmill.remote.PersonSigner
 import java.net.Inet4Address
@@ -19,7 +19,7 @@ import java.security.spec.ECGenParameterSpec
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 
-/** The phone's Mindmill identity: a P-256 key made in the Android Keystore that never leaves it. */
+/** The phone's MindWheel identity: a P-256 key made in the Android Keystore that never leaves it. */
 class KeystoreSigner(override val name: String, override val email: String, private val alias: String = "mindmill.person") : PersonSigner {
     private val entry: KeyStore.PrivateKeyEntry by lazy {
         val ks = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
@@ -46,16 +46,16 @@ class KeystoreSigner(override val name: String, override val email: String, priv
     }
 }
 
-/** Mindmills announced on the local network as `_mindmill._tcp`, resolved for their address and TXT record. */
+/** MindWheels announced on the local network as `_mindmill._tcp`, resolved for their address and TXT record. */
 class NsdNearbyBrowser(context: Context) : NearbyBrowser {
     private val nsd = context.getSystemService(NsdManager::class.java)
-    private val found = ConcurrentHashMap<String, MindmillLink>()
-    /** Android 14+: one live callback per service, so a moved or changed Mindmill updates itself. */
+    private val found = ConcurrentHashMap<String, MindWheelLink>()
+    /** Android 14+: one live callback per service, so a moved or changed MindWheel updates itself. */
     private val watching = ConcurrentHashMap<String, NsdManager.ServiceInfoCallback>()
     private var listener: NsdManager.DiscoveryListener? = null
     private val executor = Executors.newSingleThreadExecutor()
 
-    override fun start(found: (List<MindmillLink>) -> Unit) {
+    override fun start(found: (List<MindWheelLink>) -> Unit) {
         val nsd = nsd ?: return
         fun publish() = found(this.found.values.toList())
         val l = object : NsdManager.DiscoveryListener {
@@ -78,14 +78,14 @@ class NsdNearbyBrowser(context: Context) : NearbyBrowser {
     }
 
     @Suppress("DEPRECATION")
-    private fun resolve(info: NsdServiceInfo, done: (MindmillLink) -> Unit) {
+    private fun resolve(info: NsdServiceInfo, done: (MindWheelLink) -> Unit) {
         val nsd = nsd ?: return
         fun use(r: NsdServiceInfo) {
             val txt = r.attributes.mapValues { (_, v) -> v?.let { String(it, Charsets.UTF_8) } ?: "" }
             val host = if (Build.VERSION.SDK_INT >= 34) {
                 r.hostAddresses.firstOrNull { it is Inet4Address }?.hostAddress ?: r.hostAddresses.firstOrNull()?.hostAddress
             } else r.host?.hostAddress
-            MindmillLink.nearby(info.serviceName, txt, host, r.port)?.let(done)
+            MindWheelLink.nearby(info.serviceName, txt, host, r.port)?.let(done)
         }
         if (Build.VERSION.SDK_INT >= 34) {
             if (watching.containsKey(info.serviceName)) return

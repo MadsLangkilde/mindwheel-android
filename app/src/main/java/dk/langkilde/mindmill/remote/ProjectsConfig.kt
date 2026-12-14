@@ -103,15 +103,15 @@ data class FolderListing(val path: String, val parent: String?, val folders: Lis
             jsonOf("url" to url.trim(), "parent" to parent, "name" to name.trim().ifEmpty { null },
                 "username" to username.trim().ifEmpty { null }, "token" to token.trim().ifEmpty { null })
 
-        /** Where to make an access token for [url]'s server, when it's one Mindmill knows. */
+        /** Where to make an access token for [url]'s server, when it's one MindWheel knows. */
         fun tokenPage(url: String): String? {
             val u = url.trim()
             val host = Regex("^[a-z]+://(?:[^@/]+@)?([^/:]+)", RegexOption.IGNORE_CASE).find(u)?.groupValues?.get(1)
                 ?: Regex("^[^@]+@([^:]+):").find(u)?.groupValues?.get(1) ?: return null
             val path = u.substringAfter(host).trimStart(':', '/').split('/').filter { it.isNotEmpty() }
             return when {
-                host.equals("github.com", true) -> "https://github.com/settings/tokens/new?scopes=repo&description=Mindmill"
-                host.equals("gitlab.com", true) -> "https://gitlab.com/-/user_settings/personal_access_tokens?name=Mindmill&scopes=read_repository,write_repository"
+                host.equals("github.com", true) -> "https://github.com/settings/tokens/new?scopes=repo&description=MindWheel"
+                host.equals("gitlab.com", true) -> "https://gitlab.com/-/user_settings/personal_access_tokens?name=MindWheel&scopes=read_repository,write_repository"
                 host.equals("dev.azure.com", true) -> path.firstOrNull()?.let { "https://dev.azure.com/$it/_usersSettings/tokens" }
                 host.equals("ssh.dev.azure.com", true) -> path.drop(1).firstOrNull()?.let { "https://dev.azure.com/$it/_usersSettings/tokens" }
                 host.endsWith(".visualstudio.com", true) -> "https://dev.azure.com/${host.substringBefore('.')}/_usersSettings/tokens"

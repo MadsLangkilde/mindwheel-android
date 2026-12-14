@@ -121,7 +121,7 @@ data class FixAsked(val session: String, val title: String, val continued: Boole
         }
 
         /** What the phone says when the Mac is too old for `test.fix`. */
-        const val UPDATE_MAC = "Mindmill on the Mac can't fix builds yet. Update it there."
+        const val UPDATE_MAC = "MindWheel on the Mac can't fix builds yet. Update it there."
     }
 }
 

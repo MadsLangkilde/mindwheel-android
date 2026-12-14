@@ -8,12 +8,12 @@ import java.net.InetSocketAddress
 import java.net.Socket
 import java.security.MessageDigest
 
-/** What asking the Mac's launcher to start Mindmill came to. */
+/** What asking the Mac's launcher to start MindWheel came to. */
 enum class LaunchResult {
-    /** Mindmill is starting on the Mac, in the background. */
+    /** MindWheel is starting on the Mac, in the background. */
     STARTED,
 
-    /** Mindmill was running already. */
+    /** MindWheel was running already. */
     RUNNING,
 
     /** The launcher said no: it doesn't know this phone any more, or it is turned off on the Mac. */
@@ -25,25 +25,25 @@ enum class LaunchResult {
     val ok: Boolean get() = this == STARTED || this == RUNNING
 }
 
-/** What to say in the layout when asking [mac]'s launcher didn't start Mindmill, or that it did. */
+/** What to say in the layout when asking [mac]'s launcher didn't start MindWheel, or that it did. */
 fun LaunchResult.message(mac: String): String = when (this) {
-    LaunchResult.STARTED -> "Starting Mindmill on $mac."
-    LaunchResult.RUNNING -> "Mindmill is running on $mac already."
-    LaunchResult.REFUSED -> "$mac said no: starting Mindmill from the phone is turned off there " +
+    LaunchResult.STARTED -> "Starting MindWheel on $mac."
+    LaunchResult.RUNNING -> "MindWheel is running on $mac already."
+    LaunchResult.REFUSED -> "$mac said no: starting MindWheel from the phone is turned off there " +
         "(Settings → General → In the Background), or it doesn't know this phone any more."
-    LaunchResult.NO_ANSWER -> "Nothing answered on $mac: starting Mindmill from the phone is off, $mac is asleep, " +
+    LaunchResult.NO_ANSWER -> "Nothing answered on $mac: starting MindWheel from the phone is off, $mac is asleep, " +
         "or it can't be reached from here."
 }
 
-/** What asking the Mac's launcher to restart Mindmill came to. */
+/** What asking the Mac's launcher to restart MindWheel came to. */
 enum class RestartResult {
-    /** The running Mindmill was stopped and started again. */
+    /** The running MindWheel was stopped and started again. */
     RESTARTED,
 
-    /** Mindmill wasn't running, so the launcher started it. */
+    /** MindWheel wasn't running, so the launcher started it. */
     STARTED,
 
-    /** The launcher only knows how to start Mindmill (version 1): it has to be restarted on the Mac. */
+    /** The launcher only knows how to start MindWheel (version 1): it has to be restarted on the Mac. */
     OLD_LAUNCHER,
 
     /** The launcher said no: it doesn't know this phone any more, or it is turned off on the Mac. */
@@ -55,16 +55,16 @@ enum class RestartResult {
     val ok: Boolean get() = this == RESTARTED || this == STARTED
 }
 
-/** What to say in the layout about asking [mac]'s launcher to restart Mindmill. */
+/** What to say in the layout about asking [mac]'s launcher to restart MindWheel. */
 fun RestartResult.message(mac: String): String = when (this) {
-    RestartResult.RESTARTED -> "Restarting Mindmill on $mac."
-    RestartResult.STARTED -> "Mindmill wasn't running on $mac, so it was started."
-    RestartResult.OLD_LAUNCHER -> "$mac can only start Mindmill from the phone, not restart it: update Mindmill there. " +
-        "Until then, quit Mindmill on $mac and open it again."
-    RestartResult.REFUSED -> "$mac said no: starting Mindmill from the phone is turned off there " +
-        "(Settings → General → In the Background), or it doesn't know this phone any more. Restart Mindmill on $mac."
-    RestartResult.NO_ANSWER -> "Nothing answered on $mac: starting Mindmill from the phone is off, $mac is asleep, " +
-        "or it can't be reached from here. Restart Mindmill on $mac."
+    RestartResult.RESTARTED -> "Restarting MindWheel on $mac."
+    RestartResult.STARTED -> "MindWheel wasn't running on $mac, so it was started."
+    RestartResult.OLD_LAUNCHER -> "$mac can only start MindWheel from the phone, not restart it: update MindWheel there. " +
+        "Until then, quit MindWheel on $mac and open it again."
+    RestartResult.REFUSED -> "$mac said no: starting MindWheel from the phone is turned off there " +
+        "(Settings → General → In the Background), or it doesn't know this phone any more. Restart MindWheel on $mac."
+    RestartResult.NO_ANSWER -> "Nothing answered on $mac: starting MindWheel from the phone is off, $mac is asleep, " +
+        "or it can't be reached from here. Restart MindWheel on $mac."
 }
 
 /** The proof the launcher wants: the token itself never goes over the plain connection. */
@@ -78,10 +78,10 @@ object LauncherProof {
 }
 
 /**
- * Asks the small launcher on a paired Mac to start or restart Mindmill (docs/remote-api.md, "Starting Mindmill from
+ * Asks the small launcher on a paired Mac to start or restart MindWheel (docs/remote-api.md, "Starting MindWheel from
  * the phone"): plain TCP to the Mac's hosts in order, one line each way. The first `OK` wins; a host that doesn't
  * answer, or answers something else, hands over to the next. A restart waits up to [restartTimeoutMs] for its answer:
- * the launcher stops Mindmill first, forcing it after 10 seconds.
+ * the launcher stops MindWheel first, forcing it after 10 seconds.
  */
 class MacLauncher(
     private val connectTimeoutMs: Int = 3_000,
@@ -101,7 +101,7 @@ class MacLauncher(
     }
 
     /**
-     * Restarts Mindmill on the Mac with `RESTART`, which only a version 2 launcher takes: an older one isn't asked
+     * Restarts MindWheel on the Mac with `RESTART`, which only a version 2 launcher takes: an older one isn't asked
      * anything ([RestartResult.OLD_LAUNCHER]).
      */
     suspend fun restart(hosts: List<String>, port: Int, token: String): RestartResult = withContext(Dispatchers.IO) {
@@ -120,7 +120,7 @@ class MacLauncher(
     }
 
     /**
-     * Whether the launcher greets on any of [hosts]: the Mac is awake and reachable, so when Mindmill doesn't answer,
+     * Whether the launcher greets on any of [hosts]: the Mac is awake and reachable, so when MindWheel doesn't answer,
      * it is closed there. Nothing is sent; the launcher drops the connection by itself.
      */
     suspend fun awake(hosts: List<String>, port: Int): Boolean = withContext(Dispatchers.IO) {
@@ -172,7 +172,7 @@ class MacLauncher(
         null
     }
 
-    /** The launcher's first line: its protocol [version] (1 starts Mindmill; 2 also restarts it) and a fresh [nonce]. */
+    /** The launcher's first line: its protocol [version] (1 starts MindWheel; 2 also restarts it) and a fresh [nonce]. */
     data class Greeting(val version: Int, val nonce: String)
 
     companion object {

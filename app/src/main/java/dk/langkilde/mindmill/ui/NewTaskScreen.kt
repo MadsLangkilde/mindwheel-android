@@ -117,7 +117,7 @@ fun NewTaskScreen(nav: Nav, factory: String? = null, factoryName: String? = null
             modifier = Modifier.padding(vertical = 8.dp),
         )
         if (!QuickWork.supported(hello)) {
-            NoticeBar("Update Mindmill on the Mac to make tasks from the phone.", Modifier.padding(vertical = 4.dp))
+            NoticeBar("Update MindWheel on the Mac to make tasks from the phone.", Modifier.padding(vertical = 4.dp))
         }
 
         if (scopes.isNotEmpty()) {

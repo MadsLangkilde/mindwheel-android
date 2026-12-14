@@ -19,5 +19,5 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "Mindmill"
+rootProject.name = "MindWheel"
 include(":app")

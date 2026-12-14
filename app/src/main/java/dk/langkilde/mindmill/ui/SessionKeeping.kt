@@ -20,7 +20,7 @@ fun IncognitoLine(keeping: String?) {
     if (keeping != "incognito") return
     Column(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f))) {
         Text(
-            "Incognito: not saved, nothing from it goes into the knowledge base, and it's gone when Mindmill closes on the Mac.",
+            "Incognito: not saved, nothing from it goes into the knowledge base, and it's gone when MindWheel closes on the Mac.",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),

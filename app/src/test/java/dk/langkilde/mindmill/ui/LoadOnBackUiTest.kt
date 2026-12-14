@@ -9,7 +9,7 @@ import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.test.core.app.ApplicationProvider
-import dk.langkilde.mindmill.MindmillApp
+import dk.langkilde.mindmill.MindWheelApp
 import dk.langkilde.mindmill.remote.ConnectionState
 import dk.langkilde.mindmill.remote.HelloInfo
 import dk.langkilde.mindmill.remote.objects
@@ -29,12 +29,12 @@ import java.util.concurrent.TimeUnit
 
 /** Going back to a screen shows what it loaded last at once, while it loads again; nothing blanks. */
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [35], application = MindmillApp::class)
+@Config(sdk = [35], application = MindWheelApp::class)
 class LoadOnBackUiTest {
     @get:Rule
     val rule = createAndroidComposeRule<ComponentActivity>()
 
-    private lateinit var app: MindmillApp
+    private lateinit var app: MindWheelApp
     private val asked = mutableListOf<String>()
     private var answered = 0
 
@@ -61,8 +61,8 @@ class LoadOnBackUiTest {
     private fun show(navigator: Navigator) {
         rule.setContent {
             ProvideApp(app) {
-                MindmillTheme {
-                    MindmillNavDisplay(navigator, false) { _, screen ->
+                MindWheelTheme {
+                    MindWheelNavDisplay(navigator, false) { _, screen ->
                         if (screen == Screen.Home) TwoLoads() else Text("screen " + screen.title())
                     }
                 }

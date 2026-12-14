@@ -85,7 +85,7 @@ import java.util.Locale
 private data class Stat(val label: String, val count: Int, val icon: ImageVector, val status: Status, val screen: Screen)
 
 /**
- * Plan's dashboard: a greeting with the day in a sentence, Ask Mindmill, quick actions, what needs you as tiles,
+ * Plan's dashboard: a greeting with the day in a sentence, Ask MindWheel, quick actions, what needs you as tiles,
  * today's meetings, then sessions that wait or work.
  */
 @Composable
@@ -144,7 +144,7 @@ fun HomeScreen(nav: Nav) {
                 ).filterNotNull(),
             )
         }
-        item(key = "nearby") { NearbyMindmills(nav) }
+        item(key = "nearby") { NearbyMindWheels(nav) }
         meetings.value?.let { m -> meetingsToday(m.data, nav) }
         if (waiting.isNotEmpty()) {
             item(key = "waiting-title") { SectionTitle("Sessions waiting for you") }
@@ -307,14 +307,14 @@ private fun Greeting(summary: String?, needsYou: Int) {
     }
 }
 
-/** Ask Mindmill: the brand's navy card with the windmill; white text on it reads at 7:1 or better. */
+/** Ask MindWheel: the brand's teal card with the mark; white text on it reads at 7:1 or better. */
 @Composable
 fun AskCard(nav: Nav) {
     val x = extras
     Surface(
         shape = MaterialTheme.shapes.large, color = Color.Transparent,
         modifier = Modifier.fillMaxWidth().padding(top = 16.dp)
-            .semantics(mergeDescendants = true) { role = Role.Button; contentDescription = "Ask Mindmill" },
+            .semantics(mergeDescendants = true) { role = Role.Button; contentDescription = "Ask MindWheel" },
         onClick = { nav.go(Screen.NewSession(Mode.PLAN.id)) },
     ) {
         Box(Modifier.background(x.brand)) {
@@ -322,7 +322,7 @@ fun AskCard(nav: Nav) {
                 Column(Modifier.weight(1f)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Icon(Icons.Default.AutoAwesome, contentDescription = null, tint = x.onBrand, modifier = Modifier.size(20.dp))
-                        Text("Ask Mindmill", style = MaterialTheme.typography.titleLarge, color = x.onBrand, modifier = Modifier.padding(start = 8.dp))
+                        Text("Ask MindWheel", style = MaterialTheme.typography.titleLarge, color = x.onBrand, modifier = Modifier.padding(start = 8.dp))
                     }
                     Text(
                         "Anything the Mac can do: start a meeting, find a decision, set up a factory. Type or dictate.",
@@ -333,7 +333,7 @@ fun AskCard(nav: Nav) {
                     }
                 }
                 Box(Modifier.padding(start = 12.dp).size(64.dp).background(Color.White.copy(alpha = 0.14f), CircleShape), contentAlignment = Alignment.Center) {
-                    BrandMark(Modifier.size(44.dp), mono = true, tint = x.onBrand)
+                    BrandMark(Modifier.size(44.dp), onBrand = true)
                 }
             }
         }

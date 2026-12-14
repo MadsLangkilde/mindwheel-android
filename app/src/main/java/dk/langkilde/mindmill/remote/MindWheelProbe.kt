@@ -17,11 +17,11 @@ import javax.net.ssl.SSLEngine
 import javax.net.ssl.X509ExtendedTrustManager
 
 /**
- * Finds a Mindmill by name or address, for networks Bonjour doesn't cross (Tailscale): it notes the certificate the
+ * Finds a MindWheel by name or address, for networks Bonjour doesn't cross (Tailscale): it notes the certificate the
  * machine shows, without trusting anything else, and asks `join.challenge` for its name and owner. Pairing or joining
  * afterwards pins that certificate, and needs the Mac's code or the owner's yes as before.
  */
-object MindmillProbe {
+object MindWheelProbe {
     /** `host`, `host:port` or `[v6]:port` as typed; null when it isn't an address at all. */
     fun parseTarget(text: String): Pair<String, Int>? {
         val t = text.trim().removePrefix("wss://").removePrefix("https://").trimEnd('/')
@@ -38,8 +38,8 @@ object MindmillProbe {
         return t to DEFAULT_PORT
     }
 
-    /** The Mindmill at [host], or null with why not. */
-    suspend fun ask(host: String, port: Int = DEFAULT_PORT): Result<MindmillLink> {
+    /** The MindWheel at [host], or null with why not. */
+    suspend fun ask(host: String, port: Int = DEFAULT_PORT): Result<MindWheelLink> {
         val seen = SeeingTrustManager()
         val client = OkHttpClient.Builder()
             .connectTimeout(4, TimeUnit.SECONDS)
@@ -62,7 +62,7 @@ object MindmillProbe {
             val ok = withTimeoutOrNull(6_000) { runCatching { opened.await() }.isSuccess } ?: false
             val fp = seen.fingerprint
             if (!ok || fp == null) {
-                return Result.failure(RemoteException(ErrorCodes.FAILED, "No Mindmill answered at $host. Check the name, that Mindmill runs there with Remote on, and that both are on Tailscale."))
+                return Result.failure(RemoteException(ErrorCodes.FAILED, "No MindWheel answered at $host. Check the name, that MindWheel runs there with Remote on, and that both are on Tailscale."))
             }
             rpc.sender = { text -> ws.send(text) }
             val challenge: JsonObject? = runCatching { rpc.call("join.challenge", EmptyJson, 6_000) }.getOrNull()
@@ -73,11 +73,11 @@ object MindmillProbe {
         }
     }
 
-    /** What a Mindmill asked directly said about itself; an older one without `join.challenge` is named by its host. */
-    fun linkFrom(fingerprint: String, challenge: JsonObject?, host: String, port: Int): MindmillLink {
+    /** What a MindWheel asked directly said about itself; an older one without `join.challenge` is named by its host. */
+    fun linkFrom(fingerprint: String, challenge: JsonObject?, host: String, port: Int): MindWheelLink {
         val fp = fingerprint.lowercase()
-        return MindmillLink(
-            MindmillLink.idOf(fp), challenge?.string("name")?.ifBlank { null } ?: host.substringBefore('.'),
+        return MindWheelLink(
+            MindWheelLink.idOf(fp), challenge?.string("name")?.ifBlank { null } ?: host.substringBefore('.'),
             challenge?.obj("owner")?.string("name").orEmpty(), null, listOf(host), port, fp,
             joining = when (challenge?.bool("joining")) { true -> "on"; false -> "off"; null -> null },
             pairing = challenge?.string("pairing"),
@@ -87,7 +87,7 @@ object MindmillProbe {
     const val DEFAULT_PORT = 7878
 }
 
-/** Accepts any certificate and remembers the first one's fingerprint: only for [MindmillProbe]. */
+/** Accepts any certificate and remembers the first one's fingerprint: only for [MindWheelProbe]. */
 private class SeeingTrustManager : X509ExtendedTrustManager() {
     @Volatile var fingerprint: String? = null
 

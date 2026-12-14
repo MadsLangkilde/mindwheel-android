@@ -31,7 +31,7 @@ data class PairingInvite(
                 port = port,
                 fingerprint = fp,
                 code = q["code"].orEmpty().filter { it.isDigit() },
-                name = q["name"]?.takeIf { it.isNotBlank() } ?: "Mindmill",
+                name = q["name"]?.takeIf { it.isNotBlank() } ?: "MindWheel",
                 version = q["v"]?.toIntOrNull() ?: 1,
             )
         }

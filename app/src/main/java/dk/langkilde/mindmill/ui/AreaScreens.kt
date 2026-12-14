@@ -28,7 +28,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import androidx.core.net.toUri
-import dk.langkilde.mindmill.MindmillApp
+import dk.langkilde.mindmill.MindWheelApp
 import dk.langkilde.mindmill.remote.ActionInfo
 import dk.langkilde.mindmill.remote.RemoteException
 import dk.langkilde.mindmill.remote.RemoteJson
@@ -46,11 +46,11 @@ import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 
 /** Runs the `kb` command on the Mac (`kb.run`): its output. */
-suspend fun MindmillApp.kb(vararg args: String, timeoutMs: Long = 90_000): String =
+suspend fun MindWheelApp.kb(vararg args: String, timeoutMs: Long = 90_000): String =
     call("kb.run", jsonOf("args" to args.toList()), timeoutMs).string("output").orEmpty()
 
 /** `kb … --json`, parsed. */
-suspend fun MindmillApp.kbJson(vararg args: String): JsonElement {
+suspend fun MindWheelApp.kbJson(vararg args: String): JsonElement {
     val out = kb(*args)
     return runCatching { RemoteJson.parseToJsonElement(out) }.getOrElse {
         throw RemoteException("failed", out.lines().firstOrNull { it.isNotBlank() } ?: "The Mac sent no data.")
@@ -58,13 +58,13 @@ suspend fun MindmillApp.kbJson(vararg args: String): JsonElement {
 }
 
 /** Whether the Mac offers [name] in `actions.list`. */
-suspend fun MindmillApp.hasAction(name: String): Boolean = runCatching { actionCatalog().first.any { it.name == name } }.getOrDefault(false)
+suspend fun MindWheelApp.hasAction(name: String): Boolean = runCatching { actionCatalog().first.any { it.name == name } }.getOrDefault(false)
 
 /**
- * The `data` of a read action, or what [fallback] gets when the Mac doesn't offer that action (an older Mindmill).
+ * The `data` of a read action, or what [fallback] gets when the Mac doesn't offer that action (an older MindWheel).
  * A failed action throws its sentence.
  */
-suspend fun MindmillApp.readAction(name: String, params: JsonObject = jsonOf(), fallback: (suspend () -> JsonElement?)? = null): JsonElement? {
+suspend fun MindWheelApp.readAction(name: String, params: JsonObject = jsonOf(), fallback: (suspend () -> JsonElement?)? = null): JsonElement? {
     if (fallback != null && !hasAction(name)) return fallback()
     val o = runAction(name, params)
     if (o.status == dk.langkilde.mindmill.remote.ActionOutcome.Status.FAILED) throw RemoteException("failed", o.speech)
@@ -124,7 +124,7 @@ fun KnowledgeScreen(nav: Nav) {
             item {
                 SectionTitle("Found for “$searched”")
                 LoadStatus(found, retry)
-                if (found.value?.isEmpty() == true) EmptyState("Nothing found.", detail = "Try other words, or ask Mindmill.")
+                if (found.value?.isEmpty() == true) EmptyState("Nothing found.", detail = "Try other words, or ask MindWheel.")
             }
             items(found.value.orEmpty(), key = { "f-" + it.id }) { e ->
                 ListRow(e.title, subtitle = listOf(sectionTitle(e.section), e.summary).filter { it.isNotBlank() }.joinToString(" · "),
@@ -227,7 +227,7 @@ fun PullRequestsScreen(nav: Nav) {
                         when {
                             starting == id -> "starting a review…"
                             session != null -> "review session started · tap to open"
-                            else -> "tap to review it with Mindmill"
+                            else -> "tap to review it with MindWheel"
                         },
                     ).joinToString(" · "),
                     onClick = {

@@ -11,7 +11,7 @@ sealed interface ReplyPreviews {
     /**
      * The Mac sent no `previews`, so the phone shows what the reply links to itself ([links], in its own viewer) and
      * names the [files] on the Mac it can't fetch. [macTooOld]: the reply has a ```previews block, so the Mac's
-     * Mindmill is too old to serve them.
+     * MindWheel is too old to serve them.
      */
     data class Links(val links: List<ReplyLink>, val files: List<MacFile>, val macTooOld: Boolean) : ReplyPreviews
 }
@@ -83,7 +83,7 @@ object ReplyParts {
      * What a reply shows of the things it asks the user to look at: the Mac's slideshow when the item carries
      * `previews` (whether or not the reply also has choices, and on older replies too); without it, the links the
      * reply has, for the phone's own viewer, and the files on the Mac it names, which a Mac with previews would serve
-     * (a ```previews block without `previews` says the Mac's Mindmill is older than the phone). Null for everything
+     * (a ```previews block without `previews` says the Mac's MindWheel is older than the phone). Null for everything
      * else.
      */
     fun previewsOf(item: ChatItem): ReplyPreviews? {
