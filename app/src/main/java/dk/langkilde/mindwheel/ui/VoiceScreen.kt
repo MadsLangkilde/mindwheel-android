@@ -243,8 +243,10 @@ private fun VoiceStatus(ui: VoiceUi, routedTo: String?, onEnd: () -> Unit, onTyp
             TextButton(onClick = onType) { Text("Type instead") }
             Box {
                 val stoppable = kind == PhaseDisplay.Kind.SPEAKING || kind == PhaseDisplay.Kind.THINKING
-                FadeSlot(stoppable) { on -> OutlinedButton(enabled = on, onClick = onStop) { Text("Stop") } }
-                FadeSlot(!stoppable && ui.paused) { on -> OutlinedButton(enabled = on, onClick = onResume) { Text("Resume") } }
+                // Both keep their place so the row doesn't jump; the one showing goes on top, where taps land.
+                val stop = @Composable { FadeSlot(stoppable) { on -> OutlinedButton(enabled = on, onClick = onStop) { Text("Stop") } } }
+                val resume = @Composable { FadeSlot(!stoppable && ui.paused) { on -> OutlinedButton(enabled = on, onClick = onResume) { Text("Resume") } } }
+                if (stoppable) { resume(); stop() } else { stop(); resume() }
             }
         }
     }
