@@ -42,6 +42,9 @@ data class HelloInfo(
     /** Live voice writes what is said into the session, so the chat shows it from there. */
     val writesLiveVoice: Boolean get() = "liveVoiceTranscript" in features
 
+    /** Sessions name the reply whose question waits on the user (`asking`), also one Claude went on after. */
+    val followsAsking: Boolean get() = "asking" in features
+
     companion object {
         fun parse(o: JsonObject) = HelloInfo(
             name = o.string("name") ?: "Mac",

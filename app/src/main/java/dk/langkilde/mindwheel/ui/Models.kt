@@ -132,6 +132,8 @@ data class SessionInfo(
     val background: SessionBackground? = null,
     /** It asked to have folders trusted in Claude Code, which `claude --bg` needs: answered with `session.trust`. */
     val trustAsk: TrustAsk? = null,
+    /** The index in its items of the reply whose question waits on the user (Macs with the `asking` feature). */
+    val asking: Int? = null,
 ) {
     /** "Limit · carries on 14:32", for a session a usage limit stopped. */
     fun limitText(now: Instant = Instant.now(), zone: ZoneId = ZoneId.systemDefault()): String? =
@@ -181,6 +183,7 @@ data class SessionInfo(
             offersArchive = o.bool("offersArchive") == true,
             background = SessionBackground.parse(o.obj("background")),
             trustAsk = TrustAsk.parse(o.obj("trustAsk")),
+            asking = o.int("asking")?.takeIf { it >= 0 },
         )
     }
 }

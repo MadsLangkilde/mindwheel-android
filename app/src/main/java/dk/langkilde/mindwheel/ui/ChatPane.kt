@@ -684,13 +684,16 @@ fun ChatPane(
     val locked = sendLock() != null
     val rows = remember(chat, version) { ChatRows.group(items) }
     val suggestions = remember(chat, version) { log.suggestions }
+    val follows = app.connection.hello?.followsAsking == true
+    val asking = remember(chat, version, follows) { log.asking(follows) }
     // The reply the session waits on the user for, with or without options to tap: it gets the cross that dismisses it.
-    val waiting = remember(chat, version, dismissedAt) {
-        val waits = session?.let { it.needsYou && !it.asksArchive && !it.questionLeftBehind } == true
-        if (waits) ReplyParts.waitingIndex(items, log.busy)?.takeIf { it != dismissedAt } else null
+    // A Mac that names it keeps it open while Claude goes on by itself, so it doesn't wait for needsYou then.
+    val waiting = remember(chat, version, dismissedAt, follows) {
+        val waits = session?.let { !it.asksArchive && (follows || it.needsYou && !it.questionLeftBehind) } == true
+        if (waits) ReplyParts.waitingIndex(items, log.busy, asking)?.takeIf { it != dismissedAt } else null
     }
-    val active = remember(chat, version, dismissedAt) {
-        ReplyParts.activeIndex(items, log.busy, session?.questionLeftBehind == true)?.takeIf { it != dismissedAt }
+    val active = remember(chat, version, dismissedAt, follows) {
+        ReplyParts.activeIndex(items, log.busy, session?.questionLeftBehind == true, asking)?.takeIf { it != dismissedAt }
     }
     val busy = remember(chat, version) { log.busy }
     val queued = remember(chat, version) { log.queued }

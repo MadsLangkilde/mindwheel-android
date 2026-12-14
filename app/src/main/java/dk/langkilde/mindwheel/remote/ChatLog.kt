@@ -224,6 +224,16 @@ class ChatLog {
         return false
     }
 
+    /**
+     * The reply whose question waits on the user as an index in [items], where the Mac names it (`asking`, an index in
+     * its own items) and the phone [follows] that.
+     */
+    fun asking(follows: Boolean): Asking {
+        if (!follows) return Asking.LAST
+        val reply = session.int("asking")?.let(confirmed::getOrNull) ?: return Asking(true)
+        return Asking(true, items.indexOfFirst { it === reply }.takeIf { it >= 0 })
+    }
+
     /** `session.changed` says how many there are: is a fetch needed? */
     fun isBehind(count: Int?): Boolean = count == null || count != confirmed.size
 

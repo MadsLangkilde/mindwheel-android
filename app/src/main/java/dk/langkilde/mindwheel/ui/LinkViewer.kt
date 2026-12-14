@@ -312,7 +312,11 @@ fun LinkViewerScreen(nav: Nav, session: String, reply: Int, start: Int) {
     }
     val options = remember(text) { ReplyLinks.choicesOf(text)?.options.orEmpty() }
     val trailing = remember(text) { ReplyParts.trailing(text) }
-    val answerable = remember(chat, version) { ReplyParts.activeIndex(items, chat.log.busy, chat.log.session?.let(SessionInfo::parse)?.questionLeftBehind == true) == at } && sendLock() == null
+    val follows = app.connection.hello?.followsAsking == true
+    val answerable = remember(chat, version, follows) {
+        val leftBehind = chat.log.session?.let(SessionInfo::parse)?.questionLeftBehind == true
+        ReplyParts.activeIndex(items, chat.log.busy, leftBehind, chat.log.asking(follows)) == at
+    } && sendLock() == null
     val choosable = if (answerable) trailing?.options.orEmpty() else emptyList()
     val scope = rememberCoroutineScope()
     var sending by remember { mutableStateOf(false) }

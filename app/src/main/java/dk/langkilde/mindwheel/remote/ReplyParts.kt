@@ -16,6 +16,18 @@ sealed interface ReplyPreviews {
     data class Links(val links: List<ReplyLink>, val files: List<MacFile>, val macTooOld: Boolean) : ReplyPreviews
 }
 
+/**
+ * Which reply's question waits on the user. A Mac with the `asking` feature names it ([follows]; [at] is its index in
+ * the items at hand, null when nothing waits). An older one doesn't ([LAST]): then it is the last reply.
+ */
+data class Asking(val follows: Boolean, val at: Int? = null) {
+    companion object {
+        val LAST = Asking(false)
+
+        fun of(follows: Boolean, at: Int?): Asking = if (follows) Asking(true, at) else LAST
+    }
+}
+
 /** A Claude reply cut into what the phone draws differently: Markdown text, and the options to answer with. */
 sealed interface ReplyPart {
     data class Text(val markdown: String) : ReplyPart
@@ -173,11 +185,6 @@ object ReplyParts {
         else -> picked.joinToString(", ") { it.label }
     }
 
-    /**
-     * Which message's options can be answered now: the last reply, when it is the last thing in the session (steps
-     * and app notes aside), ends with options, and the session isn't working. Older replies' options are history, and
-     * so are the last reply's when the Mac says the user has left that question behind ([leftBehind]).
-     */
     /** A reply as a dismissed question keeps it: its words, then its options as plain lines. */
     fun condensed(markdown: String): String = parse(markdown).joinToString("\n") { part ->
         when (part) {
@@ -187,8 +194,18 @@ object ReplyParts {
         }
     }.trim()
 
-    /** The last reply, when it is the last thing in the session (steps and app notes aside) and the session isn't working. */
-    fun waitingIndex(items: List<ChatItem>, busy: Boolean): Int? {
+    /**
+     * The reply the session waits on the user for, with or without options. A Mac that names it ([asking]) says which;
+     * it stays answerable while Claude goes on by itself, until someone writes to Claude. Before that, it is the last
+     * reply, when it is the last thing in the session (steps and app notes aside) and the session isn't working.
+     */
+    fun waitingIndex(items: List<ChatItem>, busy: Boolean, asking: Asking = Asking.LAST): Int? {
+        if (asking.follows) {
+            val at = asking.at ?: return null
+            val reply = items.getOrNull(at) ?: return null
+            if (reply.role != "assistant" || reply.pending) return null
+            return at.takeIf { items.drop(at + 1).none { it.role == "user" || it.role == "error" } }
+        }
         if (busy) return null
         val at = items.indexOfLast { it.role != "tool" && it.role != "status" }
         if (at < 0) return null
@@ -197,18 +214,24 @@ object ReplyParts {
     }
 
     /** The previews of the reply the session waits on the user for, when it has some. */
-    fun waitingPreviews(items: List<ChatItem>, busy: Boolean = false): ChatPreviews? =
-        waitingIndex(items, busy)?.let { items[it].previews }
+    fun waitingPreviews(items: List<ChatItem>, busy: Boolean = false, asking: Asking = Asking.LAST): ChatPreviews? =
+        waitingIndex(items, busy, asking)?.let { items[it].previews }
 
-    /** `session.get`'s `since` for the last [tail] of a session's [count] items: enough to find the reply it waits on. */
-    fun tailSince(count: Int, tail: Int = 12): Int = (count - tail).coerceAtLeast(0)
+    /**
+     * `session.get`'s `since` for the last [tail] of a session's [count] items: enough to find the reply it waits on,
+     * and back to [asking] when the Mac names an earlier one.
+     */
+    fun tailSince(count: Int, tail: Int = 12, asking: Int? = null): Int =
+        minOf((count - tail).coerceAtLeast(0), asking ?: Int.MAX_VALUE)
 
-    fun activeIndex(items: List<ChatItem>, busy: Boolean, leftBehind: Boolean = false): Int? {
-        if (busy || leftBehind) return null
-        val at = items.indexOfLast { it.role != "tool" && it.role != "status" }
-        if (at < 0) return null
-        val last = items[at]
-        if (last.role != "assistant" || last.pending) return null
-        return at.takeIf { trailing(last.text) != null }
+    /**
+     * Which message's options can be answered now: the reply the session waits on ([waitingIndex]), when it ends with
+     * options. Other replies' options are history, and so are its own when the Mac says the user has left that
+     * question behind ([leftBehind]).
+     */
+    fun activeIndex(items: List<ChatItem>, busy: Boolean, leftBehind: Boolean = false, asking: Asking = Asking.LAST): Int? {
+        if (leftBehind) return null
+        val at = waitingIndex(items, busy, asking) ?: return null
+        return at.takeIf { trailing(items[it].text) != null }
     }
 }

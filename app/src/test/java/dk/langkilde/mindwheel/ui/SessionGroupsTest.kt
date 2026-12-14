@@ -150,6 +150,12 @@ class SessionGroupsTest {
         assertTrue(SessionInfo.parse(parseJsonObject("""{"id":"c","state":"idle","needsYou":true}""")!!).needsYou)
     }
 
+    @Test fun aSessionNamesTheReplyItsQuestionWaitsOn() {
+        assertEquals(4, SessionInfo.parse(parseJsonObject("""{"id":"a","busy":true,"asking":4}""")!!).asking)
+        assertEquals(null, SessionInfo.parse(parseJsonObject("""{"id":"b"}""")!!).asking)
+        assertEquals(null, SessionInfo.parse(parseJsonObject("""{"id":"c","asking":-1}""")!!).asking)
+    }
+
     @Test fun linkedConversationsKnowWhereTheyLive() {
         val o = parseJsonObject("""{"id":"link:meeting:x","title":"Stand-up chat","space":"plan","role":"linked","kind":"meetings",
             "link":{"screen":"meeting","id":"billing/meetings/standup"}}""")!!

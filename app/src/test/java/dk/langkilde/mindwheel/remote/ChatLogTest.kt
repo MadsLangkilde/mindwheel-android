@@ -12,6 +12,31 @@ class ChatLogTest {
         "count" to count,
     )
 
+    @Test fun theAskingReplyIsFoundAmongThePhonesOwnNotes() {
+        val log = ChatLog()
+        log.apply(jsonOf(
+            "session" to jsonOf("id" to "s1", "busy" to true, "asking" to 1),
+            "items" to listOf(jsonOf("role" to "user", "text" to "go"), jsonOf("role" to "assistant", "text" to "Pick:\n```choices\nA\nB\n```"),
+                jsonOf("role" to "assistant", "text" to "A helper reported back.")),
+            "count" to 3,
+        ), 0)
+        assertEquals(Asking(true, 1), log.asking(follows = true))
+        assertEquals(Asking.LAST, log.asking(follows = false))
+        val withNote = ChatLog()
+        withNote.note("Live chat ended.")
+        withNote.apply(jsonOf(
+            "session" to jsonOf("id" to "s1", "asking" to 0),
+            "items" to listOf(jsonOf("role" to "assistant", "text" to "Pick:\n```choices\nA\nB\n```")),
+            "count" to 1,
+        ), 0)
+        assertEquals("status", withNote.items[0].role)
+        assertEquals(Asking(true, 1), withNote.asking(follows = true))
+        assertEquals(1, ReplyParts.activeIndex(withNote.items, withNote.busy, asking = withNote.asking(true)))
+        assertEquals(Asking(true, null), ChatLog().asking(follows = true))
+        log.apply(answer(3), 3)
+        assertEquals(Asking(true, null), log.asking(follows = true))
+    }
+
     @Test fun appendsWhatIsNew() {
         val log = ChatLog()
         assertFalse(log.apply(answer(2, "user" to "hi", "assistant" to "hello"), 0))

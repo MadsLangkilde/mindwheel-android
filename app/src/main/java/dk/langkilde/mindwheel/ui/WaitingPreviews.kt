@@ -11,6 +11,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import dk.langkilde.mindwheel.delivery.PreviewWebViewClient
+import dk.langkilde.mindwheel.remote.Asking
 import dk.langkilde.mindwheel.remote.ChatItem
 import dk.langkilde.mindwheel.remote.ChatPreviews
 import dk.langkilde.mindwheel.remote.ReplyParts
@@ -31,16 +32,18 @@ fun ReviewOptionsButton(previews: ChatPreviews, modifier: Modifier = Modifier, o
 }
 
 /**
- * The [ReviewOptionsButton] of the question session [s] waits on, read from the end of its transcript (`sessions.list`
- * doesn't carry previews); nothing when it has none.
+ * The [ReviewOptionsButton] of the question session [s] waits on, read from the end of its transcript, back to the
+ * reply it names as `asking` (`sessions.list` doesn't carry previews); nothing when it has none.
  */
 @Composable
 fun WaitingPreviewsButton(s: SessionInfo, nav: Nav, modifier: Modifier = Modifier) {
     if (!s.needsYou || s.asksArchive || s.state == "blocked" || s.questionLeftBehind || s.isLink) return
     val app = LocalApp.current
-    val (state, _) = rememberLoad(s.id, s.count, s.updated) {
-        val r = app.call("session.get", jsonOf("id" to s.id, "since" to ReplyParts.tailSince(s.count)))
-        ReplyParts.waitingPreviews(r.objects("items").map(ChatItem::parse))
+    val follows = app.connection.hello?.followsAsking == true
+    val (state, _) = rememberLoad(s.id, s.count, s.updated, follows) {
+        val since = ReplyParts.tailSince(s.count, asking = s.asking.takeIf { follows })
+        val r = app.call("session.get", jsonOf("id" to s.id, "since" to since))
+        ReplyParts.waitingPreviews(r.objects("items").map(ChatItem::parse), asking = Asking.of(follows, s.asking?.minus(since)))
     }
     val previews = state.value ?: return
     ReviewOptionsButton(previews, modifier) { nav.go(previewScreen(previews)) }

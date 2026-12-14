@@ -97,6 +97,53 @@ class ReplyPartsTest {
         assertNull(ReplyParts.activeIndex(listOf(reply, ChatItem("user", "B", pending = true)), busy = false))
     }
 
+    @Test fun aMacThatNamesTheAskingReplyGetsButtonsOnItEvenWhenClaudeWentOnAndWorks() {
+        val question = ChatItem("assistant", "Pick:\n```choices\nA\nB\n```")
+        val items = listOf(
+            ChatItem("user", "Plan it"), question, ChatItem("tool", "Agent\thelper"),
+            ChatItem("assistant", "The helper reported back; still looking."), ChatItem("tool", "Read\tx"),
+        )
+        val asking = Asking.of(follows = true, at = 1)
+        assertEquals(1, ReplyParts.activeIndex(items, busy = false, asking = asking))
+        assertEquals(1, ReplyParts.activeIndex(items, busy = true, asking = asking))
+        assertEquals(1, ReplyParts.waitingIndex(items, busy = true, asking = asking))
+        assertNull(ReplyParts.activeIndex(items, busy = true, leftBehind = true, asking = asking))
+        assertNull(ReplyParts.activeIndex(items + ChatItem("user", "A", pending = true), busy = true, asking = asking))
+        assertNull(ReplyParts.activeIndex(items + ChatItem("error", "stopped"), busy = false, asking = asking))
+        assertNull(ReplyParts.activeIndex(items, busy = false, asking = Asking.of(true, 3)))
+        assertEquals(3, ReplyParts.waitingIndex(items, busy = false, asking = Asking.of(true, 3)))
+        assertNull(ReplyParts.waitingIndex(items, busy = false, asking = Asking.of(true, 0)))
+        assertNull(ReplyParts.waitingIndex(items, busy = false, asking = Asking.of(true, 9)))
+    }
+
+    @Test fun aMacWithTheFeatureButNoAskingHasNothingToAnswer() {
+        val items = listOf(ChatItem("user", "hi"), ChatItem("assistant", "Pick:\n```choices\nA\nB\n```", previews = ChatPreviews("pv", listOf("A"))))
+        val none = Asking.of(follows = true, at = null)
+        assertNull(ReplyParts.activeIndex(items, busy = false, asking = none))
+        assertNull(ReplyParts.waitingIndex(items, busy = false, asking = none))
+        assertNull(ReplyParts.waitingPreviews(items, asking = none))
+    }
+
+    @Test fun anOlderMacKeepsTheLastReplyRule() {
+        val question = ChatItem("assistant", "Pick:\n```choices\nA\nB\n```")
+        val wentOn = listOf(question, ChatItem("assistant", "More, by itself."))
+        assertEquals(Asking.LAST, Asking.of(follows = false, at = 0))
+        assertNull(ReplyParts.activeIndex(wentOn, busy = false, asking = Asking.of(false, 0)))
+        assertEquals(0, ReplyParts.activeIndex(listOf(question), busy = false, asking = Asking.of(false, null)))
+        assertNull(ReplyParts.activeIndex(listOf(question), busy = true, asking = Asking.of(false, 0)))
+    }
+
+    @Test fun theTailReachesBackToTheAskingReplyAndItsPreviewsAreFound() {
+        assertEquals(18, ReplyParts.tailSince(30))
+        assertEquals(18, ReplyParts.tailSince(30, asking = 25))
+        assertEquals(4, ReplyParts.tailSince(30, asking = 4))
+        assertEquals(0, ReplyParts.tailSince(5, asking = 2))
+        val pv = ChatPreviews("pv", listOf("A", "B"))
+        val tail = listOf(ChatItem("assistant", "Which?\n```choices\nA\nB\n```", previews = pv), ChatItem("assistant", "Still working on it."))
+        assertEquals(pv, ReplyParts.waitingPreviews(tail, asking = Asking.of(true, 0)))
+        assertNull(ReplyParts.waitingPreviews(tail))
+    }
+
     @Test fun aReplyWithPreviewsShowsTheSlideshowWithOrWithoutChoices() {
         val pv = ChatPreviews("pv1", listOf("A", "B"))
         val choosing = ChatItem("assistant", "Which?\n```previews\nA | /a.png\nB | /b.png\n```\n```choices\nA\nB\n```", previews = pv)
