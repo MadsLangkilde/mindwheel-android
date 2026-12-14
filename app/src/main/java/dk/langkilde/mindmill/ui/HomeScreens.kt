@@ -273,8 +273,9 @@ private fun SessionLine(s: SessionInfo, status: Status, nav: Nav) {
         below = {
             Column {
                 StatusChip(if (status == Status.RUNNING) "Working" else if (s.asksArchive) "Asks to be archived" else SessionGroups.stateTitle(s.state), status)
-                if (status == Status.NEEDS_YOU) s.waitsFor?.let {
-                    Text(it, style = MaterialTheme.typography.bodySmall, maxLines = 2, modifier = Modifier.padding(top = 4.dp))
+                if (status == Status.NEEDS_YOU) {
+                    WaitingPreviewsButton(s, nav, Modifier.padding(top = 6.dp))
+                    s.waitsFor?.let { Text(it, style = MaterialTheme.typography.bodySmall, maxLines = 2, modifier = Modifier.padding(top = 4.dp)) }
                 }
             }
         },

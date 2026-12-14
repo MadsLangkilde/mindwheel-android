@@ -337,6 +337,7 @@ private fun SessionRowView(s: SessionInfo, indent: Int, nav: Nav, onOpen: () -> 
                                         }
                                     }
                                 }
+                                WaitingPreviewsButton(s, nav, Modifier.padding(top = 6.dp))
                                 s.waitsFor?.let { Text(it, style = MaterialTheme.typography.bodySmall, maxLines = 2, modifier = Modifier.padding(top = 4.dp)) }
                             }
                             if (s.offersArchive && !s.needsYou && !s.busy) {

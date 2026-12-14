@@ -67,14 +67,36 @@ data class FactoryBoard(
         val inUpNext get() = kind == "next" && (lane.isEmpty() || lane == UP_NEXT)
     }
 
-    /** Why a card needs the user: a factory question, a question its session ended with, or something it was refused. */
-    data class Waits(val kind: String, val text: String, val options: List<String>, val question: String?) {
+    /**
+     * Why a card needs the user: a factory question, a question its session ended with (with [previews] when it asks
+     * about things to look at), something it was refused, or its open pull request waiting for the user's review ([pr]).
+     */
+    data class Waits(
+        val kind: String,
+        val text: String,
+        val options: List<String>,
+        val question: String?,
+        val previews: ChatPreviews? = null,
+        val pr: ReviewPR? = null,
+    ) {
+        val isReview get() = kind == REVIEW
+
         val title: String get() = when (kind) {
             "question" -> "The factory asks you"
             "blocked" -> "It needs your OK"
+            REVIEW -> "It waits for your review"
             else -> "Its session asks you"
         }
+
+        /** What the board card says of it in a line. */
+        val line: String get() = when (kind) {
+            "blocked" -> title
+            REVIEW -> text.ifBlank { pr?.let { "Pull request #${it.number} waits for your review." } ?: title }
+            else -> "Asks: $text"
+        }
     }
+
+    data class ReviewPR(val number: Int, val url: String?, val title: String)
 
     /** Where a card's code is: in main, in a pull request, only on a branch, or nowhere yet. */
     data class Landing(
@@ -113,6 +135,7 @@ data class FactoryBoard(
     companion object {
         const val NEEDS_YOU = "needsYou"
         const val UP_NEXT = "upNext"
+        const val REVIEW = "review"
         val LANES = listOf(UP_NEXT, "working", NEEDS_YOU, "review", "done")
 
         fun parse(o: JsonObject): FactoryBoard {
@@ -148,7 +171,13 @@ data class FactoryBoard(
                 questions = o.int("questions") ?: 0, unassigned = o.bool("unassigned") == true, continues = o.bool("continues") == true,
                 started = o.double("started"),
                 waits = o.obj("waits")?.let { w ->
-                    Waits(w.string("kind") ?: "session", w.string("text").orEmpty(), w.strings("options"), w.string("question"))
+                    Waits(
+                        w.string("kind") ?: "session", w.string("text").orEmpty(), w.strings("options"), w.string("question"),
+                        previews = ChatPreviews.parse(w.obj("previews")),
+                        pr = w.obj("pr")?.let { p ->
+                            p.int("number")?.let { n -> ReviewPR(n, p.string("url")?.takeIf { it.isNotBlank() }, p.string("title").orEmpty()) }
+                        },
+                    )
                 },
                 landing = o.obj("landing")?.let(Landing::parse),
                 queued = o.bool("queued") == true,

@@ -104,4 +104,42 @@ class FactoryBoardTest {
         assertFalse(b.card(5)!!.inUpNext)
         assertFalse(board.card(7)!!.queued)
     }
+
+    private val reviewBoard = FactoryBoard.parse(parseJsonObject(
+        """{"factory": {"id": "f1"}, "lanes": [{"id": "needsYou", "cards": [
+             {"workItem": 31, "title": "Review me", "kind": "task", "lane": "needsYou", "active": false,
+              "waits": {"kind": "review", "text": "Pull request !42 waits for your review.", "options": ["Approve", "Ask for changes"],
+                        "pr": {"number": 42, "url": "https://github.com/o/r/pull/42", "title": "Add the chest"}}},
+             {"workItem": 32, "title": "Pick a look", "kind": "task", "lane": "needsYou", "session": "s32",
+              "waits": {"kind": "session", "text": "Which look?", "options": ["A", "B"],
+                        "previews": {"id": "d9", "titles": ["A", "B"]}}},
+             {"workItem": 33, "title": "No PR", "kind": "task", "lane": "needsYou", "waits": {"kind": "review", "text": "", "pr": {"url": ""}}}]},
+           {"id": "done", "cards": [{"workItem": 34, "title": "Landed", "kind": "task", "lane": "done", "active": false,
+              "outcome": "Merged into main", "now": "Merged into main"}]}]}""",
+    )!!)
+
+    @Test fun aReviewWaitCarriesItsPullRequest() {
+        val w = reviewBoard.card(31)!!.waits!!
+        assertTrue(w.isReview)
+        assertEquals("It waits for your review", w.title)
+        assertEquals("Pull request !42 waits for your review.", w.line)
+        assertEquals(FactoryBoard.ReviewPR(42, "https://github.com/o/r/pull/42", "Add the chest"), w.pr)
+        assertNull(w.previews)
+
+        val bare = reviewBoard.card(33)!!.waits!!
+        assertTrue(bare.isReview)
+        assertNull(bare.pr)
+        assertEquals("It waits for your review", bare.line)
+    }
+
+    @Test fun aSessionWaitCarriesThePreviewsOfItsQuestion() {
+        val w = reviewBoard.card(32)!!.waits!!
+        assertFalse(w.isReview)
+        assertEquals(ChatPreviews("d9", listOf("A", "B")), w.previews)
+        assertEquals("Asks: Which look?", w.line)
+        assertNull(board.card(7)!!.waits!!.previews)
+        assertEquals("Merged into main", reviewBoard.card(34)!!.outcome)
+        assertEquals("Merged into main", reviewBoard.card(34)!!.now)
+    }
 }
+

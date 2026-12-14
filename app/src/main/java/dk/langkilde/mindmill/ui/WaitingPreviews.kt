@@ -1,0 +1,47 @@
+package dk.langkilde.mindmill.ui
+
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Slideshow
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import dk.langkilde.mindmill.delivery.PreviewWebViewClient
+import dk.langkilde.mindmill.remote.ChatItem
+import dk.langkilde.mindmill.remote.ChatPreviews
+import dk.langkilde.mindmill.remote.ReplyParts
+import dk.langkilde.mindmill.remote.jsonOf
+import dk.langkilde.mindmill.remote.objects
+
+/** The Mac's slideshow of a question's options, in the preview web view. */
+fun previewScreen(p: ChatPreviews): Screen = Screen.Web("Options", PreviewWebViewClient.url(p.id), preview = true)
+
+/** "Review options" for a waiting question that carries previews, where the question shows outside its transcript. */
+@Composable
+fun ReviewOptionsButton(previews: ChatPreviews, modifier: Modifier = Modifier, onOpen: () -> Unit) {
+    val n = previews.titles.size
+    FilledTonalButton(onClick = onOpen, modifier = modifier) {
+        Icon(Icons.Default.Slideshow, contentDescription = null, modifier = Modifier.padding(end = 6.dp).size(18.dp))
+        Text(if (n > 1) "Review $n options" else "Review options")
+    }
+}
+
+/**
+ * The [ReviewOptionsButton] of the question session [s] waits on, read from the end of its transcript (`sessions.list`
+ * doesn't carry previews); nothing when it has none.
+ */
+@Composable
+fun WaitingPreviewsButton(s: SessionInfo, nav: Nav, modifier: Modifier = Modifier) {
+    if (!s.needsYou || s.asksArchive || s.state == "blocked" || s.questionLeftBehind || s.isLink) return
+    val app = LocalApp.current
+    val (state, _) = rememberLoad(s.id, s.count, s.updated) {
+        val r = app.call("session.get", jsonOf("id" to s.id, "since" to ReplyParts.tailSince(s.count)))
+        ReplyParts.waitingPreviews(r.objects("items").map(ChatItem::parse))
+    }
+    val previews = state.value ?: return
+    ReviewOptionsButton(previews, modifier) { nav.go(previewScreen(previews)) }
+}

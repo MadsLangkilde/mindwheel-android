@@ -107,7 +107,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
-import dk.langkilde.mindmill.delivery.PreviewWebViewClient
 import dk.langkilde.mindmill.remote.ChatItem
 import dk.langkilde.mindmill.remote.ChatPreviews
 import dk.langkilde.mindmill.remote.ChatRow
@@ -744,18 +743,14 @@ fun ChatPane(
                             item.role == "assistant" -> Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                 val showLinks: (Int) -> Unit = { start -> openScreen(Screen.LinkViewer(id, item.text.hashCode(), start)) }
                                 val answerable = row.index == active && !locked
+                                val p = remember(item) { ReplyParts.previewsOf(item) }
+                                if (p is ReplyPreviews.Slideshow) PreviewsCard(p.previews) { openScreen(previewScreen(p.previews)) }
                                 AssistantMessage(item.text, if (answerable) { t: String -> send(t) } else null,
                                     onDismiss = if (row.index == waiting && !locked) ({ dismissQuestion(row.index, null) }) else null, onLink = { url ->
                                     val at = ReplyLinks.of(item.text).links.indexOfFirst { it.url == url }
                                     if (at >= 0) openLink(url) { showLinks(at) } else openOutside(url)
                                 }, onCapture = { url -> openScreen(Screen.Capture(id, url)) })
-                                when (val p = remember(item) { ReplyParts.previewsOf(item) }) {
-                                    is ReplyPreviews.Slideshow -> PreviewsCard(p.previews) {
-                                        openScreen(Screen.Web("Options", PreviewWebViewClient.url(p.previews.id), preview = true))
-                                    }
-                                    is ReplyPreviews.Links -> LinkPreviewsCard(p.links, p.files) { i -> openLink(p.links[i].url) { showLinks(i) } }
-                                    null -> Unit
-                                }
+                                if (p is ReplyPreviews.Links) LinkPreviewsCard(p.links, p.files) { i -> openLink(p.links[i].url) { showLinks(i) } }
                             }
                             item.role == "status" -> QuietLine(item.text)
                             item.role == "limit" -> LimitLine(item.text)

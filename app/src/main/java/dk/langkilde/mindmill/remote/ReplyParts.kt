@@ -196,6 +196,13 @@ object ReplyParts {
         return at.takeIf { last.role == "assistant" && !last.pending }
     }
 
+    /** The previews of the reply the session waits on the user for, when it has some. */
+    fun waitingPreviews(items: List<ChatItem>, busy: Boolean = false): ChatPreviews? =
+        waitingIndex(items, busy)?.let { items[it].previews }
+
+    /** `session.get`'s `since` for the last [tail] of a session's [count] items: enough to find the reply it waits on. */
+    fun tailSince(count: Int, tail: Int = 12): Int = (count - tail).coerceAtLeast(0)
+
     fun activeIndex(items: List<ChatItem>, busy: Boolean, leftBehind: Boolean = false): Int? {
         if (busy || leftBehind) return null
         val at = items.indexOfLast { it.role != "tool" && it.role != "status" }

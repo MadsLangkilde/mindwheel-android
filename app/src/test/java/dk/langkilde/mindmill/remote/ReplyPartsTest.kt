@@ -152,4 +152,25 @@ class ReplyPartsTest {
         assertFalse(parts.any { it is ReplyPart.Text && it.markdown.contains("capture") })
         assertEquals(listOf<ReplyPart>(ReplyPart.Text("Nothing.")), ReplyParts.parse("Nothing.\n```capture\n\n```"))
     }
+
+    @Test fun previewsMadeFromLinkedFilesShowForTheWaitingReplyWithoutABlockInItsText() {
+        val linked = ChatPreviews("p1", listOf("a.png", "b.html"))
+        val asking = ChatItem("assistant", "Which one? [A](/abs/a.png) or /abs/b.html", previews = linked)
+        assertNull(ReplyParts.previewBlocks(asking.text))
+        assertEquals(ReplyPreviews.Slideshow(linked), ReplyParts.previewsOf(asking))
+
+        val items = listOf(ChatItem("user", "Show me"), asking, ChatItem("tool", "Read\tx.kt"), ChatItem("status", "Waiting."))
+        assertEquals(linked, ReplyParts.waitingPreviews(items))
+        assertNull(ReplyParts.waitingPreviews(items, busy = true))
+        assertNull(ReplyParts.waitingPreviews(items + ChatItem("user", "B")))
+        assertNull(ReplyParts.waitingPreviews(listOf(ChatItem("assistant", "Which one?"))))
+        assertNull(ReplyParts.waitingPreviews(emptyList()))
+    }
+
+    @Test fun theTailOfATranscriptStartsAFewItemsFromTheEnd() {
+        assertEquals(0, ReplyParts.tailSince(0))
+        assertEquals(0, ReplyParts.tailSince(5))
+        assertEquals(28, ReplyParts.tailSince(40))
+        assertEquals(37, ReplyParts.tailSince(40, tail = 3))
+    }
 }

@@ -47,6 +47,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -66,7 +67,9 @@ import androidx.compose.ui.unit.dp
 import androidx.core.net.toUri
 import dk.langkilde.mindmill.remote.ActionOutcome
 import dk.langkilde.mindmill.remote.BuildSource
+import dk.langkilde.mindmill.remote.ChatPreviews
 import dk.langkilde.mindmill.remote.FactoryBoard
+import dk.langkilde.mindmill.remote.FactoryReview
 import dk.langkilde.mindmill.remote.QuickWork
 import dk.langkilde.mindmill.remote.jsonOf
 import kotlinx.coroutines.delay
@@ -158,7 +161,8 @@ fun FactoryBoardScreen(nav: Nav, id: String) {
                     Choice("List", settings.factoryBoardList) { app.updateSettings { it.copy(factoryBoardList = true) } }
                 }
                 val open: (FactoryBoard.Card) -> Unit = { c -> nav.go(Screen.FactoryItem(board.id, c.workItem, c.title)) }
-                if (settings.factoryBoardList) BoardList(board, queue, open) else BoardLanes(board, open, queue)
+                val actions = CardActions(board.id, nav) { reload(false) }
+                if (settings.factoryBoardList) BoardList(board, queue, actions, open) else BoardLanes(board, open, queue, actions)
             }
         }
     }
@@ -207,6 +211,9 @@ internal class QueueActions(
     val toggle: (FactoryBoard.Card, Boolean) -> Unit,
 )
 
+/** What a card on the user's own board can do beyond opening: show a question's previews, answer a review. */
+internal class CardActions(val factory: String, val nav: Nav, val reload: () -> Unit)
+
 /** What testing the default branch gives: the answer to "what's in main?". */
 @Composable
 private fun MainCard(b: FactoryBoard) {
@@ -245,7 +252,7 @@ private fun HowItWorks(b: FactoryBoard) {
 
 /** The lanes side by side, like the Mac's board: slide sideways between lanes and down along each. */
 @Composable
-private fun BoardLanes(b: FactoryBoard, open: (FactoryBoard.Card) -> Unit, queue: QueueActions?) {
+private fun BoardLanes(b: FactoryBoard, open: (FactoryBoard.Card) -> Unit, queue: QueueActions?, actions: CardActions?) {
     Row(
         Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(vertical = 4.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -256,7 +263,7 @@ private fun BoardLanes(b: FactoryBoard, open: (FactoryBoard.Card) -> Unit, queue
                 color = MaterialTheme.colorScheme.surfaceContainerLow, shape = MaterialTheme.shapes.large,
                 modifier = Modifier.width(276.dp),
             ) {
-                Column(Modifier.padding(10.dp)) { LaneBody(lane, open, queue) }
+                Column(Modifier.padding(10.dp)) { LaneBody(lane, open, queue, actions) }
             }
         }
     }
@@ -264,14 +271,14 @@ private fun BoardLanes(b: FactoryBoard, open: (FactoryBoard.Card) -> Unit, queue
 
 /** The lanes one after another, to scroll only up and down. */
 @Composable
-internal fun BoardList(b: FactoryBoard, queue: QueueActions? = null, open: (FactoryBoard.Card) -> Unit) {
+internal fun BoardList(b: FactoryBoard, queue: QueueActions? = null, actions: CardActions? = null, open: (FactoryBoard.Card) -> Unit) {
     b.lanes.forEach { lane ->
-        Column(Modifier.fillMaxWidth().padding(top = 12.dp)) { LaneBody(lane, open, queue) }
+        Column(Modifier.fillMaxWidth().padding(top = 12.dp)) { LaneBody(lane, open, queue, actions) }
     }
 }
 
 @Composable
-private fun LaneBody(lane: FactoryBoard.Lane, open: (FactoryBoard.Card) -> Unit, queue: QueueActions?) {
+private fun LaneBody(lane: FactoryBoard.Lane, open: (FactoryBoard.Card) -> Unit, queue: QueueActions?, actions: CardActions?) {
     Row(verticalAlignment = Alignment.CenterVertically) {
         Icon(laneIcon(lane.id), contentDescription = null, tint = laneColor(lane.id), modifier = Modifier.size(18.dp))
         Text(lane.title, style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(start = 6.dp).semantics { heading() })
@@ -285,7 +292,9 @@ private fun LaneBody(lane: FactoryBoard.Lane, open: (FactoryBoard.Card) -> Unit,
         Text(lane.empty, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(vertical = 4.dp))
     }
-    lane.cards.forEach { c -> BoardCard(c, onClick = { open(c) }, queue = queue?.takeIf { c.inUpNext }) }
+    lane.cards.forEach { c ->
+        key(c.workItem) { BoardCard(c, onClick = { open(c) }, queue = queue?.takeIf { c.inUpNext }, actions = actions) }
+    }
     if (lane.more > 0) {
         Text("and ${lane.more} more", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(top = 4.dp))
@@ -293,8 +302,10 @@ private fun LaneBody(lane: FactoryBoard.Lane, open: (FactoryBoard.Card) -> Unit,
 }
 
 @Composable
-private fun BoardCard(c: FactoryBoard.Card, onClick: () -> Unit, queue: QueueActions? = null) {
-    val needs = c.waits != null
+private fun BoardCard(c: FactoryBoard.Card, onClick: () -> Unit, queue: QueueActions? = null, actions: CardActions? = null) {
+    val w = c.waits
+    val needs = w != null
+    val reviews = rememberFactoryReview()
     Surface(
         shape = RoundedCornerShape(12.dp),
         color = MaterialTheme.colorScheme.surface,
@@ -316,11 +327,17 @@ private fun BoardCard(c: FactoryBoard.Card, onClick: () -> Unit, queue: QueueAct
             }
             Text(c.title, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium, maxLines = 4,
                 modifier = Modifier.padding(top = 4.dp))
-            val line = c.waits?.let { w -> if (w.kind == "blocked") w.title else "Asks: ${w.text}" } ?: c.now
+            if (actions != null) w?.previews?.takeIf { w.kind == "session" }?.let { p ->
+                ReviewOptionsButton(p, Modifier.padding(top = 6.dp)) { actions.nav.go(previewScreen(p)) }
+            }
+            val line = w?.line ?: c.now
             if (!line.isNullOrBlank()) {
                 Text(line, style = MaterialTheme.typography.bodySmall, maxLines = 3,
                     color = if (needs) extras.needsYou.content else MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(top = 4.dp))
+            }
+            if (actions != null && w != null && w.isReview && reviews) {
+                ReviewActions(actions.factory, c, w, actions.nav, actions.reload, Modifier.padding(top = 6.dp))
             }
             val queued = queue?.queued?.invoke(c) ?: c.queued
             ChipFlow(Modifier.padding(top = 6.dp)) {
@@ -442,6 +459,7 @@ fun FactoryItemScreen(nav: Nav, factory: String, workItem: Int) {
     var busy by remember { mutableStateOf(false) }
     val lock = sendLock()
     val quickWork = rememberQuickWork()
+    val reviews = rememberFactoryReview()
     var queuedNow by remember { mutableStateOf<Boolean?>(null) }
     LaunchedEffect(board) { if (!busy) queuedNow = null }
 
@@ -488,7 +506,9 @@ fun FactoryItemScreen(nav: Nav, factory: String, workItem: Int) {
             if (w.kind == "question" && w.question != null) run("factory.answer", jsonOf("question" to w.question, "answer" to answer))
             else card.session?.let { send(it, answer) }
         }, onLetItDecide = w.question?.let { q -> { run("factory.question.skip", jsonOf("question" to q)) } },
-            onOpenSession = card.session?.let { s -> { nav.go(Screen.SessionChat(s, card.sessionTitle ?: card.title)) } }) }
+            onOpenSession = card.session?.let { s -> { nav.go(Screen.SessionChat(s, card.sessionTitle ?: card.title)) } },
+            onPreviews = { p -> nav.go(previewScreen(p)) },
+            review = if (reviews) ({ ReviewActions(factory, card, w, nav, { reload(false) }, Modifier.padding(top = 8.dp)) }) else null) }
 
         card.landing?.let { l ->
             SectionCard("Where the work is") {
@@ -565,6 +585,9 @@ private fun WaitsCard(
     onAnswer: (String) -> Unit,
     onLetItDecide: (() -> Unit)?,
     onOpenSession: (() -> Unit)?,
+    onPreviews: (ChatPreviews) -> Unit,
+    /** The review buttons, for a `review` wait on a Mac that takes `factory.review`; null shows its text only. */
+    review: (@Composable () -> Unit)?,
 ) {
     var answer by rememberSaveable(card.workItem, w.text) { mutableStateOf("") }
     Surface(
@@ -573,7 +596,15 @@ private fun WaitsCard(
     ) {
         Column(Modifier.padding(16.dp)) {
             Text("Needs you: ${w.title.lowercase()}", style = MaterialTheme.typography.titleSmall, modifier = Modifier.semantics { heading() })
-            Text(w.text, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = 6.dp))
+            w.previews?.takeIf { w.kind == "session" }?.let { p -> ReviewOptionsButton(p, Modifier.padding(top = 8.dp)) { onPreviews(p) } }
+            Text(if (w.isReview) w.line else w.text, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = 6.dp))
+            if (w.isReview) {
+                w.pr?.title?.takeIf { it.isNotBlank() }?.let {
+                    Text(it, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Medium, modifier = Modifier.padding(top = 4.dp))
+                }
+                review?.invoke()
+                return@Column
+            }
             if (w.kind == "blocked") {
                 onOpenSession?.let { Button(onClick = it, modifier = Modifier.padding(top = 8.dp)) { Text("Open the session") } }
                 return@Column
@@ -591,6 +622,79 @@ private fun WaitsCard(
                 Button(onClick = { onAnswer(answer.trim()); answer = "" }, enabled = !busy && lock == null && answer.isNotBlank()) { Text("Answer") }
                 onLetItDecide?.let { TextButton(onClick = it, enabled = !busy) { Text("Let it decide") } }
                 onOpenSession?.let { TextButton(onClick = it) { Text("Open session") } }
+            }
+        }
+    }
+}
+
+/** Whether the Mac answers factory reviews (`factory.review`). */
+@Composable
+private fun rememberFactoryReview(): Boolean {
+    val hello by LocalApp.current.connection.lastHello.collectAsState()
+    return FactoryReview.supported(hello)
+}
+
+/**
+ * Answers the factory's request to review [card]'s open pull request: approve and complete it, ask its session for
+ * changes (a line of text), have Claude review it (opening the review session), open it, or leave it to someone
+ * else. What was asked shows at once; the Mac's answer goes in the notice bar, then the board loads again.
+ */
+@Composable
+private fun ReviewActions(
+    factory: String,
+    card: FactoryBoard.Card,
+    w: FactoryBoard.Waits,
+    nav: Nav,
+    reload: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val app = LocalApp.current
+    val context = LocalContext.current
+    var pending by remember(factory, card.workItem) { mutableStateOf<FactoryReview.Decision?>(null) }
+    var asking by rememberSaveable(factory, card.workItem) { mutableStateOf(false) }
+    var note by rememberSaveable(factory, card.workItem) { mutableStateOf("") }
+    fun decide(d: FactoryReview.Decision) {
+        pending = d
+        val params = FactoryReview.params(factory, card.workItem, d, note)
+        app.scope.launch {
+            try {
+                val o = app.runAndReport("factory.review", params)
+                if (o?.ok == true) {
+                    if (o.speech.isNotBlank()) app.show(o.speech)
+                    if (d == FactoryReview.Decision.CHANGES) {
+                        note = ""
+                        asking = false
+                    }
+                    if (d == FactoryReview.Decision.CLAUDE) FactoryReview.reviewSession(o.data)?.let { s ->
+                        nav.go(Screen.SessionChat(s, w.pr?.let { "Review of #${it.number}" } ?: "Review of #${card.workItem}"))
+                    }
+                }
+            } finally {
+                pending = null
+                reload()
+            }
+        }
+    }
+    Column(modifier) {
+        pending?.let {
+            Loading(text = it.pending)
+            return@Column
+        }
+        ChipFlow {
+            Button(onClick = { decide(FactoryReview.Decision.APPROVE) }) { Text("Approve and complete") }
+            OutlinedButton(onClick = { asking = !asking }) { Text("Ask for changes") }
+            OutlinedButton(onClick = { decide(FactoryReview.Decision.CLAUDE) }) { Text("Review with Claude") }
+            w.pr?.url?.let { u ->
+                OutlinedButton(onClick = { runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, u.toUri())) } }) { Text("Open") }
+            }
+            TextButton(onClick = { decide(FactoryReview.Decision.OTHERS) }) { Text("Someone else reviews it") }
+        }
+        if (asking) {
+            OutlinedTextField(note, { note = it }, label = { Text("What should change?") },
+                modifier = Modifier.fillMaxWidth().padding(top = 6.dp), minLines = 2)
+            ChipFlow(Modifier.padding(top = 6.dp)) {
+                Button(onClick = { decide(FactoryReview.Decision.CHANGES) }, enabled = note.isNotBlank()) { Text("Send") }
+                TextButton(onClick = { asking = false }) { Text("Cancel") }
             }
         }
     }
