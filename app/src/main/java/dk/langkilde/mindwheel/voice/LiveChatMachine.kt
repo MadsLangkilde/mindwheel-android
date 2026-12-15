@@ -106,6 +106,7 @@ object SpokenText {
                 is ReplyPart.Text -> said += prose(part.markdown)
                 is ReplyPart.Choices -> said += options(part.options.map { it.label }, language)
                 is ReplyPart.Capture -> Unit
+                is ReplyPart.Meters -> said += part.meters.joinToString(". ") { "${it.label}: ${it.amount}" }
             }
         }
         val text = said.filter { it.isNotBlank() }.joinToString(" ").replace(Regex("\\s+"), " ").trim()

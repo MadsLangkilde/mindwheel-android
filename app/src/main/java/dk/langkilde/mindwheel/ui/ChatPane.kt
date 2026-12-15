@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.layout.padding
@@ -92,6 +93,7 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material3.AlertDialog
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.TextLinkStyles
@@ -114,7 +116,9 @@ import dk.langkilde.mindwheel.remote.ChatRows
 import dk.langkilde.mindwheel.remote.ChoiceOption
 import dk.langkilde.mindwheel.remote.ConnectionState
 import dk.langkilde.mindwheel.remote.PastedText
+import dk.langkilde.mindwheel.remote.Meter
 import dk.langkilde.mindwheel.remote.ReplyPart
+import dk.langkilde.mindwheel.remote.SlashCommand
 import dk.langkilde.mindwheel.remote.ReplyLinks
 import dk.langkilde.mindwheel.remote.RemoteException
 import dk.langkilde.mindwheel.remote.ReplyParts
@@ -232,8 +236,13 @@ private fun rememberSlashSkills(source: SlashSource?, wanted: Boolean): List<Ski
     val app = LocalApp.current
     val version by app.skillsVersion.collectAsState()
     var skills by remember(source) { mutableStateOf(emptyList<SkillInfo>()) }
+    // Read once when the box shows, so the first `/` lists them at once; again, fresh, when a `/` is typed.
     LaunchedEffect(source, version, wanted) {
-        if (source == null || !wanted) return@LaunchedEffect
+        if (source == null || (!wanted && skills.isNotEmpty())) return@LaunchedEffect
+        if (!wanted) {
+            skills = runCatching { app.skillsFor(source.session, source.scope) }.getOrDefault(skills)
+            return@LaunchedEffect
+        }
         skills = runCatching { app.skillsFor(source.session, source.scope) }.getOrDefault(skills)
         skills = runCatching { app.skillsFor(source.session, source.scope, fresh = true) }.getOrDefault(skills)
     }
@@ -396,7 +405,14 @@ private fun SlashList(skills: List<SkillInfo>, onPick: (SkillInfo) -> Unit) {
                         .heightIn(min = 48.dp).padding(horizontal = 12.dp, vertical = 8.dp),
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(s.command, style = MaterialTheme.typography.bodyMedium, fontFamily = FontFamily.Monospace, modifier = Modifier.weight(1f))
+                        val hint = s.argumentHint?.takeIf { it.length <= 40 }
+                        Text(
+                            buildAnnotatedString {
+                                withStyle(SpanStyle(color = cs.primary, fontWeight = FontWeight.Medium)) { append(s.command) }
+                                if (hint != null) withStyle(SpanStyle(color = cs.onSurfaceVariant)) { append(" $hint") }
+                            },
+                            style = MaterialTheme.typography.bodyMedium, fontFamily = FontFamily.Monospace, modifier = Modifier.weight(1f),
+                        )
                         Text(s.sourceLabel, style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant, modifier = Modifier.padding(start = 8.dp))
                     }
                     if (s.description.isNotBlank()) {
@@ -1129,7 +1145,7 @@ private fun UserMessage(item: ChatItem, onResend: (Long) -> Unit, onDiscard: (Lo
         ) {
             Column(Modifier.padding(start = 12.dp, end = 12.dp, top = 8.dp, bottom = if (item.failed) 2.dp else 8.dp)) {
                 SelectionContainer {
-                    Text(markdownish(item.body), style = MaterialTheme.typography.bodyMedium, color = if (waiting) cs.onSurfaceVariant else Color.Unspecified)
+                    Text(withCommand(item.body, cs.primary), style = MaterialTheme.typography.bodyMedium, color = if (waiting) cs.onSurfaceVariant else Color.Unspecified)
                 }
                 val status = when {
                     item.failed -> "Not sent"
@@ -1245,10 +1261,36 @@ private fun AssistantMessage(
                             is ReplyPart.Choices -> if (onChoose != null && part == trailing) ChoiceButtons(part, onChoose) else ChoiceList(part)
                             is ReplyPart.Capture -> if (onCapture != null) part.urls.forEach { CaptureButton(it) { onCapture(it) } }
                                 else Text(markdownish(part.urls.joinToString("\n"), onLink, linkColor), style = MaterialTheme.typography.bodyMedium)
+                            is ReplyPart.Meters -> MetersCard(part.meters)
                         }
                     }
                 }
                 if (onDismiss != null) DismissQuestionButton(true, onDismiss = onDismiss)
+            }
+        }
+    }
+}
+
+/** A ```meters block: each amount as a bar, with its label, the amount as written, and what it says beside it. */
+@Composable
+private fun MetersCard(meters: List<Meter>) {
+    val cs = MaterialTheme.colorScheme
+    Surface(color = cs.surfaceContainerHighest, shape = RoundedCornerShape(10.dp), modifier = Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            meters.forEach { m ->
+                val tint = if (m.fraction >= 0.9) Color(0xFFE8890C) else cs.primary
+                Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                    Row(verticalAlignment = Alignment.Top) {
+                        Text(markdownish(m.label), style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium), modifier = Modifier.weight(1f))
+                        Text(m.amount, style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold), color = tint, modifier = Modifier.padding(start = 8.dp))
+                    }
+                    LinearProgressIndicator(
+                        progress = { m.fraction.toFloat() }, color = tint, trackColor = cs.onSurface.copy(alpha = 0.12f),
+                        drawStopIndicator = {}, gapSize = 0.dp,
+                        modifier = Modifier.fillMaxWidth().height(6.dp),
+                    )
+                    m.detail?.let { Text(markdownish(it), style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant) }
+                }
             }
         }
     }
@@ -1414,6 +1456,17 @@ fun ChatBubble(role: String, text: String, pending: Boolean = false, label: Stri
  * Basic Markdown for chat: headings, **bold**, `code`, and bullets; the rest stays plain text. With [onLink], links
  * (Markdown links and images, `<…>` and bare http(s) URLs) show as their text in [linkColor] and call it when tapped.
  */
+/** The message as [markdownish] draws it, with a slash command it starts with marked as the skill or command it runs. */
+fun withCommand(text: String, tint: Color): AnnotatedString {
+    val (command, rest) = SlashCommand.leading(text) ?: return markdownish(text)
+    return buildAnnotatedString {
+        withStyle(SpanStyle(color = tint, fontWeight = FontWeight.SemiBold, fontFamily = FontFamily.Monospace, background = tint.copy(alpha = 0.14f))) {
+            append(command)
+        }
+        append(markdownish(rest))
+    }
+}
+
 fun markdownish(text: String, onLink: ((String) -> Unit)? = null, linkColor: Color = Color.Unspecified): AnnotatedString = buildAnnotatedString {
     val lines = text.lines()
     var inCode = false

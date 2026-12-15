@@ -40,6 +40,53 @@ sealed interface ReplyPart {
      * the session (`session.capture`).
      */
     data class Capture(val urls: List<String>) : ReplyPart
+
+    /** A ```meters block: amounts against a whole, drawn as bars (`Label | 42% | detail`, or `3/10`). */
+    data class Meters(val meters: List<Meter>) : ReplyPart
+}
+
+/** One bar of a ```meters block: [fraction] from 0 to 1, [amount] as written. The Mac's `Meter` in KBCore. */
+data class Meter(val label: String, val fraction: Double, val amount: String, val detail: String? = null) {
+    companion object {
+        /** `label | amount | detail`; the amount a percentage or `part/whole` (numbers may end in k, m or b). */
+        fun parse(line: String): Meter? {
+            val cells = line.split("|").map { it.trim() }
+            if (cells.size < 2 || cells[0].isEmpty()) return null
+            val f = fraction(cells[1]) ?: return null
+            val detail = cells.drop(2).joinToString(" | ").trim()
+            return Meter(cells[0], f, cells[1], detail.ifEmpty { null })
+        }
+
+        fun fraction(amount: String): Double? {
+            val t = amount.trim()
+            if (t.endsWith("%")) return t.dropLast(1).trim().toDoubleOrNull()?.let { (it / 100).coerceIn(0.0, 1.0) }
+            val parts = t.split("/").map { it.trim() }
+            if (parts.size != 2) return null
+            val a = number(parts[0]) ?: return null
+            val b = number(parts[1]) ?: return null
+            return if (b > 0) (a / b).coerceIn(0.0, 1.0) else null
+        }
+
+        private fun number(s: String): Double? {
+            var t = s.lowercase().replace(",", "")
+            val scale = when (t.lastOrNull()) { 'k' -> 1e3; 'm' -> 1e6; 'b' -> 1e9; else -> 1.0 }
+            if (scale != 1.0) t = t.dropLast(1)
+            return t.toDoubleOrNull()?.times(scale)
+        }
+    }
+}
+
+/** A message that starts with a slash command (`/usage`, `/mindwheel:calendar now`): the command and the rest. A path such as `/Users/me` is not one. */
+object SlashCommand {
+    fun leading(text: String): Pair<String, String>? {
+        if (!text.startsWith("/")) return null
+        val token = text.takeWhile { !it.isWhitespace() }
+        val name = token.drop(1)
+        val first = name.firstOrNull() ?: return null
+        if (!first.isLetterOrDigit()) return null
+        if (!name.all { it.isLetterOrDigit() || it in "-_:." } || name.endsWith(":") || name.endsWith(".")) return null
+        return token to text.drop(token.length)
+    }
 }
 
 /**
@@ -75,6 +122,12 @@ object ReplyParts {
                 if (options.isNotEmpty()) {
                     flush()
                     parts += ReplyPart.Choices(multi = kind == "choices" && "multi" in words, options = options, strategies = kind != "choices")
+                }
+            } else if (kind == "meters" || kind == "meter") {
+                val meters = body.mapNotNull(Meter::parse)
+                if (meters.isNotEmpty()) {
+                    flush()
+                    parts += ReplyPart.Meters(meters)
                 }
             } else if (kind == "capture") {
                 val urls = captureUrls(body)
@@ -191,6 +244,7 @@ object ReplyParts {
             is ReplyPart.Text -> part.markdown.trim()
             is ReplyPart.Choices -> part.options.joinToString("\n") { "• " + it.label }
             is ReplyPart.Capture -> part.urls.joinToString("\n")
+            is ReplyPart.Meters -> part.meters.joinToString("\n") { "${it.label}: ${it.amount}" }
         }
     }.trim()
 

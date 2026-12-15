@@ -84,4 +84,15 @@ class SkillsTest {
         assertEquals("The name can't have spaces.", McpServers.problem("my docs", "https://x"))
         assertEquals("The address starts with https://.", McpServers.problem("docs", "example.com"))
     }
+
+    @Test fun matchesFindWordsLettersInOrderAndDescriptions() {
+        val skills = listOf(
+            SkillInfo("code-review", "/code-review", "Review the diff", "command"),
+            SkillInfo("compact", "/compact", "Free up context", "command"),
+            SkillInfo("context", "/context", "Show context usage", "command"),
+        )
+        assertEquals(listOf("/code-review"), SlashSkills.matches(skills, "rev").map { it.command })
+        assertEquals(listOf("/compact"), SlashSkills.matches(skills, "cmpt").map { it.command })
+        assertEquals(listOf("/context"), SlashSkills.matches(skills, "usage").map { it.command })
+    }
 }

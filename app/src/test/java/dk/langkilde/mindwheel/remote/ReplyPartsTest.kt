@@ -220,4 +220,23 @@ class ReplyPartsTest {
         assertEquals(28, ReplyParts.tailSince(40))
         assertEquals(37, ReplyParts.tailSince(40, tail = 3))
     }
+
+    @Test fun metersBecomeBars() {
+        val parts = ReplyParts.parse("Your usage:\n\n```meters\nSession | 27% | resets 8pm\nWeek | 98%\nTokens | 32.5k / 1m\nNo amount | soon\n```\nDone.")
+        assertEquals(3, parts.size)
+        val meters = (parts[1] as ReplyPart.Meters).meters
+        assertEquals(listOf("Session", "Week", "Tokens"), meters.map { it.label })
+        assertEquals(0.27, meters[0].fraction, 1e-9)
+        assertEquals("resets 8pm", meters[0].detail)
+        assertNull(meters[1].detail)
+        assertEquals(0.0325, meters[2].fraction, 1e-9)
+        assertEquals(1.0, Meter.fraction("140%")!!, 1e-9)
+    }
+
+    @Test fun aLeadingCommandIsFoundButNotAPath() {
+        assertEquals("/usage" to "", SlashCommand.leading("/usage"))
+        assertEquals("/mindwheel:calendar" to " now", SlashCommand.leading("/mindwheel:calendar now"))
+        assertNull(SlashCommand.leading("/Users/me/file.txt is broken"))
+        assertNull(SlashCommand.leading("hello /usage"))
+    }
 }

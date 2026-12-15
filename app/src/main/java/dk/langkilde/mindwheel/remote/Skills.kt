@@ -14,6 +14,8 @@ data class SkillInfo(
     val location: String? = null,
     val scope: String? = null,
     val editable: Boolean = false,
+    /** What goes after the command (`[on|off]`), when it takes something. */
+    val argumentHint: String? = null,
 ) {
     /** The user's own skill: one they can open, change and delete. */
     val isOwn: Boolean get() = location == "user" || location == "project" || source == "user" || source == "project"
@@ -44,6 +46,7 @@ data class SkillInfo(
                 location = o.string("location")?.takeIf { it.isNotBlank() },
                 scope = o.string("scope")?.takeIf { it.isNotBlank() },
                 editable = o.bool("editable") == true,
+                argumentHint = o.string("argumentHint")?.takeIf { it.isNotBlank() },
             )
         }
 
@@ -62,7 +65,9 @@ object SlashSkills {
 
     /**
      * The skills matching [query]: exact matches first, then those that start with it (the command, or the part after
-     * `plugin:`), then those that contain it, each group shortest first. An empty query lists them all as given.
+     * `plugin:`), then those with a word that does (`rev` finds `code-review`), then those that contain it, then those
+     * with its letters in order (`cmpt` finds `compact`), then those whose description contains it; each group shortest
+     * first. An empty query lists them all as given. The Mac's `SkillCatalog.matches`.
      */
     fun matches(skills: List<SkillInfo>, query: String): List<SkillInfo> {
         val q = query.trim().lowercase().removePrefix("/")
@@ -75,8 +80,21 @@ object SlashSkills {
     private fun rank(s: SkillInfo, q: String): Int? = when {
         s.bare == q || s.tail == q -> 0
         s.bare.startsWith(q) || s.tail.startsWith(q) -> 1
-        q in s.bare -> 2
+        s.tail.split('-', '_', ':', '.').any { it.startsWith(q) } -> 2
+        q in s.bare -> 3
+        q.length >= 3 && inOrder(q, s.tail) -> 4
+        q.length >= 3 && q in s.description.lowercase() -> 5
         else -> null
+    }
+
+    private fun inOrder(q: String, text: String): Boolean {
+        var at = 0
+        for (c in q) {
+            val i = text.indexOf(c, at)
+            if (i < 0) return false
+            at = i + 1
+        }
+        return true
     }
 
     /** What picking [skill] puts in the message box. */
