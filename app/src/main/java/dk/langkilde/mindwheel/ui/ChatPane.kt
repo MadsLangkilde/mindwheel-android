@@ -119,6 +119,7 @@ import dk.langkilde.mindwheel.remote.ReplyLinks
 import dk.langkilde.mindwheel.remote.RemoteException
 import dk.langkilde.mindwheel.remote.ReplyParts
 import dk.langkilde.mindwheel.remote.ReplyPreviews
+import dk.langkilde.mindwheel.remote.RetryOffer
 import dk.langkilde.mindwheel.remote.SkillInfo
 import dk.langkilde.mindwheel.remote.SlashSkills
 import dk.langkilde.mindwheel.remote.ToolSteps
@@ -660,6 +661,24 @@ fun ChatPane(
         }
     }
 
+    var retriedAt by remember(id) { mutableStateOf<Int?>(null) }
+
+    fun retry() {
+        retriedAt = chat.version.value
+        scope.launch {
+            try {
+                app.call("session.retry", jsonOf("id" to id))
+                chat.fetch()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                retriedAt = null
+                if (e is RemoteException && e.isUnknownMethod) app.problem("Update MindWheel on the Mac to try again here.")
+                else app.notSent(e)
+            }
+        }
+    }
+
     fun resend(key: Long) {
         scope.launch {
             try {
@@ -696,6 +715,9 @@ fun ChatPane(
         ReplyParts.activeIndex(items, log.busy, session?.questionLeftBehind == true, asking)?.takeIf { it != dismissedAt }
     }
     val busy = remember(chat, version) { log.busy }
+    val retryOffer = remember(chat, version) {
+        RetryOffer.of(items, canRetry = session?.canRetry == true, connectionLost = session?.connectionLost == true, busy = busy)
+    }
     val queued = remember(chat, version) { log.queued }
     val voiceWritten = app.connection.hello?.writesLiveVoice == true ||
         remember(chat, version) { items.any { it.spoken || it.from?.kind == "voice" } }
@@ -730,6 +752,7 @@ fun ChatPane(
 
     Column(modifier.fillMaxSize()) {
         IncognitoLine(keeping)
+        session?.progress?.let { SessionProgressBar(it, working = busy, key = id) }
         LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = listState, verticalArrangement = Arrangement.spacedBy(8.dp)) {
             item(key = "head") { Column(Modifier.fillMaxWidth()) { header(session) } }
             if (!loaded) item(key = "loading") { SkeletonRows(3) }
@@ -741,6 +764,10 @@ fun ChatPane(
                         val item = row.item
                         when {
                             item.local -> PhoneNote(item.text)
+                            retryOffer != null && row.index == retryOffer.index -> Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                ChatBubble(item)
+                                RetryLine(retryOffer, retrying = retriedAt == version, onRetry = ::retry)
+                            }
                             item.from != null -> SenderMessage(item)
                             item.role == "assistant" && (item.dismissed || row.index == dismissedAt) -> DismissedQuestion(item.text)
                             item.role == "assistant" -> Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {

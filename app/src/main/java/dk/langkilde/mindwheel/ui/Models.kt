@@ -134,6 +134,12 @@ data class SessionInfo(
     val trustAsk: TrustAsk? = null,
     /** The index in its items of the reply whose question waits on the user (Macs with the `asking` feature). */
     val asking: Int? = null,
+    /** Where it is in its work (Macs with the `progress` feature). */
+    val progress: dk.langkilde.mindwheel.remote.SessionProgress? = null,
+    /** Its turn failed because Claude couldn't be reached; the Mac carries on by itself once it answers. */
+    val connectionLost: Boolean = false,
+    /** Its last error can be retried with `session.retry`. */
+    val canRetry: Boolean = false,
 ) {
     /** "Limit · carries on 14:32", for a session a usage limit stopped. */
     fun limitText(now: Instant = Instant.now(), zone: ZoneId = ZoneId.systemDefault()): String? =
@@ -184,6 +190,9 @@ data class SessionInfo(
             background = SessionBackground.parse(o.obj("background")),
             trustAsk = TrustAsk.parse(o.obj("trustAsk")),
             asking = o.int("asking")?.takeIf { it >= 0 },
+            progress = dk.langkilde.mindwheel.remote.SessionProgress.parse(o.obj("progress")),
+            connectionLost = o.bool("connectionLost") == true,
+            canRetry = o.bool("canRetry") == true,
         )
     }
 }
