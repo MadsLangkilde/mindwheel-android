@@ -6,6 +6,7 @@ import dk.langkilde.mindwheel.remote.TailnetComputer
 import dk.langkilde.mindwheel.remote.bool
 import dk.langkilde.mindwheel.remote.int
 import dk.langkilde.mindwheel.remote.jsonOf
+import dk.langkilde.mindwheel.remote.obj
 import dk.langkilde.mindwheel.remote.objects
 import dk.langkilde.mindwheel.remote.parseJsonObject
 import dk.langkilde.mindwheel.remote.string
@@ -151,6 +152,16 @@ data class AppSettings(
     val endOfTurnMs: Long = 2_500L,
     /** Home's cards in the user's order with whether each shows, as [dk.langkilde.mindwheel.ui.Dashboard] writes it; empty: the default. */
     val dashboard: String = "",
+    /** Each mode's three free tab slots, as [dk.langkilde.mindwheel.ui.TabChoice] writes them; empty: the defaults. */
+    val tabs: String = "",
+    /** Home layouts and tile strips per mode and Mac, as [dk.langkilde.mindwheel.ui.LayoutStore] keys them. */
+    val layouts: Map<String, String> = emptyMap(),
+    /** Skip "Which MindWheel?" at launch and connect to the last one, unless it can't be reached. */
+    val rememberMac: Boolean = false,
+    /** When each paired Mac was last connected to (milliseconds), by fingerprint. */
+    val macUsed: Map<String, String> = emptyMap(),
+    /** The instances each Mac had when last asked, by fingerprint, as [dk.langkilde.mindwheel.ui.KnownInstances] writes them. */
+    val macInstances: Map<String, String> = emptyMap(),
 ) {
     fun toJson(): JsonObject = jsonOf(
         FIELD_KEYLESS_ONLY to keylessOnly,
@@ -158,6 +169,8 @@ data class AppSettings(
         FIELD_WALLPAPER to wallpaperColours, FIELD_ALSO_SWITCH_MAC to alsoSwitchMac, FIELD_FACTORY_BOARD_LIST to factoryBoardList,
         FIELD_PERSON_NAME to personName, FIELD_PERSON_EMAIL to personEmail, FIELD_OPEN_LINKS to openLinks,
         FIELD_VOICE_LANGUAGE to voiceLanguage, FIELD_END_OF_TURN to endOfTurnMs, FIELD_DASHBOARD to dashboard,
+        FIELD_TABS to tabs, FIELD_LAYOUTS to layouts, FIELD_REMEMBER_MAC to rememberMac, FIELD_MAC_USED to macUsed,
+        FIELD_MAC_INSTANCES to macInstances,
     )
 
     companion object {
@@ -174,9 +187,14 @@ data class AppSettings(
         const val FIELD_VOICE_LANGUAGE = "voiceLanguage"
         const val FIELD_END_OF_TURN = "endOfTurnMs"
         const val FIELD_DASHBOARD = "dashboard"
+        const val FIELD_TABS = "tabs"
+        const val FIELD_LAYOUTS = "layouts"
+        const val FIELD_REMEMBER_MAC = "rememberMac"
+        const val FIELD_MAC_USED = "macUsed"
+        const val FIELD_MAC_INSTANCES = "macInstances"
         val FIELDS = setOf(FIELD_KEYLESS_ONLY, FIELD_ROUTE_HEADSET, FIELD_MEETING_SCREENS, FIELD_MODE, FIELD_WALLPAPER, FIELD_ALSO_SWITCH_MAC,
             FIELD_FACTORY_BOARD_LIST, FIELD_PERSON_NAME, FIELD_PERSON_EMAIL, FIELD_OPEN_LINKS, FIELD_VOICE_LANGUAGE, FIELD_END_OF_TURN,
-            FIELD_DASHBOARD)
+            FIELD_DASHBOARD, FIELD_TABS, FIELD_LAYOUTS, FIELD_REMEMBER_MAC, FIELD_MAC_USED, FIELD_MAC_INSTANCES)
 
         /** Before several Macs, the one scope lived here; it moves to the migrated Mac. */
         const val LEGACY_FIELD_SCOPE = "scope"
@@ -195,7 +213,15 @@ data class AppSettings(
             voiceLanguage = o.string(FIELD_VOICE_LANGUAGE) ?: "auto",
             endOfTurnMs = (o.long(FIELD_END_OF_TURN) ?: 2_500L).coerceIn(1_000L, 5_000L),
             dashboard = o.string(FIELD_DASHBOARD) ?: "",
+            tabs = o.string(FIELD_TABS) ?: "",
+            layouts = stringMap(o, FIELD_LAYOUTS),
+            rememberMac = o.bool(FIELD_REMEMBER_MAC) ?: false,
+            macUsed = stringMap(o, FIELD_MAC_USED),
+            macInstances = stringMap(o, FIELD_MAC_INSTANCES),
         )
+
+        private fun stringMap(o: JsonObject?, field: String): Map<String, String> =
+            o.obj(field)?.mapNotNull { (k, v) -> (v as? kotlinx.serialization.json.JsonPrimitive)?.content?.let { k to it } }?.toMap().orEmpty()
     }
 }
 

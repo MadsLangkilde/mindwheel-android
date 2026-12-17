@@ -61,7 +61,7 @@ class FactorySessionsTest {
         assertEquals(Screen.NewSession("build", factory = "bugs"), newSessionFrom(Screen.FactoryItem("bugs", 7, "Fix it"), Mode.PLAN))
         assertEquals(Screen.NewSession("plan"), newSessionFrom(Screen.FactoryEditor(null), Mode.PLAN))
         assertEquals(Screen.NewSession("build"), newSessionFrom(Screen.Factories, Mode.BUILD))
-        assertEquals(Screen.NewSession("plan"), newSessionFrom(Screen.Home, Mode.PLAN))
+        assertEquals(Screen.NewSession("plan"), newSessionFrom(Screen.Home(), Mode.PLAN))
     }
 
     @Test fun restoreSaysWhetherTheSessionIsBackOrGone() {

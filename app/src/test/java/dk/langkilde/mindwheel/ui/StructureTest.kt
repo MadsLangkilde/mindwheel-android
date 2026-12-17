@@ -97,7 +97,7 @@ class StructureTest {
 
     @Test fun sectionsMapToScreens() {
         fun go(id: String, mode: Mode = Mode.PLAN, title: String = id) = NavSection(id, title).screen(mode, listOf("decisions"))
-        assertEquals(Screen.Home, go("home"))
+        assertEquals(Screen.Home(), go("home"))
         assertEquals(Screen.Sessions("plan"), go("sessions"))
         assertEquals(Screen.Sessions("build"), go("sessions", Mode.BUILD))
         assertEquals(Screen.MyWork, go("overview", Mode.BUILD))

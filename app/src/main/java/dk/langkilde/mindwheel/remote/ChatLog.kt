@@ -6,7 +6,18 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+
+/** What a [ChatLog.snapshot] keeps besides the items. */
+private val SNAPSHOT_EXTRAS = setOf("denials", "suggestions", "fileGuess")
+
+/** Where a session's transcript is kept between visits (the response cache, on disk for the last few). */
+interface ChatSnapshots {
+    fun load(id: String): JsonObject?
+    fun save(id: String, snapshot: JsonObject)
+}
 
 /**
  * Who sent a message that is neither the user's nor Claude's (`from{name, kind}`): another session, the overview,
@@ -174,6 +185,9 @@ class ChatLog(private val clock: () -> Long = System::currentTimeMillis) {
     private data class Note(val text: String, val count: Int, val after: Long? = null)
 
     private var confirmed: List<ChatItem> = emptyList()
+    /** The Mac's items as it sent them, beside [confirmed], to keep a copy of the transcript ([snapshot]). */
+    private var raw: List<JsonObject> = emptyList()
+    private var lastExtras: JsonObject = EmptyJson
     private var pending: List<Pending> = emptyList()
     private var notes: List<Note> = emptyList()
     private var keys = 0L
@@ -247,9 +261,12 @@ class ChatLog(private val clock: () -> Long = System::currentTimeMillis) {
         suggestions = Suggestion.list(result)
         fileGuess = result.string("fileGuess")
         if (askedSince > 0 && total != null && total < askedSince) return true
-        val fresh = result.objects("items").map(ChatItem::parse)
+        val freshRaw = result.objects("items")
+        val fresh = freshRaw.map(ChatItem::parse)
         val kept = if (askedSince == 0) emptyList() else confirmed.take(askedSince)
         confirmed = kept + fresh
+        raw = (if (askedSince == 0) emptyList() else raw.take(askedSince)) + freshRaw
+        lastExtras = JsonObject(result.filterKeys { it in SNAPSHOT_EXTRAS })
         val left = pending.toMutableList()
         val size = total ?: (kept.size + fresh.size)
         fresh.forEachIndexed { k, item ->
@@ -276,6 +293,15 @@ class ChatLog(private val clock: () -> Long = System::currentTimeMillis) {
         val reply = session.int("asking")?.let(confirmed::getOrNull) ?: return Asking(true)
         return Asking(true, items.indexOfFirst { it === reply }.takeIf { it >= 0 })
     }
+
+    /**
+     * The transcript as the phone has it from the Mac, as one `session.get` answer: applied with `since` 0 it gives
+     * the same messages back, to show a session at once on coming back to it.
+     */
+    fun snapshot(): JsonObject = JsonObject(
+        lastExtras + mapOf("items" to JsonArray(raw), "count" to JsonPrimitive(raw.size)) +
+            (session?.let { mapOf("session" to it) } ?: emptyMap()),
+    )
 
     /** `session.changed` says how many there are: is a fetch needed? */
     fun isBehind(count: Int?): Boolean = count == null || count != confirmed.size
@@ -334,6 +360,8 @@ class ChatLog(private val clock: () -> Long = System::currentTimeMillis) {
 
     fun reset() {
         confirmed = emptyList()
+        raw = emptyList()
+        lastExtras = EmptyJson
         pending = emptyList()
         notes = emptyList()
         busy = false
@@ -354,8 +382,15 @@ class ChatLog(private val clock: () -> Long = System::currentTimeMillis) {
  * in all of them at once. Loads with `session.get` and `since`, sends with `session.send`; [version] moves on every
  * change, and listeners hear of it right away. Use it on the main thread.
  */
-class SessionChat(val id: String, private val call: suspend (String, JsonObject) -> JsonObject) {
+class SessionChat(
+    val id: String,
+    private val call: suspend (String, JsonObject) -> JsonObject,
+    private val snapshots: ChatSnapshots? = null,
+) {
     val log = ChatLog()
+
+    /** Where the user was in it when they left: the first visible row and its offset, and how many messages there were. */
+    var scroll: Triple<Int, Int, Int>? = null
     private val lock = Mutex()
     private val _version = MutableStateFlow(0)
     val version: StateFlow<Int> = _version
@@ -364,6 +399,13 @@ class SessionChat(val id: String, private val call: suspend (String, JsonObject)
 
     var loaded = false
         private set
+
+    init {
+        snapshots?.load(id)?.let { snap ->
+            log.apply(snap, 0)
+            loaded = true
+        }
+    }
     /** Why the last fetch failed, or null. */
     var problem: String? = null
         private set
@@ -393,6 +435,7 @@ class SessionChat(val id: String, private val call: suspend (String, JsonObject)
                 val r = call("session.get", jsonOf("id" to id, "since" to since))
                 if (log.apply(r, since)) log.apply(call("session.get", jsonOf("id" to id, "since" to 0)), 0)
                 problem = null
+                snapshots?.save(id, log.snapshot())
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -462,6 +505,9 @@ class SessionChat(val id: String, private val call: suspend (String, JsonObject)
  * after that, so a message that failed or a note from live chat is still there on coming back.
  */
 class SessionChats(private val call: suspend (String, JsonObject) -> JsonObject, private val keep: Int = 8) {
+    /** Where transcripts are kept between visits and launches, so a session opens with its messages at once. */
+    var snapshots: ChatSnapshots? = null
+
     private val open = mutableMapOf<String, SessionChat>()
     private val holders = mutableMapOf<String, Int>()
     private val recent = ArrayDeque<String>()
@@ -469,7 +515,7 @@ class SessionChats(private val call: suspend (String, JsonObject) -> JsonObject,
     fun acquire(id: String): SessionChat {
         holders[id] = (holders[id] ?: 0) + 1
         recent.remove(id)
-        return open.getOrPut(id) { SessionChat(id, call) }
+        return open.getOrPut(id) { SessionChat(id, call, snapshots) }
     }
 
     fun release(id: String) {

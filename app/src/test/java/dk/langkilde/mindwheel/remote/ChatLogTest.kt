@@ -238,4 +238,24 @@ class ChatLogTest {
         assertEquals(null, log.items[1].previews)
         assertEquals(null, log.items[2].previews)
     }
+
+    @Test fun aSessionOpensFromItsSnapshotAndAsksOnlyForWhatIsNew() = kotlinx.coroutines.runBlocking {
+        val store = HashMap<String, kotlinx.serialization.json.JsonObject>()
+        val snapshots = object : ChatSnapshots {
+            override fun load(id: String) = store[id]
+            override fun save(id: String, snapshot: kotlinx.serialization.json.JsonObject) { store[id] = snapshot }
+        }
+        val asked = mutableListOf<Int>()
+        val first = SessionChat("s1", { _, p -> asked += p.int("since") ?: -1; answer(2, "user" to "hi", "assistant" to "hello") }, snapshots)
+        assertFalse(first.loaded)
+        first.fetch()
+        assertEquals(listOf(0), asked)
+        val again = SessionChat("s1", { _, p -> asked += p.int("since") ?: -1; answer(3, "assistant" to "more") }, snapshots)
+        assertTrue(again.loaded)
+        assertEquals(listOf("hi", "hello"), again.log.items.map { it.text })
+        again.fetch()
+        assertEquals(listOf(0, 2), asked)
+        assertEquals(listOf("hi", "hello", "more"), again.log.items.map { it.text })
+        assertEquals(3, store.getValue("s1").int("count"))
+    }
 }

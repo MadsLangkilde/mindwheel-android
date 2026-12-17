@@ -702,7 +702,9 @@ private fun WaitsCard(
             return@NeedsYouCard
         }
         if (w.kind == "blocked") {
-            onOpenSession?.let { Button(onClick = it, modifier = Modifier.padding(top = 8.dp)) { Text("Open the session") } }
+            val session = card.session
+            if (session != null) AllowButtons(session, Modifier.padding(top = 8.dp)) { app.notNow[key] = fingerprint }
+            onOpenSession?.let { TextButton(onClick = it, modifier = Modifier.padding(top = 4.dp)) { Text("Open the session") } }
             return@NeedsYouCard
         }
         if (w.options.isNotEmpty()) {

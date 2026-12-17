@@ -18,22 +18,22 @@ class NavStateTest {
     @Test
     fun moreThenItemThenBackWalksBackToMoreThenStartThenExits() {
         var s = plan.selectTab(Screen.More).go(Screen.Facts(section = "inbox")).go(Screen.Entry("e1"))
-        assertEquals(listOf(Screen.Home, Screen.More, Screen.Facts(section = "inbox"), Screen.Entry("e1")), s.screens())
+        assertEquals(listOf(Screen.Home(), Screen.More, Screen.Facts(section = "inbox"), Screen.Entry("e1")), s.screens())
 
         s = s.back()!!
         assertEquals(Screen.Facts(section = "inbox"), s.top)
         s = s.back()!!
         assertEquals(Screen.More, s.top)
         s = s.back()!!
-        assertEquals(Screen.Home, s.top)
+        assertEquals(Screen.Home(), s.top)
         assertNull(s.back())
     }
 
     @Test
     fun openingFromHomePushesAndNeverReplacesTheRoot() {
         val s = plan.go(Screen.NewSession()).go(Screen.SessionChat("1", "A"))
-        assertEquals(listOf(Screen.Home, Screen.NewSession(), Screen.SessionChat("1", "A")), s.screens())
-        assertEquals(Screen.Home, s.tab.root)
+        assertEquals(listOf(Screen.Home(), Screen.NewSession(), Screen.SessionChat("1", "A")), s.screens())
+        assertEquals(Screen.Home(), s.tab.root)
         assertEquals(Screen.NewSession(), s.back()!!.top)
     }
 
@@ -55,47 +55,77 @@ class NavStateTest {
     @Test
     fun reselectingTheCurrentSectionPopsToItsRoot() {
         val s = plan.selectTab(Screen.More).go(Screen.Tags).go(Screen.Entry("x")).selectTab(Screen.More)
-        assertEquals(listOf(Screen.Home, Screen.More), s.screens())
+        assertEquals(listOf(Screen.Home(), Screen.More), s.screens())
         assertFalse(s.canGoUp)
     }
 
     @Test
     fun backFromAnotherSectionsRootGoesToTheStartSectionAsItWasLeft() {
         val s = plan.go(Screen.NewSession()).selectTab(Screen.Sessions("plan"))
-        assertEquals(listOf(Screen.Home, Screen.NewSession(), Screen.Sessions("plan")), s.screens())
+        assertEquals(listOf(Screen.Home(), Screen.NewSession(), Screen.Sessions("plan")), s.screens())
         val back = s.back()!!
         assertEquals(Screen.NewSession(), back.top)
-        assertEquals(Screen.Home, back.tab.root)
+        assertEquals(Screen.Home(), back.tab.root)
     }
 
     @Test
-    fun modeSwitchKeepsBothStacksAndBackUndoesItOnce() {
+    fun eachModeKeepsItsOwnTabsAndStacksAndBackNeverCrossesModes() {
         var s = plan.selectTab(Screen.More).go(Screen.Tags)
-            .switchMode(Mode.BUILD).selectTab(Screen.Factories)
+            .switchMode(Mode.BUILD).selectTab(Screen.Factories).go(Screen.FactoryBoard("f", "F"))
         assertEquals(Mode.BUILD, s.mode)
-        assertEquals(Screen.Factories, s.top)
+        assertEquals(Screen.FactoryBoard("f", "F"), s.top)
 
         s = s.switchMode(Mode.PLAN)
         assertEquals(Screen.Tags, s.top)
         s = s.switchMode(Mode.BUILD)
-        assertEquals(Screen.Factories, s.top)
+        assertEquals(Screen.FactoryBoard("f", "F"), s.top)
 
         s = s.back()!!
-        assertEquals(Screen.MyWork, s.top)
+        assertEquals(Screen.Factories, s.top)
         s = s.back()!!
-        assertEquals(Mode.PLAN, s.mode)
-        assertEquals(Screen.Tags, s.top)
-        s = s.back()!!.back()!!
-        assertEquals(Screen.Home, s.top)
+        assertEquals(Screen.Home("build"), s.top)
         assertNull(s.back())
+        assertEquals(Screen.Tags, s.switchMode(Mode.PLAN).top)
+    }
+
+    @Test
+    fun eachModeStartsOnItsOwnHome() {
+        assertEquals(Screen.Home("plan"), NavState.initial(Mode.PLAN).top)
+        assertEquals(Screen.Home("build"), NavState.initial(Mode.BUILD).top)
+        assertEquals(Screen.Home("build"), NavState.initial(Mode.PLAN).switchMode(Mode.BUILD).top)
+    }
+
+    @Test
+    fun tappingTheShownTabPopsToItsRootAndShowTabKeepsTheStack() {
+        val s = plan.selectTab(Screen.Knowledge).go(Screen.Facts(section = "ideas")).go(Screen.Entry("i"))
+            .selectTab(Screen.Meetings)
+        assertEquals(Screen.Entry("i"), s.showTab(Screen.Knowledge).top)
+        assertEquals(Screen.Knowledge, s.showTab(Screen.Knowledge).selectTab(Screen.Knowledge).top)
+    }
+
+    @Test
+    fun openingFromANotificationSwitchesModeAndTabThenOpensTheScreen() {
+        val s = plan.selectTab(Screen.Knowledge).go(Screen.Entry("x"))
+            .open(Mode.BUILD, Screen.Factories, Screen.FactoryBoard("f", "F"))
+        assertEquals(Mode.BUILD, s.mode)
+        assertEquals(Screen.Factories, s.tab.root)
+        assertEquals(Screen.FactoryBoard("f", "F"), s.top)
+        assertEquals(Screen.Entry("x"), s.switchMode(Mode.PLAN).top)
+        assertEquals(Screen.Voice, plan.open(Mode.PLAN, Screen.More, Screen.More).go(Screen.Voice).top)
+    }
+
+    @Test
+    fun aStateSavedBeforeEachModeHadItsHomeIsNotRestored() {
+        val old = plan.copy(build = ModeHistory(listOf(TabStack(listOf(NavEntryKey(2, Screen.MyWork))))))
+        assertNull(NavState.decode(old.encode()))
     }
 
     @Test
     fun replaceSwapsTheTopButNeverASectionRoot() {
         val created = plan.go(Screen.NewEntry("facts")).replace(Screen.Entry("new"))
-        assertEquals(listOf(Screen.Home, Screen.Entry("new")), created.screens())
+        assertEquals(listOf(Screen.Home(), Screen.Entry("new")), created.screens())
         val onRoot = plan.replace(Screen.Entry("x"))
-        assertEquals(listOf(Screen.Home, Screen.Entry("x")), onRoot.screens())
+        assertEquals(listOf(Screen.Home(), Screen.Entry("x")), onRoot.screens())
     }
 
     @Test
@@ -104,7 +134,7 @@ class NavStateTest {
         val listId = s.tab.top.id
         val opened = s.openFromList(listId, Screen.SessionChat("1", "A")).go(Screen.Entry("deeper"))
             .openFromList(listId, Screen.SessionChat("2", "B"))
-        assertEquals(listOf(Screen.Home, Screen.Sessions("plan"), Screen.SessionChat("2", "B")), opened.screens())
+        assertEquals(listOf(Screen.Home(), Screen.Sessions("plan"), Screen.SessionChat("2", "B")), opened.screens())
         assertEquals(Screen.Sessions("plan"), opened.back()!!.top)
     }
 
@@ -174,9 +204,8 @@ class NavStateTest {
         val s = plan.selectTab(Screen.Backlog).go(Screen.Entry("e1")).switchMode(Mode.BUILD).go(Screen.SessionChat("s", "S"))
         val r = s.restarted()
         assertEquals(Mode.BUILD, r.mode)
-        assertEquals(listOf(Screen.MyWork), r.screens())
-        assertEquals(listOf(Screen.Home), r.plan.history.map { it.screen })
-        assertNull(r.previousMode)
+        assertEquals(listOf(Screen.Home("build")), r.screens())
+        assertEquals(listOf(Screen.Home()), r.plan.history.map { it.screen })
         assertNull(r.back())
         assertTrue(r.go(Screen.Voice).tab.top.id >= s.nextId)
     }

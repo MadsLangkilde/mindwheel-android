@@ -26,20 +26,44 @@ The phone can be paired with several Macs and talks to one at a time. For each i
 fingerprint, device token and the phone's own scope there, encrypted with an Android Keystore key
 (`store/PairingStore.kt`; a phone paired before this moves its one Mac over by itself). It trusts only the certificate
 whose SHA-256 matches that Mac's pinned fingerprint; pairing the same Mac again replaces its entry. Pair another Mac
-from Connection → Pair another Mac or the Mac row in the drawer; the others stay. Switching (the Mac row's menu,
-once there are two, or Connection) disconnects, connects to the other Mac and starts every screen over, so nothing
+from Connection → Pair another Mac or "Which MindWheel?"; the others stay. Switching (the MindWheel chip, or
+Connection) disconnects, connects to the other Mac and starts every screen over, so nothing
 of the last Mac stays on screen; not while the phone records a meeting. Removing a Mac asks first. If a Mac removes
 the phone, the app goes back to pairing and offers the other Macs. The phone never asks for, receives or stores an
 API key.
+
+**Which MindWheel?** (`ui/MacChoice.kt`): with more than one place to connect to (two paired Macs, or one Mac with
+several instances) the app asks first, with a card per Mac (online dot, when it was last used, its instances), the
+last one used preselected. "Remember this choice" skips the question at start unless that Mac can't be reached. The
+chip beside Plan | Build on every tab root (the Mac's name, or just its icon when there's no room) opens the same
+choice as a sheet, as does "Choose another MindWheel" on the offline card. When to ask, the preselection and the
+fallback are plain Kotlin (`MacChoice`) with tests. Each Mac instance keeps its own cache and Home layouts.
 
 ## Connection
 
 `remote/ConnectionMachine.kt` decides what the phone shows (tested without a network): a quiet "Connecting to
 <Mac>…" on the first try, "Retrying in Ns" with Retry now after a failure (backoff 1, 2, 4, 8, 15, 30 s), and after
 four failed tries "Can't reach <Mac>" with the reason and what to check (same Wi-Fi or Tailscale, MindWheel open, Remote
-on). It starts over and tries at once when the network changes or the app comes to the front. Screens wait for the
-connection instead of failing; a request made while it can't reach the Mac waits a few seconds, then fails with a
-sentence and Retry.
+on). It starts over and tries at once when the network changes or the app comes to the front.
+
+Nothing reflows when the Mac goes away. After about 1.5 s away (`OverlayGate`, so a blip never shows) a translucent
+blurred scrim covers the app with a small card: "Reconnecting to <Mac>…" or what else is happening, a quiet pulse,
+Retry now (Start or Restart MindWheel when that helps), Choose another MindWheel when there are several, and "Your
+changes are kept". It takes taps but changes nothing underneath: scroll positions, edit mode (a tile being dragged
+is dropped where it is), text being typed and open sheets stay, and it fades away on reconnect. It is the one thing
+that floats over content. The pairing screen still shows when nothing is paired; the Connection tile and Settings
+say the state in words.
+
+**Cache** (`remote/ResponseCache.kt`): every read the app sends (`sessions.list`, `session.get` from the start,
+`tracker.items`, `action.run` of a `.list`/`.status`/`.get`… action, and so on) is kept by method and params, per Mac
+instance, so one Mac's data never shows for another. A screen draws what is cached at once (a spinner only when
+there is nothing), refreshes in the background and changes in place, with a thin line under the top bar while it
+does. Identical reads in flight are one request; a read within 5 s of the last answer isn't sent again unless the
+list is pulled; a slow old answer never overwrites a newer one. The Mac's events and every write mark what they
+touch as stale. Lists and the last 8 sessions are also kept on disk, encrypted with a Keystore key
+(`store/CacheFiles.kt`), never an incognito session. A session opens with what was there last time, at the place
+it was left (or at the bottom when there's more), and asks only for what is new (`since`). Back from a session
+keeps the list as it was.
 
 ## Permissions
 
@@ -54,67 +78,78 @@ sentence and Retry.
 
 ## Navigation
 
-Everything is reached from the **drawer**, opened with the menu button at the top left (on a wide window, 840 dp
-and more, it stays open beside the content). From the top:
+Plan and Build are two apps in one. A compact **Plan | Build** switch sits at the top of every tab's root; switching
+changes the bottom tabs, Home and the accent colour (Plan the brand teal, Build a warm amber, `ModeAccent` in
+`ui/Theme.kt`), with a light haptic tick and a quick cross-fade. Each mode keeps its own selected tab and each tab its
+own back stack, so switching back returns to exactly where you were; the app opens in the mode last used. When the
+other mode has something that waits for you, its segment carries the count.
 
-1. **Plan | Build**, a compact switch with an icon each; the other mode carries the badges of its rows together.
-2. The mode's places, as the Mac's sidebar has them (`app.structure`, in the user's order, under the Mac's
-   headings): Plan's Home, Today, Planning and Work rows; Build's Overview, Factories, Testing. A row shows a number
-   only as an orange badge (white, bold, 99+ at most), and only for things that wait for you and that its screen
-   lists when opened: Inbox (the Inbox screen's own entries, everything in it waits to be sorted), Build's Overview
-   (the overview session needs you), Factories (questions), and in the switch the sessions that need you (listed
-   first in the drawer, each marked). The Mac's other counts (today's plan, open items, due reminders, facts to
-   approve, sessions in all) are totals the screen doesn't pick out, so they show nothing; the Home tiles name them. Then **More** (Ask MindWheel, Voice, All actions, Strategies, Knowledge, Tags, People,
-   Projects, Connection, and every area of the Mac).
-3. **New session**, then the mode's sessions in the current project: every one that needs you first, then the most
-   recent; **All** opens the Sessions screen with search, Older and Archived.
-4. **Claude usage** (the brain's name): each limit window (5-hour, weekly…) with how full it is and when it resets,
-   as Claude Code last reported it (`usage.get`, kept fresh by `usage.changed`; parsed in `remote/Usage.kt`, tested).
-   A Mac older than it shows nothing here.
-5. **Project**: the project and scope picker (below), and the **Mac** with its connection state; its menu switches
-   Macs and leads to Connection.
+**Bottom tabs** (`NavigationBar`; a `NavigationRail` from 600 dp): Home, three places the user picks, and More.
 
-The top bar has one navigation button (`ui/NavButton.kt`): on a place's root (a drawer destination) it is the menu,
-which opens the drawer; deeper in it is a back arrow, one level up. Its three bars turn into the arrow on the way in
-and back on the way out, in the same place. On a wide window, where the drawer stays open, there is only the arrow,
-when there is somewhere to go up to. Then the screen's headline, a session's own menu
-(⋮) in a session, and **Ask MindWheel** (the sparkle) at the far right on every screen (on a factory's screen it
-starts a Build session about that factory). Connection problems and
-notices show under the top bar, in the layout. While a usage limit is reached, an amber banner with an hourglass
-says so there on every screen, with the Mac's words on when it resets, until `usage.changed` says it's lifted.
+- Plan by default: Home · Sessions · Knowledge · Meetings · More.
+- Build by default: Home · Sessions · Factories · Work · More.
 
-`ui/Navigation.kt` holds where the user is as a pure, tested model (`NavState`), drawn by Navigation 3
-(`ui/NavHost.kt`) and saved across rotation and process death. Each place picked in the drawer keeps its own
-stack; Plan and Build each keep theirs. Anything opened from a screen (More, Home cards, search, a notice, a
-notification) goes on top of the current place, never in place of it; a session or New session picked in the drawer
-takes the place of the session on screen. System back and the predictive back gesture close the drawer first, then:
+The free slots take the phone's own places (Sessions, Knowledge, Meetings, Voice in Plan; Sessions, Factories, Work,
+Test, Voice in Build) or any of the mode's `app.structure` sections that none of those holds (Settings → Customise…).
+A tab shows a number only as an orange badge, for things that wait for you and that its screen lists: sessions
+that need you, factory questions, Build's overview session, the Inbox, and facts to approve on Knowledge. Plain totals
+show nothing. **More** lists the mode's places that aren't tabs (in the Mac's order), then those that are everywhere
+(Ask MindWheel, Voice, Usage, Projects, Instances, Network, Other MindWheels, Skills and plugins, All actions, People,
+Tags, Private and shared), then Settings. The project picker is at the top of Home and More; the MindWheel chip in
+the top bar picks the Mac.
 
-1. pop the current place (detail, then the list, then the place it was opened from, such as More);
-2. from another place's root, go to the mode's start (Home in Plan, Overview in Build) as it was left;
-3. right after a Plan/Build switch, from the start, go back to the mode switched from, once;
-4. otherwise close the app.
+On a tab's root the top bar has the switch, the MindWheel chip, the tab's own action (Home: Edit; Sessions: +, a new session in the mode)
+and a mic that opens Ask MindWheel with live voice starting. Deeper in it has back, the screen's title and a session's
+menu. No floating buttons. Connection problems and notices show under the top bar, in the layout.
 
-Picking the place you're in takes it back to its root. On a wide window a list keeps its detail beside it; back
-closes the detail first. Search boxes clear before back leaves the screen; dialogs and menus close themselves.
-`DrawerModel` (in `ui/Drawer.kt`) picks the drawer's places and sessions and is unit tested.
+`ui/PhoneNav.kt` works out the tabs, More, badges, the Sessions tab's glance and where a notification lands, and
+`ui/Navigation.kt` holds where the user is (`NavState`), drawn by Navigation 3 (`ui/NavHost.kt`) and saved across
+rotation and process death; both are pure and unit tested. Back:
+
+1. pops the current tab (detail, then list, then the tab's root);
+2. from another tab's root, goes to the mode's Home as it was left;
+3. from Home's root, closes the app.
+
+Tapping the tab you're on takes it back to its root, and at the root scrolls its list to the top. A notification or
+link switches to its mode and tab first (More when no tab holds it), then opens the screen.
+
+**Home** is each mode's own dashboard of tiles: 2 columns on a phone, 4 on a wide window, packed first-fit in the
+user's order so there are never holes (`ui/DashboardLayout.kt`, `ui/TileGrid.kt`). Every tile comes in three sizes,
+each with a fixed shape (`TileMetrics`), so a tile never changes size with its data: **small** (1×1, square: its icon,
+one big number, a one-line label), **wide** (2×1, half a square high: title and number, up to 2 compact lines, "+N
+more") and **large** (2×2, square: title and number, up to 6 rows with a second line, inline actions such as a
+question's options, Dismiss, Allow and Always Allow, and See all). Rows only grow with large text. A tile that has
+never loaded shows a shimmer in its shape. Edit (or a long press on a tile) lets you drag tiles into place while the
+others reflow (the lifted tile grows a little and glows), cycle a tile's size small → wide → large, remove it (–) and
+add others from a sheet with a preview at the real size; Reset to default is in the sheet. Layouts are kept on the phone per mode and per Mac instance, with the mode's last layout as the
+fallback. The old Home card setting became tiles once. Factories and Work open with a strip of small tiles (one per
+factory; pull requests, your items, the latest build) you rearrange and hide the same way, in one row or two.
 
 ## Look
 
-The brand teal on warm cream, from the app icon, with a night dark theme in a soft teal tint; coral only marks what
-needs you, sea green what runs, green what's done, amber what is held up but not by you (a usage limit, code not in main yet) (`ui/Theme.kt`, contrast checked in `ThemeContrastTest`). Connection → Look switches to the
-wallpaper's colours on Android 12 and later.
+Dark first: near-black ink (#0B0F12) under a faint radial glow of the mode's accent; light is a cool paper (#F6F7F8).
+Plan is teal (#19A7B8 dark, #0B4F5C light), Build amber (#F59E0B dark, #B45309 light); coral marks only what needs
+you, sea green what runs, green what's done (`ui/Theme.kt`, contrast checked in `ThemeContrastTest`). Cards are
+frosted glass (`ui/Glass.kt`): a translucent fill, radius 22, a 1 px hairline that starts in the accent at the top
+left and fades out, no heavy shadows. Titles, tile numbers and the mode switch are in Space Grotesk (OFL, bundled in
+`res/font`, licence in `assets/licenses`); body text is the system's with tabular digits. The mode switch is a glass
+capsule whose indicator springs across with a glow; badges are small coral dots with a number. The tab bar is
+translucent with a hairline on top, the selected tab an accent pill with a filled icon, the others outlined. Rows
+are airy with inset hairline separators, status dots glow, chips are outlined glass. Long lists, Home and the chat
+fade out under the top and bottom edges once something is scrolled under them. Motion is a short spring, and snaps
+when the phone's animations are off. Connection → Look switches to the wallpaper's colours on Android 12 and later.
 
 ## Screens
 
-The **project** (in the drawer): the Mac's scopes by project (the project-wide scope first), the phone's own choice
+The **project** (the picker on Home and More): the Mac's scopes by project (the project-wide scope first), the phone's own choice
 kept per Mac and independent of the Mac's unless **Switch the Mac too** is ticked (or "Make … current on the Mac");
 Manage projects… opens Projects.
 
-- **New session** (Ask MindWheel, the drawer's New session, Home's quick action): what it can do and things to try.
+- **New session** (Ask MindWheel, the Sessions tab's +, the mic in the top bar): what it can do and things to try.
   Nothing is made until you write or say something; then `session.new` starts a session in the mode's space and the
   phone's project with it as the first message (in Plan an assistant session, which can do anything MindWheel can),
   and the session opens in place of this screen; every list of sessions loads again at once, so it shows there.
-  Started while a factory's screen is open (the sparkle, the drawer's New session, or the board's ⋮ → New session
+  Started while a factory's screen is open (New session there, or the board's ⋮ → New session
   about it), it is a Build session about that factory (`factory`, in the factory's scope). **Incognito**, switched on
   before writing anything, starts it incognito (`incognito: true`): not saved, nothing from it goes into the
   knowledge base, and it's gone when MindWheel closes on the Mac. Sessions are saved by themselves, where they
@@ -149,7 +184,9 @@ Manage projects… opens Projects.
   (`ReplyParts.previewsOf`, tested). A session that put a question to the overview session (`asks{question, options}`) shows it in a card
   above the message box: an option's button, or anything typed, answers it (`session.send`); the card goes once the
   Mac no longer lists the question. When Claude was refused a tool, a card says
-  what and offers **Allow for this session** (`session.allow`). The session's ⋮ menu archives it or shows it on the
+  what and offers **Allow for this session** (`session.allow`) and **Always Allow** (`session.allow_always`, for every
+  session from now on; hidden when the Mac doesn't know it). Home's Needs you tile and a factory's Needs you card
+  offer both too. The session's ⋮ menu archives it or shows it on the
   Mac; in Build it also has **Test**: one "Deliver …" per target of the session's project (`test.status`, then
   `test.deliver` with the session), or what a target still needs and the Test screen. The build installs by itself
   when it's ready. Where a usage limit stopped it shows once, as an amber line with an hourglass. Its header says
@@ -201,7 +238,7 @@ Manage projects… opens Projects.
   - **Follow-ups**: on you, waiting on others, or all; done, drop, note, and new ones.
   - **Meetings**: start one on the Mac (from the calendar or now) and follow it live: notes, transcription, stop,
     file. Or record on the phone. Notes and summaries by day.
-  - **Meeting notes** (at the top of Meetings, and after Meetings in the drawer): every meeting's summary and the
+  - **Meeting notes** (at the top of Meetings): every meeting's summary and the
     notes taken during it, newest first by day (`meetings.notes`). Chips filter by kind (All, Stand-up, Refinement…
     and Other), **Dates** folds out a month calendar (a tap picks a day, a tap on another makes the range,
     the next starts again), and search and **Every project** narrow it further. A note shows its summary and notes as
@@ -237,7 +274,9 @@ Manage projects… opens Projects.
     with the locations each works on, the scopes it also shows, the ones it reads knowledge from, and which is
     project-wide. Removing a scope deletes it on save (its entries move to the project-wide one), after asking; the
     Mac's own objections show as it words them. Parsing and checks are in `remote/ProjectsConfig.kt`.
-  - **Connection**: your Macs (connected, switch, remove, pair another), voice options, wallpaper colours.
+  - **Connection**: your Macs (connected, switch, remove, pair another), voice options, wallpaper colours, and
+    **Always allowed** (`tools.always_allowed`): what Claude may run in every session, in plain words ("git
+    commands" for `Bash(git:*)`, other tools by name, `ToolPattern`), each with Remove (`set` with the rest).
 
 Lists pull to refresh, load with placeholders, say what to do when empty, and offer Retry when a request fails.
 Finished actions say so at the bottom of the screen (in the layout, not over it); deleting asks first. If the Mac's

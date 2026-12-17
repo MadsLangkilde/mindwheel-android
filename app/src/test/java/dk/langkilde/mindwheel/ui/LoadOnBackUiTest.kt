@@ -63,7 +63,7 @@ class LoadOnBackUiTest {
             ProvideApp(app) {
                 MindWheelTheme {
                     MindWheelNavDisplay(navigator, false) { _, screen ->
-                        if (screen == Screen.Home) TwoLoads() else Text("screen " + screen.title())
+                        if (screen is Screen.Home) TwoLoads() else Text("screen " + screen.title())
                     }
                 }
             }

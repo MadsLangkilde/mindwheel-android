@@ -966,9 +966,17 @@ fun ConnectionScreen(nav: Nav) {
                     }
                 }
             }
-            SectionCard("Home") {
-                Text("Which cards Home shows, and in what order.", style = MaterialTheme.typography.bodyMedium)
-                OutlinedButton(onClick = { nav.go(Screen.CustomiseHome) }, modifier = Modifier.padding(top = 8.dp)) { Text("Customise") }
+            SectionCard("Customise") {
+                Text("Each mode's tabs, and its Home's tiles: which, where and how big.", style = MaterialTheme.typography.bodyMedium)
+                OutlinedButton(onClick = { nav.go(Screen.Customise) }, modifier = Modifier.padding(top = 8.dp)) { Text("Customise…") }
+            }
+            SectionCard("Always allowed") {
+                Text("What Claude may run in every session without asking. Remove one to be asked again.", style = MaterialTheme.typography.bodyMedium)
+                OutlinedButton(onClick = { nav.go(Screen.AlwaysAllowed) }, modifier = Modifier.padding(top = 8.dp)) { Text("Always allowed…") }
+            }
+            SectionCard("Notifications") {
+                Text("Which notifications MindWheel shows: questions, finished work, live voice.", style = MaterialTheme.typography.bodyMedium)
+                Box(Modifier.padding(top = 8.dp)) { NotificationSettingsButton() }
             }
             SectionCard("Voice") {
                 VoiceEngineLine(Modifier.padding(bottom = 4.dp))

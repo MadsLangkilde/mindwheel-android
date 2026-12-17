@@ -153,4 +153,14 @@ class PairingsTest {
         assertEquals("Studio", studio.afterHello("h", " ", hello("{}")).macName)
         assertEquals(studio.copy(lastHost = "h"), studio.afterHello("h", null, hello("""{"scopes": [{"id": "android"}]}""")))
     }
+
+    @Test
+    fun theMacChoiceIsKeptWithTheSettings() {
+        val kv = MemoryKv()
+        val store = PairingStore(kv, XorCipher())
+        val s = AppSettings(rememberMac = true, macUsed = mapOf("aa" to "1765961234000"), macInstances = mapOf("aa" to "{\"open\":\"main\"}"))
+        store.saveSettings(s)
+        assertEquals(s, store.loadSettings())
+        assertEquals(AppSettings(), PairingStore(MemoryKv(), XorCipher()).loadSettings())
+    }
 }

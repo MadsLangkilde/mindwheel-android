@@ -1,5 +1,8 @@
 package dk.langkilde.mindwheel.ui
 
+import dk.langkilde.mindwheel.remote.CacheMode
+import kotlin.coroutines.EmptyCoroutineContext
+
 import androidx.activity.compose.BackHandler
 import kotlinx.coroutines.channels.Channel
 import androidx.compose.runtime.currentCompositeKeyHash
@@ -222,12 +225,16 @@ fun statusColors(status: Status): StatusColors = when (status) {
 @Composable
 fun StatusChip(text: String, status: Status, modifier: Modifier = Modifier) = StatusChip(text, statusColors(status), modifier)
 
+/** An outlined glass chip: a small glowing dot in the status colour, the words in the text colour. */
 @Composable
 fun StatusChip(text: String, c: StatusColors, modifier: Modifier = Modifier) {
-    Surface(shape = CircleShape, color = c.container, contentColor = c.content, modifier = modifier) {
-        Row(Modifier.padding(start = 8.dp, end = 10.dp, top = 3.dp, bottom = 3.dp), verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.size(7.dp).background(c.dot, CircleShape))
-            Text(text, style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(start = 6.dp))
+    Surface(
+        shape = CircleShape, color = Glass.fill(), contentColor = MaterialTheme.colorScheme.onSurface,
+        border = androidx.compose.foundation.BorderStroke(1.dp, c.dot.copy(alpha = 0.45f)), modifier = modifier,
+    ) {
+        Row(Modifier.padding(start = 4.dp, end = 10.dp, top = 1.dp, bottom = 1.dp), verticalAlignment = Alignment.CenterVertically) {
+            GlowDot(c.dot, size = 6.dp)
+            Text(text, style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(start = 2.dp))
         }
     }
 }
@@ -353,9 +360,9 @@ fun ListRow(
 ) {
     Column(modifier.fillMaxWidth()) {
         Row(
-            Modifier.fillMaxWidth().heightIn(min = 56.dp)
+            Modifier.fillMaxWidth().heightIn(min = 60.dp)
                 .let { if (onClick != null) it.clip(MaterialTheme.shapes.small).clickable(onClick = onClick) else it }
-                .padding(vertical = 10.dp, horizontal = 4.dp),
+                .padding(vertical = 12.dp, horizontal = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             if (leading != null) {
@@ -373,7 +380,10 @@ fun ListRow(
                 Row(Modifier.padding(start = 10.dp), verticalAlignment = Alignment.CenterVertically) { trailing() }
             }
         }
-        if (divider) HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
+        if (divider) HorizontalDivider(
+            Modifier.padding(start = if (leading != null) 58.dp else 4.dp), thickness = 0.5.dp,
+            color = MaterialTheme.colorScheme.outlineVariant,
+        )
     }
 }
 
@@ -396,16 +406,14 @@ fun AttentionBadge(n: Int, modifier: Modifier = Modifier) {
         modifier.heightIn(min = 20.dp).widthIn(min = 20.dp).background(Brand.Attention, CircleShape).padding(horizontal = 6.dp, vertical = 1.dp),
         contentAlignment = Alignment.Center,
     ) {
-        Text(DrawerModel.badgeText(n), color = Color.White, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, maxLines = 1)
+        Text(PhoneNav.badgeText(n), color = Color.White, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, maxLines = 1)
     }
 }
 
 /** Rows grouped on one rounded card, the way Settings groups them. */
 @Composable
 fun GroupCard(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
-    Surface(color = MaterialTheme.colorScheme.surfaceContainerLow, shape = MaterialTheme.shapes.large, modifier = modifier.fillMaxWidth()) {
-        Column(Modifier.padding(horizontal = 12.dp, vertical = 4.dp), content = content)
-    }
+    Column(modifier.fillMaxWidth().glass(MaterialTheme.shapes.large).padding(horizontal = 12.dp, vertical = 4.dp), content = content)
 }
 
 @Composable
@@ -445,9 +453,10 @@ internal fun loadCacheKey(site: Int, load: Any, keys: Array<out Any?>, shared: S
     shared ?: "$site/${load.javaClass.name}/${keys.contentDeepHashCode()}"
 
 /**
- * Loads from the Mac, again on `index.changed`, on reconnect, when [trigger] changes and when the returned refresh is
+ * Loads from the Mac through the phone's response cache, again on `index.changed`, on reconnect, when [trigger] changes and when the returned refresh is
  * called. New [keys] start from what this place on screen showed last (or empty), so coming back to a screen shows
- * its last data at once while it loads again; a reload keeps showing the old value until the new one is in. A load
+ * its last data at once while it loads again (from the response cache when this place has none, even after a cold
+ start), and a refresh within a few seconds of the last one is answered from the cache; a reload keeps showing the old value until the new one is in. A load
  * finishes even when its screen closes, and a screen coming back joins it ([SharedLoads]). Reloads asked for while
  * one runs wait for it and then run once, so a stream of changes (a session talking live) never keeps the list from
  * loading. While the Mac isn't connected it waits instead of failing. [shared]: see [loadCacheKey].
@@ -465,7 +474,7 @@ fun <T> rememberLoad(vararg keys: Any?, trigger: Any? = null, shared: String? = 
     val cacheKey = remember(shared, *keys) { loadCacheKey(site, load, keys, shared) }
     var state by remember(shared, *keys) {
         @Suppress("UNCHECKED_CAST")
-        val last = app.lastLoaded[cacheKey] as T?
+        val last = (app.lastLoaded[cacheKey] as T?) ?: app.peekLoad { latestLoad() }
         mutableStateOf(Loaded(last, true, null, waiting = !connected && last == null))
     }
     val asks = remember(shared, *keys) { Channel<Unit>(Channel.CONFLATED) }
@@ -482,7 +491,7 @@ fun <T> rememberLoad(vararg keys: Any?, trigger: Any? = null, shared: String? = 
             val join = first && !pulled
             first = false
             state = try {
-                val value = app.loads.load(cacheKey, join) { latestLoad() }
+                val value = app.loads.load(cacheKey, join, if (pulled) CacheMode.FORCE else EmptyCoroutineContext) { latestLoad() }
                 Loaded(value, false, null)
             } catch (e: CancellationException) {
                 throw e
@@ -527,24 +536,13 @@ fun LoadStatus(state: Loaded<*>, onRetry: () -> Unit, skeletonRows: Int = 4) {
     state.error?.let { ErrorState(it, onRetry, compact = state.value != null) }
 }
 
-/** Shown where a list goes while the Mac isn't connected yet: quiet while connecting, with Retry once it can't reach it. */
+/**
+ * Where a list goes that hasn't loaded yet while the Mac isn't connected: the same quiet skeleton as loading, so
+ * nothing moves when the offline overlay comes or goes; the overlay says what is happening.
+ */
 @Composable
-fun WaitingForMac(onRetry: () -> Unit) {
-    val app = LocalApp.current
-    val conn by app.connection.state.collectAsState()
-    val name = conn.macName ?: "your Mac"
-    when (conn) {
-        is ConnectionState.MacClosed -> Text("This shows once MindWheel runs on $name.", style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(vertical = 12.dp))
-        is ConnectionState.Unreachable, is ConnectionState.Reconnecting -> Column(Modifier.fillMaxWidth().padding(vertical = 12.dp)) {
-            Text("This shows once MindWheel reaches $name.", style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant)
-            OutlinedButton(onClick = onRetry, modifier = Modifier.padding(top = 8.dp)) { Text("Retry now") }
-        }
-        else -> {
-            SkeletonRows(3)
-        }
-    }
+fun WaitingForMac(@Suppress("UNUSED_PARAMETER") onRetry: () -> Unit) {
+    SkeletonRows(3)
 }
 
 @Composable
@@ -574,8 +572,8 @@ fun ErrorState(message: String, onRetry: (() -> Unit)?, compact: Boolean = false
 @Composable
 fun EmptyState(text: String, actionLabel: String? = null, onAction: (() -> Unit)? = null, detail: String? = null, icon: ImageVector? = null) {
     Surface(
-        color = MaterialTheme.colorScheme.surfaceContainerLow, shape = MaterialTheme.shapes.large,
-        modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
+        color = Color.Transparent, shape = MaterialTheme.shapes.large,
+        modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp).glass(MaterialTheme.shapes.large),
     ) {
         Row(Modifier.padding(16.dp)) {
             IconBadge(icon ?: Icons.Default.Inbox, size = 36.dp)
@@ -598,7 +596,7 @@ fun EmptyState(text: String, actionLabel: String? = null, onAction: (() -> Unit)
 fun SkeletonRows(count: Int = 4) {
     val transition = rememberInfiniteTransition(label = "skeleton")
     val alpha by transition.animateFloat(0.45f, 0.9f, infiniteRepeatable(tween(900), RepeatMode.Reverse), label = "alpha")
-    val tone = MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = alpha)
+    val tone = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f * alpha / 0.9f)
     Column(Modifier.fillMaxWidth().padding(vertical = 6.dp).semantics { contentDescription = "Loading" }) {
         repeat(count) { i ->
             Row(Modifier.fillMaxWidth().padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -622,8 +620,9 @@ fun RefreshList(
     state: LazyListState = rememberLazyListState(),
     content: LazyListScope.() -> Unit,
 ) {
+    ScrollToTopEffect { state.animateScrollToItem(0) }
     PullToRefreshBox(isRefreshing = refreshing, onRefresh = onRefresh, modifier = modifier.fillMaxSize()) {
-        LazyColumn(Modifier.fillMaxSize(), state = state, contentPadding = PaddingValues(bottom = 16.dp), content = content)
+        LazyColumn(Modifier.fillMaxSize().fadingEdges(state), state = state, contentPadding = PaddingValues(bottom = 16.dp), content = content)
     }
 }
 
@@ -668,8 +667,8 @@ fun secondsUntil(atMillis: Long): Int {
 @Composable
 fun SectionCard(title: String? = null, modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
     Surface(
-        color = MaterialTheme.colorScheme.surfaceContainerLow, shape = MaterialTheme.shapes.large,
-        modifier = modifier.fillMaxWidth().padding(vertical = 6.dp),
+        color = Color.Transparent, shape = MaterialTheme.shapes.large,
+        modifier = modifier.fillMaxWidth().padding(vertical = 6.dp).glass(MaterialTheme.shapes.large),
     ) {
         Column(Modifier.padding(16.dp)) {
             if (title != null) {

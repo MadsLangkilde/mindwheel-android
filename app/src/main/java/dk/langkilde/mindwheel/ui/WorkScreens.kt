@@ -212,7 +212,10 @@ fun FactoriesScreen(nav: Nav, only: String? = null) {
         }
     }
 
-    RefreshList(state.refreshing, retry) {
+    val list = androidx.compose.foundation.lazy.rememberLazyListState()
+    ScrollToTopEffect { list.animateScrollToItem(0) }
+    RefreshList(state.refreshing, retry, state = list) {
+        if (only == null && factories.isNotEmpty()) item(key = "strip") { TileStrip("factories", factoryStripTiles(factories, nav)) }
         item {
             Text(
                 "A factory takes work items, builds them in sessions and opens pull requests, asking you when it needs to.",

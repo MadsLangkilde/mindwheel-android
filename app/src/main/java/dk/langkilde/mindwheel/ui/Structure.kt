@@ -21,7 +21,7 @@ enum class Mode(val id: String, val title: String) {
 
 /**
  * One row of a mode's sidebar on the Mac. [count] is how many there are (a total, never shown on the phone);
- * [needsYou] how many wait for the user, 0 when none ([DrawerModel.badge] says where that shows as a badge).
+ * [needsYou] how many wait for the user, 0 when none ([PhoneNav.badge] says where that shows as a badge).
  */
 data class NavSection(
     val id: String,
@@ -139,7 +139,7 @@ data class AppStructure(val modes: List<ModeStructure>) {
 
 /** Where a section goes on the phone; a section without its own screen opens its area's actions. */
 fun NavSection.screen(mode: Mode, kbSections: Collection<String> = emptyList()): Screen = when (id) {
-    "home" -> Screen.Home
+    "home" -> Screen.Home(mode.id)
     "overview", "myWork" -> if (mode == Mode.BUILD) Screen.MyWork else Screen.Facts(section = "overview")
     "sessions" -> Screen.Sessions(mode.id)
     "backlog" -> Screen.Backlog

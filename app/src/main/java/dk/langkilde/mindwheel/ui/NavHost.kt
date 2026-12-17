@@ -96,7 +96,7 @@ fun MindWheelNavDisplay(
             ) { k ->
                 val listId = LocalListPane.current
                 val n = if (listId == k.id) remember(navigator, listId) { ListPaneNav(navigator, listId) } else nav
-                Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).padding(horizontal = 16.dp)) { content(n, k.screen) }
+                Box(Modifier.fillMaxSize().backdrop().padding(horizontal = 16.dp)) { content(n, k.screen) }
             }
         },
     )

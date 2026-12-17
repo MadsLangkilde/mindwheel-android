@@ -39,6 +39,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.rememberUpdatedState
@@ -83,18 +84,23 @@ fun SessionsScreen(nav: Nav, mode: Mode, filter: SessionFilter? = null) {
         if (mode == Mode.BUILD && filter == null) loadOutsideSessions(app) else emptyList()
     }
     var showIgnored by rememberSaveable { mutableStateOf(false) }
+    var source by rememberSaveable(mode) { mutableStateOf<String?>(null) }
     val fromMac = state.value?.objects("sessions")?.map(SessionInfo::parse).orEmpty()
+    FirstContent("sessions.list", state.value != null)
     LaunchedEffect(fromMac) {
         fromMac.forEach { s -> if (SessionArchive.overrides[s.id] == s.archived) SessionArchive.overrides.remove(s.id) }
     }
-    val all = SessionGroups.withOverrides(fromMac, SessionArchive.overrides)
-        .filter { it.id !in SessionArchive.gone }
+    val live = SessionGroups.withOverrides(fromMac, SessionArchive.overrides).filter { it.id !in SessionArchive.gone }
+    val outsideAll = outsideState.value.orEmpty()
+    val sources = SessionSources.of(mode, live, outsideAll)
+    val all = SessionSources.sessions(live, mode, source)
         .filter { query.isBlank() || it.title.contains(query.trim(), ignoreCase = true) }
     val scopes = app.connection.hello?.scopes.orEmpty().map { it.id to it.title }
-    val factories = factoryState.value.orEmpty().filter { f ->
+    val factories = if (source != null) emptyList() else factoryState.value.orEmpty().filter { f ->
         query.isBlank() || f.name.contains(query.trim(), ignoreCase = true) || all.any { it.aboutFactoryId == f.id }
     }
-    val outside = outsideState.value.orEmpty().filter { query.isBlank() || it.title.contains(query.trim(), ignoreCase = true) }
+    val outside = SessionSources.outside(outsideAll, source).filter { query.isBlank() || it.title.contains(query.trim(), ignoreCase = true) }
+    val glance = if (filter == null && query.isBlank() && source == null) PhoneNav.glance(live, mode) else null
     val grouped = when {
         filter != null -> SessionGroups.filtered(all, filter, mode, scopes)
         mode == Mode.BUILD -> SessionGroups.build(all, scopes, factories, outside)
@@ -103,16 +109,23 @@ fun SessionsScreen(nav: Nav, mode: Mode, filter: SessionFilter? = null) {
     val toggle: (SessionInfo) -> Unit = { s -> SessionArchive.toggle(app, scope, s.id, s.title, !s.archived, incognito = s.incognito) }
     val open: (SessionInfo) -> Unit = { s -> if (s.archived) bringBack = s else openSession(app, scope, nav, s) }
 
-    RefreshList(state.refreshing, { retry(); retryFactories(); retryOutside() }) {
+    val list = androidx.compose.foundation.lazy.rememberLazyListState()
+    ScrollToTopEffect { list.animateScrollToItem(0) }
+    RefreshList(state.refreshing, { retry(); retryFactories(); retryOutside() }, state = list) {
         item(key = "head") {
-            if (filter == null) {
+            if (filter == null && mode == Mode.BUILD && quickWork) {
                 ChipFlow(Modifier.padding(top = 4.dp)) {
-                    Button(onClick = { nav.go(Screen.NewSession(mode.id, ask = false)) }) { Text("New session") }
-                    if (mode == Mode.BUILD && quickWork) OutlinedButton(onClick = { nav.go(Screen.NewTask()) }) { Text("New task") }
+                    OutlinedButton(onClick = { nav.go(Screen.NewTask()) }) { Text("New task") }
                 }
             }
             if ((filter == null && fromMac.size > 8) || query.isNotBlank()) {
                 SearchField(query, { query = it }, "Search sessions", Modifier.padding(top = 4.dp))
+            }
+            if (filter == null && sources.size > 1) {
+                ChipFlow(Modifier.padding(top = 4.dp)) {
+                    FilterChip(selected = source == null, onClick = { source = null }, label = { Text("All") })
+                    sources.forEach { (id, title) -> FilterChip(selected = source == id, onClick = { source = id }, label = { Text(title) }) }
+                }
             }
             LoadStatus(state, retry)
             if (state.value != null && grouped.isEmpty) {
@@ -124,6 +137,15 @@ fun SessionsScreen(nav: Nav, mode: Mode, filter: SessionFilter? = null) {
                     else "A Build session writes the code; factories start them too.",
                 )
             }
+        }
+        if (glance != null && !glance.isEmpty) {
+            listOf("Needs you" to glance.needsYou, "Working" to glance.working, "Recent" to glance.recent).filter { it.second.isNotEmpty() }.forEach { (title, rows) ->
+                item(key = "glance-$title") { SessionGroupHeader(title, "${rows.size}", if (title == "Needs you") rows.size else 0) }
+                items(rows, key = { "glance-$title-" + it.id }) { s ->
+                    SessionRowView(s, 0, nav, onOpen = { open(s) }, onToggle = toggle)
+                }
+            }
+            item(key = "glance-end") { SectionTitle("All ${mode.title} sessions") }
         }
         if (grouped.factories.isNotEmpty()) {
             item(key = "factories") {

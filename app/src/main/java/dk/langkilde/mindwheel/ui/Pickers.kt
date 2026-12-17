@@ -59,7 +59,7 @@ fun macStatus(mac: StoredPairing, active: Boolean, conn: ConnectionState): Pair<
     else -> "Not connected" to Status.IDLE
 }
 
-/** A row in the drawer that opens a menu: the current project or Mac. Its text wraps rather than being cut off. */
+/** A picker row (on Home and More) that opens a menu: the current project or Mac. Its text wraps rather than being cut off. */
 @Composable
 private fun PickerRow(icon: ImageVector, heading: String, value: String, detail: String?, description: String, compact: Boolean = false, onClick: () -> Unit) {
     if (compact) {
@@ -102,51 +102,6 @@ private fun MenuHeading(text: String) {
 @Composable
 private fun Selected(on: Boolean) {
     if (on) Icon(Icons.Default.Check, contentDescription = "Current") else Spacer(Modifier.size(24.dp))
-}
-
-/**
- * The Mac the phone talks to and how the connection is; with more than one paired, a menu to switch. With one, it
- * opens Connection.
- */
-@Composable
-fun MacPicker(compact: Boolean = false, go: (Screen) -> Unit) {
-    val app = LocalApp.current
-    val pairings by app.connection.pairings.collectAsState()
-    val conn by app.connection.state.collectAsState()
-    val active = pairings.active ?: return
-    var open by remember { mutableStateOf(false) }
-    val (status, _) = macStatus(active, true, conn)
-    Box {
-        PickerRow(Icons.Default.LaptopMac, "Mac", active.macName, status, "Mac: ${active.macName}, $status. Switch Mac", compact) {
-            if (pairings.macs.size < 2) go(Screen.Connection) else open = true
-        }
-        DropdownMenu(expanded = open, onDismissRequest = { open = false }, modifier = Modifier.widthIn(max = 320.dp)) {
-            MenuHeading("Your Macs")
-            pairings.macs.forEach { mac ->
-                val isActive = pairings.isActive(mac)
-                val (status, _) = macStatus(mac, isActive, conn)
-                DropdownMenuItem(
-                    text = {
-                        Column {
-                            Text(mac.macName, style = MaterialTheme.typography.bodyLarge)
-                            Text(status, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
-                    },
-                    leadingIcon = { Selected(isActive) },
-                    onClick = { open = false; app.switchMac(mac.fingerprint) },
-                )
-            }
-            HorizontalDivider()
-            DropdownMenuItem(
-                text = { Text("Pair another Mac…") }, leadingIcon = { Icon(Icons.Default.Add, contentDescription = null) },
-                onClick = { open = false; go(Screen.PairMac()) },
-            )
-            DropdownMenuItem(
-                text = { Text("Manage Macs…") }, leadingIcon = { Icon(Icons.Default.Settings, contentDescription = null) },
-                onClick = { open = false; go(Screen.Connection) },
-            )
-        }
-    }
 }
 
 /**

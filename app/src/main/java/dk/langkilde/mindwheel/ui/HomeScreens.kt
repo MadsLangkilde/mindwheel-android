@@ -84,9 +84,13 @@ import java.util.Locale
 /** One count on the dashboard: what it is, how many, where it leads, and how urgent it is. */
 private data class Stat(val label: String, val count: Int, val icon: ImageVector, val status: Status, val screen: Screen)
 
-/** Build's overview, like My Work on the Mac: sessions waiting for you, what's working, your work items. */
+/**
+ * Build's overview, like My Work on the Mac: sessions waiting for you, what's working, your work items. [embedded] in
+ * the Work tab, whose strip already counts and whose segments already lead on, it leaves out its greeting, counts and
+ * shortcuts to those places.
+ */
 @Composable
-fun MyWorkScreen(nav: Nav) {
+fun MyWorkScreen(nav: Nav, embedded: Boolean = false) {
     val app = LocalApp.current
     val (sessions, retrySessions) = rememberSessions()
     val (work, retryWork) = rememberLoad(rememberCurrentScope()) {
@@ -100,7 +104,7 @@ fun MyWorkScreen(nav: Nav) {
     val running = SessionFilter.WORKING.pick(all, Mode.BUILD)
     val toApprove = pending.value?.takeIf { it.supported }?.entries?.size ?: 0
     RefreshList(sessions.refreshing || work.refreshing, { retrySessions(); retryWork(); retryReviews(); retryPending() }) {
-        item(key = "hero") {
+        if (!embedded) item(key = "hero") {
             val loaded = sessions.value != null
             Greeting(
                 if (!loaded) null else listOf(
@@ -115,13 +119,13 @@ fun MyWorkScreen(nav: Nav) {
                 listOf(
                     QuickAction("New session", Icons.Default.Add) { nav.go(Screen.NewSession(Mode.BUILD.id, ask = false)) },
                     QuickAction("New task", Icons.Default.AddTask) { nav.go(Screen.NewTask()) }.takeIf { quickWork },
-                    QuickAction("Factories", Icons.Default.PrecisionManufacturing) { nav.go(Screen.Factories) },
-                    QuickAction("Test", Icons.Default.Science) { nav.go(Screen.Test) },
-                    QuickAction("Pull requests", Icons.AutoMirrored.Filled.MergeType) { nav.go(Screen.PullRequests) },
+                    QuickAction("Factories", Icons.Default.PrecisionManufacturing) { nav.go(Screen.Factories) }.takeIf { !embedded },
+                    QuickAction("Test", Icons.Default.Science) { nav.go(Screen.Test) }.takeIf { !embedded },
+                    QuickAction("Pull requests", Icons.AutoMirrored.Filled.MergeType) { nav.go(Screen.PullRequests) }.takeIf { !embedded },
                 ).filterNotNull(),
             )
         }
-        item(key = "stats") {
+        if (!embedded) item(key = "stats") {
             if (sessions.value != null) {
                 StatGrid(
                     listOfNotNull(

@@ -620,12 +620,25 @@ fun ChatPane(
     val voiceWritten = app.connection.hello?.writesLiveVoice == true ||
         remember(chat, version) { items.any { it.spoken || it.from?.kind == "voice" } }
     val loaded = chat.loaded
+    FirstContent("session.get $id", loaded)
     val problem = chat.problem
     val lastIsSteps = rows.lastOrNull() is ChatRow.Steps
     // Opening a session lands at the end at once; only what arrives afterwards glides into view.
     var shownCount by remember(id) { mutableIntStateOf(0) }
+    // Coming back to a session with nothing new lands where the user was; with new activity, at the end.
+    var settling by remember(id) { mutableStateOf(true) }
+    DisposableEffect(chat) {
+        onDispose { chat.scroll = Triple(listState.firstVisibleItemIndex, listState.firstVisibleItemScrollOffset, chat.log.items.size) }
+    }
     LaunchedEffect(items.size, busy) {
         if (items.isEmpty()) return@LaunchedEffect
+        val back = chat.scroll
+        if (shownCount == 0 && back != null && back.third == items.size) {
+            listState.scrollToItem(back.first, back.second)
+            settling = false
+            shownCount = items.size
+            return@LaunchedEffect
+        }
         // The list may not have laid the new rows out yet; past the end lands on the last one.
         val last = maxOf(listState.layoutInfo.totalItemsCount - 1, rows.size + 8)
         if (shownCount == 0 || items.size - shownCount > 2) listState.scrollToItem(last)
@@ -641,7 +654,6 @@ fun ChatPane(
         if (liveHere) listState.animateScrollToItem((listState.layoutInfo.totalItemsCount - 1).coerceAtLeast(0))
     }
     // Rows still settle after opening (pictures, cards below the last reply): stay at the end until they have.
-    var settling by remember(id) { mutableStateOf(true) }
     LaunchedEffect(id, loaded) { if (loaded) { delay(2_500); settling = false } }
     StickToEnd(listState, enabled = liveHere || settling)
     val asks = session?.asks?.takeIf { it != answered && it != askDismissed && !log.busy }
@@ -654,7 +666,7 @@ fun ChatPane(
         session?.progress?.let { SessionProgressBar(it, working = busy, key = id) }
         Box(Modifier.weight(1f).fillMaxWidth()) {
         LazyColumn(
-            Modifier.fillMaxSize(), state = listState, verticalArrangement = Arrangement.spacedBy(8.dp),
+            Modifier.fillMaxSize().fadingEdges(listState), state = listState, verticalArrangement = Arrangement.spacedBy(8.dp),
             contentPadding = PaddingValues(bottom = if (liveHere) with(density) { overlayPx.toDp() } + 12.dp else 0.dp),
         ) {
             item(key = "head") { Column(Modifier.fillMaxWidth()) { header(session) } }
@@ -946,7 +958,8 @@ private fun PreviewsCard(previews: ChatPreviews, onOpen: () -> Unit) {
 }
 
 /**
- * What Claude was refused, and the choice: Allow for this session (`session.allow`) or Dismiss (`session.dismiss_denials`),
+ * What Claude was refused, and the choice: Allow for this session (`session.allow`), Always Allow
+ * (`session.allow_always`, hidden when the Mac doesn't know it) or Dismiss (`session.dismiss_denials`),
  * which leaves it as it is so the session no longer waits on the user. A refusal stays through the user's replies
  * until one of them, so the card shows whatever the Mac says is refused. [onDone] gets whether it was dismissed.
  */
@@ -983,9 +996,20 @@ private fun PermissionCard(session: String, denials: List<String>, onDone: (dism
                 Text(d, style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace, maxLines = 3,
                     overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 4.dp))
             }
+            val alwaysAllow = rememberAlwaysAllow()
+            val outlined = ButtonDefaults.outlinedButtonColors(contentColor = colors.content)
+            val outline = androidx.compose.foundation.BorderStroke(1.dp, colors.content.copy(alpha = 0.45f))
             ChipFlow(Modifier.padding(top = 6.dp)) {
                 Button(enabled = busy == null, onClick = { answer("session.allow") }) { Text("Allow for this session") }
-                OutlinedButton(enabled = busy == null, onClick = { answer("session.dismiss_denials") }) { Text("Dismiss") }
+                if (alwaysAllow.offered && denials.isNotEmpty()) OutlinedButton(enabled = busy == null, colors = outlined, border = outline, onClick = {
+                    busy = ToolPattern.ALLOW_ALWAYS
+                    scope.launch {
+                        val ok = alwaysAllow.allow(session)
+                        busy = null
+                        if (ok) onDone(false)
+                    }
+                }) { Text("Always Allow") }
+                OutlinedButton(enabled = busy == null, colors = outlined, border = outline, onClick = { answer("session.dismiss_denials") }) { Text("Dismiss") }
                 if (busy != null) CircularProgressIndicator(Modifier.padding(top = 10.dp).size(18.dp), strokeWidth = 2.dp)
             }
             Text("Dismiss leaves it as it is: nothing is said to $brain, and it no longer waits on you.",

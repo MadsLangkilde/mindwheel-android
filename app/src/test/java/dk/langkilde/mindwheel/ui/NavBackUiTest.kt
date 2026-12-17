@@ -32,7 +32,7 @@ class NavBackUiTest {
             MindWheelTheme {
                 Column {
                     Row {
-                        listOf(Screen.Home, Screen.Sessions("plan"), Screen.More).forEach { s ->
+                        listOf(Screen.Home(), Screen.Sessions("plan"), Screen.More).forEach { s ->
                             Button(onClick = { navigator.selectTab(s) }) { Text("tab " + s.title()) }
                         }
                     }
@@ -62,7 +62,7 @@ class NavBackUiTest {
     }
 
     @Test
-    fun moreThenItemThenBackReturnsToMoreThenTheStartSectionThenExits() {
+    fun moreThenItemThenBackReturnsToMoreThenHomeThenExits() {
         show(Navigator(NavState.initial(Mode.PLAN)))
         rule.onNodeWithText("tab More").performClick()
         rule.onNodeWithText("open Tags").performClick()
@@ -74,7 +74,7 @@ class NavBackUiTest {
         assertFalse(rule.activity.isFinishing)
 
         pressBack()
-        showing("MindWheel")
+        showing("Home")
         gone("More")
         assertFalse(rule.activity.isFinishing)
 
@@ -96,7 +96,7 @@ class NavBackUiTest {
         assertFalse(rule.activity.isFinishing)
 
         pressBack()
-        showing("MindWheel")
+        showing("Home")
         pressBack()
         assertTrue(rule.activity.isFinishing)
     }

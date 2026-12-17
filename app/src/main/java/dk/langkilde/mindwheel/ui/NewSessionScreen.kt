@@ -64,7 +64,7 @@ private val buildQuestions = listOf(
  * sessions list) it is a work session.
  */
 @Composable
-fun NewSessionScreen(nav: Nav, mode: Mode, ask: Boolean = true, factory: String? = null, factoryName: String? = null) {
+fun NewSessionScreen(nav: Nav, mode: Mode, ask: Boolean = true, factory: String? = null, factoryName: String? = null, voice: Boolean = false) {
     val app = LocalApp.current
     val question = ask && factory == null
     var incognito by rememberSaveable { mutableStateOf(false) }
@@ -77,6 +77,14 @@ fun NewSessionScreen(nav: Nav, mode: Mode, ask: Boolean = true, factory: String?
     )
     val draftKey = "new-" + (factory?.let { "factory-$it" } ?: (mode.id + if (question) "" else "-work"))
     val state = rememberInlineSession(draftKey, spec, if (factory != null) null else app.currentScope, keep = false)
+    val startLive = rememberLiveStarter()
+    var voiceStarted by rememberSaveable { mutableStateOf(false) }
+    androidx.compose.runtime.LaunchedEffect(voice) {
+        if (voice && !voiceStarted && state.id == null) {
+            voiceStarted = true
+            startLive { state.startLive() }
+        }
+    }
     val id = state.id
     if (id != null) {
         KeepQuestion(nav, id)

@@ -1,6 +1,8 @@
 package dk.langkilde.mindwheel.ui
 
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.*
+import androidx.compose.material.icons.automirrored.outlined.*
 import androidx.compose.material.icons.automirrored.filled.Chat
 import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.automirrored.filled.MenuBook
@@ -40,6 +42,11 @@ import androidx.compose.material.icons.filled.Today
 import androidx.compose.material.icons.filled.TravelExplore
 import androidx.compose.material.icons.filled.Verified
 import androidx.compose.material.icons.filled.Wifi
+import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.DataUsage
+import androidx.compose.material.icons.filled.Hub
+import androidx.compose.material.icons.filled.Terminal
+import androidx.compose.material.icons.filled.Work
 import androidx.compose.ui.graphics.vector.ImageVector
 
 /** A Material icon for a section: by its id, else by the Mac's SF Symbol name, else a plain dot. */
@@ -78,6 +85,12 @@ fun sectionIcon(id: String, sfSymbol: String = ""): ImageVector = when (id) {
     "allActions" -> Icons.Default.Bolt
     "connection" -> Icons.Default.Wifi
     "more" -> Icons.Default.MoreHoriz
+    "work" -> Icons.Default.Work
+    "usage" -> Icons.Default.DataUsage
+    "ask" -> Icons.Default.AutoAwesome
+    "network" -> Icons.Default.Hub
+    "settings" -> Icons.Default.Settings
+    "outside" -> Icons.Default.Terminal
     else -> symbolIcon(sfSymbol)
 }
 
@@ -101,4 +114,49 @@ private fun symbolIcon(name: String): ImageVector = when {
     "list" in name -> Icons.AutoMirrored.Filled.List
     "doc" in name || "book" in name -> Icons.Default.Description
     else -> Icons.Default.Circle
+}
+
+/** [sectionIcon]'s outlined twin, at the same stroke weight: tabs show it while they aren't selected. */
+fun sectionIconOutlined(id: String, sfSymbol: String = ""): ImageVector = when (id) {
+    "home" -> Icons.Outlined.Home
+    "today" -> Icons.Outlined.Today
+    "inbox" -> Icons.Outlined.Inbox
+    "notes" -> Icons.Outlined.EditNote
+    "skills" -> Icons.Outlined.Extension
+    "sharing" -> Icons.Outlined.Lock
+    "decisions" -> Icons.Outlined.Verified
+    "meetings" -> Icons.Outlined.PeopleOutline
+    "meetingNotes" -> Icons.AutoMirrored.Outlined.Notes
+    "discussions" -> Icons.Outlined.Forum
+    "ideas" -> Icons.Outlined.TipsAndUpdates
+    "research" -> Icons.Outlined.TravelExplore
+    "facts" -> Icons.Outlined.Lightbulb
+    "followups" -> Icons.Outlined.Checklist
+    "references" -> Icons.Outlined.BookmarkBorder
+    "backlog" -> Icons.AutoMirrored.Outlined.List
+    "pullRequests", "prs" -> Icons.AutoMirrored.Outlined.MergeType
+    "sessions", "assistant" -> Icons.AutoMirrored.Outlined.Chat
+    "reminders" -> Icons.Outlined.Notifications
+    "goals" -> Icons.Outlined.Flag
+    "architecture" -> Icons.Outlined.AccountBalance
+    "overview", "myWork" -> Icons.Outlined.Dashboard
+    "factories" -> Icons.Outlined.PrecisionManufacturing
+    "test", "testing" -> Icons.Outlined.Science
+    "strategies" -> Icons.Outlined.Route
+    "project", "projects" -> Icons.Outlined.Folder
+    "instances" -> Icons.Outlined.Layers
+    "knowledge" -> Icons.Outlined.Book
+    "tags" -> Icons.Outlined.Sell
+    "people" -> Icons.Outlined.PeopleOutline
+    "voice" -> Icons.Outlined.Mic
+    "allActions" -> Icons.Outlined.Bolt
+    "connection" -> Icons.Outlined.Wifi
+    "more" -> Icons.Outlined.MoreHoriz
+    "work" -> Icons.Outlined.WorkOutline
+    "usage" -> Icons.Outlined.DataUsage
+    "ask" -> Icons.Outlined.AutoAwesome
+    "network" -> Icons.Outlined.Hub
+    "settings" -> Icons.Outlined.Settings
+    "outside" -> Icons.Outlined.Terminal
+    else -> sectionIcon(id, sfSymbol)
 }

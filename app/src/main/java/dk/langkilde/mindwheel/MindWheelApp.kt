@@ -67,6 +67,15 @@ import dk.langkilde.mindwheel.voice.VoiceConversation
 import dk.langkilde.mindwheel.voice.VoiceEngine
 import dk.langkilde.mindwheel.voice.VoiceRemote
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlin.coroutines.CoroutineContext
+import kotlin.coroutines.EmptyCoroutineContext
+import dk.langkilde.mindwheel.remote.CacheMiss
+import dk.langkilde.mindwheel.remote.CacheMode
+import dk.langkilde.mindwheel.remote.ResponseCache
+import dk.langkilde.mindwheel.store.CacheFiles
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Deferred
@@ -120,17 +129,22 @@ class SharedLoads(private val scope: CoroutineScope, private val last: LastLoade
 
     private val running = HashMap<String, Run>()
     private var next = 0L
+    private val _active = MutableStateFlow(0)
+    /** How many loads are under way: a thin line under the top bar shows while one takes a moment. */
+    val active: StateFlow<Int> = _active
 
     /** [join]: wait for a load of [key] already under way rather than start another. */
     @Suppress("UNCHECKED_CAST")
-    suspend fun <T> load(key: String, join: Boolean = false, load: suspend () -> T): T {
+    suspend fun <T> load(key: String, join: Boolean = false, context: CoroutineContext = EmptyCoroutineContext, load: suspend () -> T): T {
         val run = synchronized(this) {
             running[key]?.takeIf { join && it.result.isActive } ?: run {
                 val id = ++next
-                Run(id, scope.async(start = CoroutineStart.LAZY) {
+                Run(id, scope.async(context, start = CoroutineStart.LAZY) {
+                    _active.update { it + 1 }
                     try {
                         load().also { v -> synchronized(this@SharedLoads) { if (running[key]?.id == id) last[key] = v } }
                     } finally {
+                        _active.update { it - 1 }
                         synchronized(this@SharedLoads) { if (running[key]?.id == id) running.remove(key) }
                     }
                 }).also { running[key] = it }
@@ -237,6 +251,7 @@ class MindWheelApp : Application() {
         store = PairingStore(PrefsKeyValueStore(this), KeystoreCipher())
         _settings.value = store.loadSettings()
         connection = RemoteConnection(store, scope)
+        cache = ResponseCache(scope, CacheFiles(java.io.File(cacheDir, "responses"), KeystoreCipher("mindwheel.cache")))
         activeMac = connection.pairings.map { it.active?.fingerprint }.distinctUntilChanged()
             .stateIn(scope, SharingStarted.Eagerly, connection.active?.fingerprint)
         chosenScope = connection.pairings.map { it.active?.scope }.distinctUntilChanged()
@@ -263,7 +278,31 @@ class MindWheelApp : Application() {
             { connection.pairings.value.macs.map { it.fingerprint }.toSet() }, confirmations::ask)
         guests.resume()
 
-        rpc.addEventListener { e -> scope.launch { handle(e) } }
+        activeMac.value?.let { m -> cache.use(ResponseCache.Owner(m.take(16), cache.lastInstance(m.take(16)))) }
+        liveChat.chats.snapshots = object : dk.langkilde.mindwheel.remote.ChatSnapshots {
+            override fun load(id: String) = cache.peek("session.get", jsonOf("id" to id))
+            override fun save(id: String, snapshot: JsonObject) = cache.put("session.get", jsonOf("id" to id), snapshot)
+        }
+        rpc.addEventListener { e ->
+            cache.invalidate(ResponseCache.affectedBy(e.name))
+            scope.launch { handle(e) }
+        }
+        scope.launch {
+            kotlinx.coroutines.flow.combine(activeMac, connection.lastHello) { mac, hello -> mac to hello }.collect { (mac, hello) ->
+                val owner = mac?.let { m ->
+                    ResponseCache.Owner(m.take(16), if (hello != null) hello.instance?.id else cache.lastInstance(m.take(16)))
+                }
+                if (owner != cache.owner) {
+                    val before = cache.owner
+                    cache.use(owner)
+                    if (before != null && owner != null && before.mac == owner.mac && hello != null) {
+                        lastLoaded.clear()
+                        loads.clear()
+                        _refresh.update { it + 1 }
+                    }
+                }
+            }
+        }
         rpc.addFrameListener { f -> if (f.kind == "voice") scope.launch { voice.onFrame(f) } }
 
         scope.launch {
@@ -290,6 +329,14 @@ class MindWheelApp : Application() {
                     if (connection.active?.scope == null) s.hello.scope?.let { setScope(it) }
                     scope.launch { runCatching { fetchVoiceConfig() } }
                     scope.launch { loadUsage() }
+                    connection.active?.fingerprint?.let { fp ->
+                        updateSettings { it.copy(macUsed = it.macUsed + (fp to System.currentTimeMillis().toString())) }
+                        if (s.hello.instance != null) scope.launch {
+                            runCatching { instances() }.getOrNull()?.let { l ->
+                                updateSettings { it.copy(macInstances = it.macInstances + (fp to dk.langkilde.mindwheel.ui.KnownInstances.of(l).encode())) }
+                            }
+                        }
+                    }
                 }
                 if (!connected && wasConnected && voice.ui.value.active) voice.end()
                 if (!connected && wasConnected) liveChat.end()
@@ -494,6 +541,36 @@ class MindWheelApp : Application() {
      * sentence the user can act on instead of hanging.
      */
     suspend fun call(method: String, params: JsonObject = EmptyJson, timeoutMs: Long = 30_000): JsonObject {
+        val mode = currentCoroutineContext()[CacheMode]
+        return when (ResponseCache.kind(method, params)) {
+            ResponseCache.Kind.CACHED -> cache.read(method, params, force = mode?.force == true, peek = mode?.peek == true) { callMac(method, params, timeoutMs) }
+            ResponseCache.Kind.READ -> if (mode?.peek == true) throw CacheMiss() else callMac(method, params, timeoutMs)
+            ResponseCache.Kind.WRITE -> {
+                if (mode?.peek == true) throw CacheMiss()
+                try {
+                    callMac(method, params, timeoutMs)
+                } finally {
+                    cache.invalidate()
+                }
+            }
+        }
+    }
+
+    /**
+     * What [load] gives from what the phone has cached alone, without asking the Mac, or null: a screen's first frame
+     * then shows its last data at once, before the refresh is back.
+     */
+    fun <T> peekLoad(load: suspend () -> T): T? = try {
+        runBlocking(CacheMode.PEEK) { withTimeoutOrNull(60) { load() } }
+    } catch (e: Exception) {
+        null
+    }
+
+    /** The answers the phone keeps from the Mac; see [ResponseCache]. */
+    lateinit var cache: ResponseCache
+        private set
+
+    private suspend fun callMac(method: String, params: JsonObject, timeoutMs: Long): JsonObject {
         if (!rpc.isOpen && !connection.awaitConnected(8_000)) {
             val name = connection.pairedMacName ?: "the Mac"
             throw RemoteException(ErrorCodes.OFFLINE, "Can't reach $name right now. Check the connection and try again.")
@@ -557,6 +634,9 @@ class MindWheelApp : Application() {
      * Needs-you cards the user put off with Not now, by card, with what they said then: hidden until that changes.
      */
     val notNow = androidx.compose.runtime.mutableStateMapOf<String, String>()
+
+    /** Per Mac (fingerprint): whether it knows `session.allow_always`, once its action list or an answer has said. */
+    val allowAlwaysKnown = mutableMapOf<String?, Boolean>()
     /** The place that started live voice for a new session, which takes the session in when it exists. */
     var liveNewOwner by androidx.compose.runtime.mutableStateOf<String?>(null)
 

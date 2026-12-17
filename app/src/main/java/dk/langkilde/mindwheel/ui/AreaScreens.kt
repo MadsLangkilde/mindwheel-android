@@ -109,8 +109,19 @@ fun KnowledgeScreen(nav: Nav) {
         if (searched.isBlank()) null else EntrySummary.list(app.call("entries.search", jsonOf("query" to searched, "scope" to app.currentScope)))
     }
     val sections = app.connection.hello?.sections.orEmpty().ifEmpty { knowledgeSections.map { it.first } }
-    RefreshList(found.refreshing, retry) {
+    val (pending, _) = rememberPendingFacts()
+    val toApprove = pending.value?.takeIf { it.supported }?.entries?.size ?: 0
+    val list = androidx.compose.foundation.lazy.rememberLazyListState()
+    ScrollToTopEffect { list.animateScrollToItem(0) }
+    RefreshList(found.refreshing, retry, state = list) {
         item {
+            if (toApprove > 0) {
+                ListRow(
+                    "Facts to approve", subtitle = "New facts proposed in your sessions, waiting for your yes or no",
+                    onClick = { nav.go(Screen.FactsToApprove) },
+                    trailing = { AttentionBadge(toApprove) },
+                )
+            }
             OutlinedTextField(
                 query, { query = it }, label = { Text("Search everything") }, singleLine = true,
                 modifier = Modifier.fillMaxWidth().padding(top = 4.dp),

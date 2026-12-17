@@ -10,25 +10,33 @@ import kotlinx.serialization.json.JsonObject
 
 @Serializable
 sealed interface Screen {
-    @Serializable data object Home : Screen
+    /** A mode's Home: its dashboard of tiles. */
+    @Serializable data class Home(val space: String = "plan") : Screen
     @Serializable data object MyWork : Screen
+    /** Build's Work tab: My work, Pull requests, Backlog and Testing, with a strip of counts at the top. */
+    @Serializable data object Work : Screen
+    /** How much of the AI plan is used. */
+    @Serializable data object Usage : Screen
     @Serializable data object Backlog : Screen
     /** A mode's sessions; with [filter] (a [SessionFilter] id), only those a dashboard tile counted. */
     @Serializable data class Sessions(val space: String = "plan", val filter: String? = null) : Screen
     @Serializable data object Voice : Screen
     @Serializable data object More : Screen
-    /** Which cards Home shows, and in what order. */
-    @Serializable data object CustomiseHome : Screen
+    /** Settings → Customise: each mode's tabs, and a way into editing Home. */
+    @Serializable data object Customise : Screen
+    /** Settings → Always allowed: the tools Claude may use in every session, with a way to take each back. */
+    @Serializable data object AlwaysAllowed : Screen
     /**
      * Ask MindWheel: the description and suggestions; a session is made from the first thing written or said. [ask]:
      * a question, kept apart from the work sessions; false for a work session started from a sessions list. With
-     * [factory], a Build session about that software factory.
+     * [factory], a Build session about that software factory. With [voice], live voice starts as it opens.
      */
     @Serializable data class NewSession(
         val space: String = "plan",
         val ask: Boolean = true,
         val factory: String? = null,
         val factoryName: String? = null,
+        val voice: Boolean = false,
     ) : Screen
     /**
      * New tasks straight into the project's tracker, one per line, without a session (`work.create`); with [factory],
@@ -125,20 +133,20 @@ data class NavEntryKey(val id: Long, val screen: Screen) {
     val contentKey: String get() = "e$id"
 }
 
-/** A top-level section's own back stack; its first entry is the section itself. */
+/** A tab's own back stack; its first entry is the tab's root. */
 @Serializable
 data class TabStack(val entries: List<NavEntryKey>) {
     val root: Screen get() = entries.first().screen
     val top: NavEntryKey get() = entries.last()
 }
 
-/** One mode's sections that have been visited. The first is the mode's start section and is never removed. */
+/** One mode's tabs that have been visited. The first is the mode's Home and is never removed. */
 @Serializable
 data class ModeHistory(val tabs: List<TabStack>, val current: Int = 0) {
     val tab: TabStack get() = tabs[current]
     val start: TabStack get() = tabs.first()
 
-    /** What back walks through: this section's stack, then the start section's. */
+    /** What back walks through: this tab's stack, then Home's. */
     val history: List<NavEntryKey> get() = if (current == 0) start.entries else start.entries + tab.entries
 
     fun withTab(t: TabStack, index: Int = current) = copy(tabs = tabs.toMutableList().also { it[index] = t })
@@ -146,20 +154,19 @@ data class ModeHistory(val tabs: List<TabStack>, val current: Int = 0) {
 
 /**
  * Where the user is, in both modes. Pure: every change returns a new state, so the rules are tested without UI.
+ * Plan and Build are two apps in one: each keeps its own tabs, each tab its own back stack, and switching mode
+ * returns to exactly where the user was in it.
  *
  * Back rules, in order:
- * 1. Pop the current section's stack (detail → list → the section it was opened from, e.g. More).
- * 2. At a section's root that isn't the mode's start section, go to the start section (as it was left).
- * 3. At the start section's root, right after a Plan/Build switch, go back to the mode switched from, once.
- * 4. Otherwise there is nothing to go back to and the system closes the app.
+ * 1. Pop the current tab's stack (detail → list → the tab's root).
+ * 2. At a tab's root that isn't Home, go to the mode's Home (as it was left).
+ * 3. At Home's root there is nothing to go back to and the system closes the app.
  */
 @Serializable
 data class NavState(
     val mode: Mode,
     val plan: ModeHistory,
     val build: ModeHistory,
-    /** The mode switched away from, which back returns to once this mode is back at its start. */
-    val previousMode: Mode? = null,
     val nextId: Long,
 ) {
     fun of(m: Mode): ModeHistory = if (m == Mode.PLAN) plan else build
@@ -168,9 +175,9 @@ data class NavState(
     val top: Screen get() = tab.top.screen
 
     /** The back stack as the screen shows it: back drops the last entry. */
-    val history: List<NavEntryKey> get() = (previousMode?.let { of(it).history }.orEmpty()) + current.history
+    val history: List<NavEntryKey> get() = current.history
 
-    /** Whether the current section has something of its own to go back to (the top bar's back arrow). */
+    /** Whether the current tab has something of its own to go back to (the top bar's back arrow). */
     val canGoUp: Boolean get() = tab.entries.size > 1
 
     val allIds: Set<Long> get() = (plan.tabs + build.tabs).flatMap { t -> t.entries.map { it.id } }.toSet()
@@ -183,13 +190,13 @@ data class NavState(
     private fun withMode(m: Mode, h: ModeHistory) = if (m == Mode.PLAN) copy(plan = h) else copy(build = h)
     private fun withCurrent(h: ModeHistory) = withMode(mode, h)
 
-    /** Opens [screen] on top of the current section; opening what's already on top does nothing. */
+    /** Opens [screen] on top of the current tab; opening what's already on top does nothing. */
     fun go(screen: Screen): NavState {
         if (top == screen) return this
         return withCurrent(current.withTab(TabStack(tab.entries + NavEntryKey(nextId, screen)))).copy(nextId = nextId + 1)
     }
 
-    /** Swaps the top screen for [screen] (after creating something); a section's root is never replaced. */
+    /** Swaps the top screen for [screen] (after creating something); a tab's root is never replaced. */
     fun replace(screen: Screen): NavState {
         if (tab.entries.size == 1) return go(screen)
         if (top == screen) return this
@@ -197,7 +204,7 @@ data class NavState(
         return withCurrent(current.withTab(TabStack(kept + NavEntryKey(nextId, screen)))).copy(nextId = nextId + 1)
     }
 
-    /** Pops back to the entry [id] in the current section; nothing happens if it isn't there. */
+    /** Pops back to the entry [id] in the current tab; nothing happens if it isn't there. */
     fun popTo(id: Long): NavState {
         val at = tab.entries.indexOfFirst { it.id == id }
         if (at < 0 || at == tab.entries.lastIndex) return this
@@ -209,29 +216,31 @@ data class NavState(
 
     fun popToRoot(): NavState = popTo(tab.entries.first().id)
 
-    /**
-     * Picks a top-level section (from the drawer). Each keeps its own stack; picking the one you're in takes it back
-     * to its root.
-     */
-    fun selectTab(root: Screen): NavState {
-        if (tab.root == root) return popToRoot()
+    /** Shows the tab [root] as it was left, adding it the first time. */
+    fun showTab(root: Screen): NavState {
+        if (tab.root == root) return this
         val at = current.tabs.indexOfFirst { it.root == root }
         if (at >= 0) return withCurrent(current.copy(current = at))
         val tabs = current.tabs + TabStack(listOf(NavEntryKey(nextId, root)))
         return withCurrent(ModeHistory(tabs, tabs.lastIndex)).copy(nextId = nextId + 1)
     }
 
-    /** Opens [root] as a section of [to], switching to that mode first when needed (the drawer's places of either mode). */
-    fun open(to: Mode, root: Screen): NavState = switchMode(to).selectTab(root)
+    /** A tap on a tab: shows it as it was left; a tap on the tab already shown takes it back to its root. */
+    fun selectTab(root: Screen): NavState = if (tab.root == root) popToRoot() else showTab(root)
 
-    /** Plan | Build: each mode keeps its stacks; back returns to the mode switched from, once, from the start section. */
-    fun switchMode(to: Mode): NavState = if (to == mode) this else copy(mode = to, previousMode = mode)
+    /** Opens [screen] in [to]'s tab [tabRoot]: the mode and tab first, then the screen on top (notifications, links). */
+    fun open(to: Mode, tabRoot: Screen, screen: Screen = tabRoot): NavState {
+        val there = switchMode(to).showTab(tabRoot)
+        return if (screen == tabRoot) there else there.go(screen)
+    }
+
+    /** Plan | Build: each mode keeps its tabs and their stacks, so switching back returns to where the user was. */
+    fun switchMode(to: Mode): NavState = if (to == mode) this else copy(mode = to)
 
     /** One step back, or null when there's nothing left and the app should close. */
     fun back(): NavState? = when {
         tab.entries.size > 1 -> withCurrent(current.withTab(TabStack(tab.entries.dropLast(1))))
         current.current != 0 -> withCurrent(current.copy(current = 0))
-        previousMode != null -> copy(mode = previousMode, previousMode = null)
         else -> null
     }
 
@@ -243,7 +252,7 @@ data class NavState(
     companion object {
         private val json = Json { ignoreUnknownKeys = true }
 
-        fun startOf(m: Mode): Screen = if (m == Mode.PLAN) Screen.Home else Screen.MyWork
+        fun startOf(m: Mode): Screen = Screen.Home(m.id)
 
         fun initial(mode: Mode) = NavState(
             mode = mode,
@@ -252,7 +261,9 @@ data class NavState(
             nextId = 3,
         )
 
+        /** A saved state, or null when it can't be read or comes from before each mode started on its own Home. */
         fun decode(s: String): NavState? = runCatching { json.decodeFromString(serializer(), s) }.getOrNull()
+            ?.takeIf { st -> Mode.entries.all { st.of(it).start.root == startOf(it) } }
     }
 }
 
@@ -266,10 +277,15 @@ fun interface LeaveGuard {
 
 /** Holds the navigation state for the UI; survives rotation and process death through [saver]. */
 class Navigator(initial: NavState) {
-    var state by mutableStateOf(initial)
-        private set
+    private var _state by mutableStateOf(initial)
+    var state: NavState
+        get() = _state
+        private set(v) {
+            if (v != _state) LoadTimer.mark(v.top)
+            _state = v
+        }
 
-    /** The screen on top that asks before it is left; back, the drawer and Plan | Build go through it. */
+    /** The screen on top that asks before it is left; back, the tabs and Plan | Build go through it. */
     var guard: LeaveGuard? = null
 
     private fun leave(move: () -> Unit) {
@@ -281,7 +297,8 @@ class Navigator(initial: NavState) {
     fun replace(s: Screen) { state = state.replace(s) }
     fun selectTab(root: Screen) = leave { state = state.selectTab(root) }
     fun switchMode(to: Mode) = leave { state = state.switchMode(to) }
-    fun open(to: Mode, root: Screen) = leave { state = state.open(to, root) }
+    fun showTab(root: Screen) = leave { state = state.showTab(root) }
+    fun open(to: Mode, tabRoot: Screen, screen: Screen = tabRoot) = leave { state = state.open(to, tabRoot, screen) }
     fun openFromList(listId: Long, s: Screen) = leave { state = state.openFromList(listId, s) }
     fun restart() { state = state.restarted() }
 

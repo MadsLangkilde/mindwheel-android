@@ -16,7 +16,7 @@ class NavigatorGuardTest {
         assertTrue(n.back())
         assertEquals(chat, n.state.top)
         pending!!()
-        assertEquals(Screen.Home, n.state.top)
+        assertEquals(Screen.Home(), n.state.top)
         assertEquals(null, n.guard)
     }
 

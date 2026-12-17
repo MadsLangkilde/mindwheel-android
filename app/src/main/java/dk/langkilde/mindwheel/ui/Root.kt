@@ -6,11 +6,6 @@ import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material.icons.filled.Science
-import androidx.compose.material3.DrawerValue
-import androidx.compose.material3.ModalDrawerSheet
-import androidx.compose.material3.ModalNavigationDrawer
-import androidx.compose.material3.PermanentDrawerSheet
-import androidx.compose.material3.rememberDrawerState
 import androidx.compose.material.icons.filled.Build
 import dk.langkilde.mindwheel.delivery.Delivery
 import dk.langkilde.mindwheel.remote.BuildSource
@@ -70,8 +65,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationBarItemDefaults
-import androidx.compose.material3.NavigationDrawerItem
-import androidx.compose.material3.NavigationDrawerItemDefaults
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
@@ -131,7 +124,7 @@ import kotlinx.serialization.json.JsonObject
 /**
  * The app's frame. Navigation is a [NavState] owned here (saved across rotation and process death) and drawn by
  * Navigation 3 in [MindWheelNavDisplay]; see [NavState] for the back rules. [open] is a screen a notification asked
- * for: it goes on top of where the user is.
+ * for: the frame switches to its mode and tab first, then opens it ([PhoneNav.destination]).
  */
 @Composable
 fun MindWheelRoot(open: Screen? = null, onOpened: () -> Unit = {}) {
@@ -143,12 +136,6 @@ fun MindWheelRoot(open: Screen? = null, onOpened: () -> Unit = {}) {
     }
     val mode = navigator.state.mode
     LaunchedEffect(mode) { if (settings.mode != mode.id) app.updateSettings { it.copy(mode = mode.id) } }
-    LaunchedEffect(open) {
-        if (open != null) {
-            navigator.go(open)
-            onOpened()
-        }
-    }
 
     val activeMac by app.activeMac.collectAsState()
     var shownMac by rememberSaveable { mutableStateOf(activeMac) }
@@ -175,71 +162,17 @@ fun MindWheelRoot(open: Screen? = null, onOpened: () -> Unit = {}) {
         PairingScreen((conn as? ConnectionState.Unauthorized)?.message)
         return
     }
-    key(activeMac) { MacFrame(navigator, conn) }
+    val pairings by app.connection.pairings.collectAsState()
+    var chosen by rememberSaveable { mutableStateOf(false) }
+    var everConnected by rememberSaveable { mutableStateOf(false) }
+    if (conn is ConnectionState.Connected && !everConnected) everConnected = true
+    val options = MacChoice.options(pairings.macs, settings.macUsed, settings.macInstances)
+    if (!chosen && MacChoice.asksAtLaunch(options, settings.rememberMac, pairings.active?.fingerprint, MacChoice.unreachable(conn, everConnected))) {
+        MacChooserScreen(onPicked = { chosen = true }, onPair = { chosen = true; navigator.go(Screen.PairMac()) })
+        return
+    }
+    key(activeMac) { MacFrame(navigator, conn, open, onOpened) }
     ConfirmationDialog()
-}
-
-/**
- * Everything that shows one Mac's data; drawn afresh for another Mac so nothing of the last one stays on screen.
- * Navigation is a drawer: opened from the top bar on a phone, always open beside the content on a wide window.
- */
-@Composable
-private fun MacFrame(navigator: Navigator, conn: ConnectionState) {
-    val mode = navigator.state.mode
-    val structure = rememberStructure()
-    val kb = (conn as? ConnectionState.Connected)?.hello?.sections.orEmpty()
-    val sections = structure.sections(mode)
-    val ui = rememberCoroutineScope()
-
-    BoxWithConstraints(Modifier.fillMaxSize()) {
-        val width = WidthClass.of(maxWidth.value)
-        val ctx = NavContext(mode, sections, kb, width)
-        CompositionLocalProvider(LocalNavContext provides ctx) {
-            if (width == WidthClass.EXPANDED) {
-                Row(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
-                    PermanentDrawerSheet(Modifier.width(300.dp), drawerContainerColor = MaterialTheme.colorScheme.surfaceContainerLow) {
-                        DrawerContent(navigator, structure, kb, visible = true, close = {})
-                    }
-                    Column(Modifier.weight(1f).fillMaxHeight()) {
-                        MainColumn(navigator, conn, twoPane = true, openDrawer = null)
-                    }
-                }
-            } else {
-                val drawer = rememberDrawerState(DrawerValue.Closed)
-                ModalNavigationDrawer(
-                    drawerState = drawer,
-                    gesturesEnabled = drawer.isOpen,
-                    drawerContent = {
-                        ModalDrawerSheet(drawer, Modifier.widthIn(max = 340.dp)) {
-                            DrawerContent(navigator, structure, kb, visible = drawer.isOpen, close = { ui.launch { drawer.close() } })
-                        }
-                    },
-                ) {
-                    Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
-                        MainColumn(navigator, conn, twoPane = false, openDrawer = { ui.launch { drawer.open() } })
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun androidx.compose.foundation.layout.ColumnScope.MainColumn(
-    navigator: Navigator,
-    conn: ConnectionState,
-    twoPane: Boolean,
-    openDrawer: (() -> Unit)?,
-) {
-    val nav = remember(navigator) { Nav(navigator) }
-    EndLiveWhenLeft(navigator)
-    TopBar(navigator, openDrawer)
-    Column(Modifier.padding(horizontal = 16.dp).heightAtMost(0.45f).verticalScroll(rememberScrollState())) {
-        ConnectionBanner(conn)
-        LimitBanner()
-        AppNotice(nav)
-    }
-    MindWheelNavDisplay(navigator, twoPane, Modifier.weight(1f).fillMaxWidth()) { n, s -> ScreenContent(n, s) }
 }
 
 /**
@@ -256,46 +189,11 @@ fun BrandMark(modifier: Modifier = Modifier, onBrand: Boolean = false) {
 }
 
 /**
- * One navigation button on the left ([NavButton]: the menu on a section's root, a back arrow deeper in), the
- * screen's headline, and Ask MindWheel at the far right. A session's own menu sits just before Ask MindWheel.
- */
-@Composable
-private fun TopBar(navigator: Navigator, openDrawer: (() -> Unit)?) {
-    val ctx = LocalNavContext.current
-    val state = navigator.state
-    val current = state.top
-    val up = state.canGoUp
-    Row(
-        Modifier.fillMaxWidth().padding(start = 4.dp, end = 8.dp, top = 6.dp, bottom = 4.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        NavButton(up, openDrawer) { navigator.back() }
-        val titleStart by animateDpAsState(if (up || openDrawer != null) 4.dp else 12.dp, label = "titleStart")
-        val isStart = !up && current == NavState.startOf(ctx.mode)
-        val title = ctx.sections.firstOrNull { !up && it.screen(ctx.mode, ctx.kbSections) == current }?.title
-            ?.takeIf { current != Screen.Home } ?: current.title()
-        Row(
-            Modifier.weight(1f).padding(start = titleStart, end = 4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            if (isStart) BrandMark(Modifier.padding(end = 10.dp).size(28.dp))
-            AnimatedContent(title, transitionSpec = { fadeIn() togetherWith fadeOut() }, label = "title") { t ->
-                Text(
-                    t, style = if (up) MaterialTheme.typography.titleLarge else MaterialTheme.typography.headlineSmall,
-                    maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.semantics { heading() },
-                )
-            }
-        }
-        (current as? Screen.SessionChat)?.let { SessionMenu(it) { s -> navigator.go(s) } }
-    }
-}
-
-/**
  * A session's own menu in the top bar: archive it or bring it back, show it on the Mac, and in Build, deliver what
  * it made to test (`test.status` for the session's project, then `test.deliver` for the picked target).
  */
 @Composable
-private fun SessionMenu(s: Screen.SessionChat, go: (Screen) -> Unit) {
+internal fun SessionMenu(s: Screen.SessionChat, go: (Screen) -> Unit) {
     val app = LocalApp.current
     val scope = rememberCoroutineScope()
     var open by remember { mutableStateOf(false) }
@@ -428,7 +326,7 @@ private fun Nav.follow(route: Any?) {
 }
 
 @Composable
-private fun AppNotice(nav: Nav) {
+internal fun AppNotice(nav: Nav) {
     val app = LocalApp.current
     val notice by app.notice.collectAsState()
     val n = notice ?: return
@@ -446,7 +344,7 @@ private fun AppNotice(nav: Nav) {
  * or to another section or mode), it stops talking and listening. A new chat being started live counts as its session.
  */
 @Composable
-private fun EndLiveWhenLeft(navigator: Navigator) {
+internal fun EndLiveWhenLeft(navigator: Navigator) {
     val app = LocalApp.current
     val live by app.liveChat.ui.collectAsState()
     val voiceUi by app.voice.ui.collectAsState()
@@ -466,13 +364,16 @@ private fun EndLiveWhenLeft(navigator: Navigator) {
 }
 
 fun Screen.title(): String = when (this) {
-    Screen.Home -> "MindWheel"
-    Screen.MyWork -> "Overview"
+    is Screen.Home -> "Home"
+    Screen.MyWork -> "My work"
+    Screen.Work -> "Work"
+    Screen.Usage -> "Usage"
     Screen.Backlog -> "Backlog"
     is Screen.Sessions -> SessionFilter.of(filter)?.title ?: "Sessions"
     Screen.Voice -> "Voice"
     Screen.More -> "More"
-    Screen.CustomiseHome -> "Customise Home"
+    Screen.Customise -> "Customise"
+    Screen.AlwaysAllowed -> "Always allowed"
     is Screen.NewSession -> when {
         factory != null -> "New session" + (factoryName?.let { " about $it" } ?: "")
         ask -> "Ask MindWheel"
@@ -550,7 +451,7 @@ fun Screen.pickHint(): String = when (this) {
 }
 
 
-/** The current mode and its sections, for screens that list them (More, Home). */
+/** The current mode and its sections, for screens that list them. */
 data class NavContext(
     val mode: Mode = Mode.PLAN,
     val sections: List<NavSection> = emptyList(),
@@ -633,11 +534,12 @@ object SessionArchive {
 
 /** `app.structure`, kept fresh; the built-in structure when the Mac is older or hasn't answered yet. */
 @Composable
-private fun rememberStructure(): AppStructure {
+internal fun rememberStructure(): AppStructure {
     val app = LocalApp.current
     val conn by app.connection.state.collectAsState()
     val refresh by app.refresh.collectAsState()
     val hello = (conn as? ConnectionState.Connected)?.hello
+    val lastHello by app.connection.lastHello.collectAsState()
     var loaded by remember { mutableStateOf<AppStructure?>(null) }
     var tick by remember { mutableIntStateOf(0) }
     LifecycleResumeEffect(Unit) {
@@ -662,38 +564,23 @@ private fun rememberStructure(): AppStructure {
         } catch (_: Exception) {
         }
     }
-    val kb = hello?.sections.orEmpty()
+    val kb = lastHello?.sections.orEmpty()
     return remember(loaded, kb) { (loaded ?: AppStructure.default(kb)).forPhone(kb) }
 }
 
 
 /**
- * How the connection is, in the layout: quiet while connecting, a countdown while retrying, reasons and tips when stuck.
- * While MindWheel restarts (on another instance, or because the phone asked), or starts after the phone asked, it says
- * that instead; how restarting went shows here too, connected or not.
+ * How what the user asked of the connection went, in the layout: a restart that didn't happen or failed, a restart that
+ * worked, a start that failed. Whether the Mac is there at all shows in the offline overlay, which moves nothing.
  */
 @Composable
-fun ConnectionBanner(conn: ConnectionState) {
+fun ConnectionNotices() {
     val app = LocalApp.current
-    val switching by app.connection.switching.collectAsState()
-    val launch by app.connection.launch.collectAsState()
     val restart by app.connection.restart.collectAsState()
-    val pairings by app.connection.pairings.collectAsState()
-    val mac = conn.macName ?: app.connection.pairedMacName ?: "the Mac"
-    switching?.let {
-        ProgressLine("Switching to ${it.name}: MindWheel restarts on $mac, and the phone reconnects by itself.")
-        return
-    }
+    val launch by app.connection.launch.collectAsState()
+    val conn by app.connection.state.collectAsState()
     val dismissRestart = { app.connection.dismissRestart() }
     when (val r = restart) {
-        is RestartState.Asking -> {
-            ProgressLine("Asking ${r.macName} to restart MindWheel…")
-            return
-        }
-        is RestartState.Restarting -> {
-            ProgressLine("Restarting MindWheel on ${r.macName}. The phone reconnects by itself…")
-            return
-        }
         is RestartState.Unsaved -> NoticeBar(
             "MindWheel on ${r.macName} didn't restart: ${r.reason.trimEnd().removeSuffix(".")}. Restarting anyway loses those changes.",
             Modifier.padding(vertical = 4.dp),
@@ -701,105 +588,17 @@ fun ConnectionBanner(conn: ConnectionState) {
         )
         is RestartState.Failed -> NoticeBar(r.message, Modifier.padding(vertical = 4.dp), error = true, onDismiss = dismissRestart)
         is RestartState.Done -> NoticeBar("MindWheel restarted on ${r.macName}.", Modifier.padding(vertical = 4.dp), onDismiss = dismissRestart)
-        RestartState.Idle -> Unit
-    }
-    if (conn is ConnectionState.Connected) return
-    when (val l = launch) {
-        is LaunchState.Asking -> {
-            ProgressLine("Starting MindWheel on ${l.macName}…")
-            return
-        }
-        is LaunchState.Starting -> {
-            ProgressLine(if (l.wasRunning) "MindWheel is running on ${l.macName}. Connecting…" else "Starting MindWheel on ${l.macName}. It takes a few seconds…")
-            return
-        }
-        is LaunchState.Failed -> NoticeBar(
-            l.result.message(l.macName), Modifier.padding(vertical = 4.dp), error = true, onDismiss = { app.connection.dismissLaunch() },
-        )
-        LaunchState.Idle -> Unit
-    }
-    when (conn) {
-        is ConnectionState.Connecting -> ProgressLine(
-            when {
-                conn.attempt == 0 && !conn.wasConnected -> "Connecting to ${conn.macName}…"
-                conn.attempt == 0 -> "Reconnecting to ${conn.macName}…"
-                else -> "Trying ${conn.macName} again…"
-            },
-        )
-        is ConnectionState.Reconnecting -> {
-            val left = secondsUntil(conn.retryAtMillis)
-            val stuck = canRestartMindWheel(pairings.active, conn)
-            NoticeBar(
-                conn.problem.message(conn.macName) + if (left > 0) " Retrying in ${left}s." else " Retrying…",
-                Modifier.padding(vertical = 4.dp),
-                actionLabel = if (stuck) "Restart MindWheel" else "Retry now",
-                onAction = { if (stuck) app.connection.restartMac() else app.connection.retryNow() },
-            )
-        }
-        is ConnectionState.Unreachable -> UnreachableCard(conn)
-        is ConnectionState.MacClosed -> MacClosedCard(conn)
         else -> Unit
     }
-}
-
-/**
- * MindWheel is closed on the Mac: not an error. First it asks whether to start it there; after "Not now" it is a plain
- * disconnected state, with starting it and connecting (for when it was opened by hand) still at hand.
- */
-@Composable
-fun MacClosedCard(conn: ConnectionState.MacClosed, modifier: Modifier = Modifier) {
-    val app = LocalApp.current
-    val launch by app.connection.launch.collectAsState()
-    val asking = launch is LaunchState.Asking
-    val stuck = conn.notAnswering && conn.canStart
-    Surface(color = MaterialTheme.colorScheme.surfaceContainerHigh, shape = RoundedCornerShape(12.dp), modifier = modifier.fillMaxWidth().padding(vertical = 4.dp)) {
-        Column(Modifier.padding(14.dp)) {
-            Text(
-                when {
-                    stuck -> "MindWheel doesn't answer on ${conn.macName}"
-                    conn.declined || !conn.canStart -> "Not connected to ${conn.macName}"
-                    else -> "MindWheel is closed on ${conn.macName}"
-                },
-                style = MaterialTheme.typography.titleSmall,
-            )
-            Text(
-                when {
-                    stuck -> "It may be stuck, or closed. Restart it from here, or quit it on ${conn.macName} and open it again."
-                    !conn.canStart -> "MindWheel isn't running there. Open it on ${conn.macName}, and the phone connects by itself."
-                    conn.declined -> "MindWheel is closed there. Start it from here, or open it on ${conn.macName} and the phone connects by itself."
-                    else -> "Start it on ${conn.macName} from here?"
-                },
-                style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 2.dp),
-            )
-            ChipFlow(Modifier.padding(top = 10.dp)) {
-                if (stuck) {
-                    RestartMindWheelButton(outlined = false, short = true)
-                    OutlinedButton(enabled = !asking, onClick = { app.connection.startMac() }) { Text(if (asking) "Starting…" else "Start MindWheel") }
-                    OutlinedButton(onClick = { app.connection.connectNow() }) { Text("Connect") }
-                } else if (conn.canStart) {
-                    Button(enabled = !asking, onClick = { app.connection.startMac() }) { Text(if (asking) "Starting…" else "Start MindWheel") }
-                    if (!conn.declined) OutlinedButton(enabled = !asking, onClick = { app.connection.declineStart() }) { Text("Not now") }
-                }
-                if (!stuck && (conn.declined || !conn.canStart)) OutlinedButton(onClick = { app.connection.connectNow() }) { Text("Connect") }
-            }
-        }
-    }
-}
-
-@Composable
-private fun ProgressLine(text: String) {
-    Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-        CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp)
-        Text(
-            text, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(start = 8.dp),
-        )
+    val l = launch
+    if (l is LaunchState.Failed && conn !is ConnectionState.Connected) {
+        NoticeBar(l.result.message(l.macName), Modifier.padding(vertical = 4.dp), error = true, onDismiss = { app.connection.dismissLaunch() })
     }
 }
 
 /**
  * "Restart MindWheel on <Mac>" ([short]: "Restart MindWheel"): through MindWheel while it answers, else the Mac's launcher;
- * how it goes shows in [ConnectionBanner].
+ * how it goes shows in the offline overlay and [ConnectionNotices].
  */
 @Composable
 fun RestartMindWheelButton(outlined: Boolean = true, short: Boolean = false) {
@@ -837,62 +636,21 @@ fun StartMindWheelButton(conn: ConnectionState, outlined: Boolean = true) {
     }
 }
 
-@Composable
-private fun UnreachableCard(conn: ConnectionState.Unreachable) {
-    val app = LocalApp.current
-    val pairings by app.connection.pairings.collectAsState()
-    var open by remember(conn.problem.kind) { mutableStateOf(true) }
-    val left = secondsUntil(conn.retryAtMillis)
-    Surface(
-        color = MaterialTheme.colorScheme.errorContainer, shape = RoundedCornerShape(12.dp),
-        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
-    ) {
-        Column(Modifier.padding(start = 14.dp, end = 6.dp, top = 10.dp, bottom = 6.dp)) {
-            Row(
-                Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(MaterialTheme.shapes.small).foldToggle(open) { open = !open }
-                    .padding(end = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    "Can't reach ${conn.macName}", style = MaterialTheme.typography.titleSmall,
-                    color = MaterialTheme.colorScheme.onErrorContainer, modifier = Modifier.weight(1f),
-                )
-                Text(if (open) "Less" else "Why?", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onErrorContainer,
-                    modifier = Modifier.padding(horizontal = 6.dp))
-                FoldChevron(open, tint = MaterialTheme.colorScheme.onErrorContainer)
-            }
-            Text(conn.problem.message(conn.macName), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onErrorContainer)
-            if (open) {
-                conn.problem.tips(conn.macName).forEach { tip ->
-                    Text("• $tip", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onErrorContainer,
-                        modifier = Modifier.padding(top = 4.dp, end = 8.dp))
-                }
-            }
-            ChipFlow(Modifier.padding(top = 4.dp, end = 8.dp)) {
-                if (canRestartMindWheel(pairings.active, conn)) RestartMindWheelButton(outlined = false)
-                StartMindWheelButton(conn)
-                OutlinedButton(onClick = { app.connection.retryNow() }) { Text("Retry") }
-            }
-            if (left > 0) {
-                Text("Trying again in ${left}s", style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onErrorContainer, modifier = Modifier.padding(top = 2.dp, bottom = 4.dp))
-            }
-        }
-    }
-}
-
 
 @Composable
-private fun ScreenContent(nav: Nav, screen: Screen) {
+internal fun ScreenContent(nav: Nav, screen: Screen) {
     when (val s = screen) {
-        Screen.Home -> HomeScreen(nav)
+        is Screen.Home -> HomeScreen(nav, Mode.of(s.space))
         Screen.MyWork -> MyWorkScreen(nav)
+        Screen.Work -> WorkScreen(nav)
+        Screen.Usage -> UsageScreen()
         Screen.Backlog -> BacklogScreen(nav)
         is Screen.Sessions -> SessionsScreen(nav, Mode.of(s.space), SessionFilter.of(s.filter))
         Screen.Voice -> VoiceScreen(nav)
         Screen.More -> MoreScreen(nav)
-        Screen.CustomiseHome -> CustomiseHomeScreen()
-        is Screen.NewSession -> NewSessionScreen(nav, Mode.of(s.space), ask = s.ask, factory = s.factory, factoryName = s.factoryName)
+        Screen.Customise -> CustomiseScreen(nav)
+        Screen.AlwaysAllowed -> AlwaysAllowedScreen()
+        is Screen.NewSession -> NewSessionScreen(nav, Mode.of(s.space), ask = s.ask, factory = s.factory, factoryName = s.factoryName, voice = s.voice)
         is Screen.NewTask -> NewTaskScreen(nav, s.factory, s.factoryName)
         is Screen.Facts -> FactsScreen(nav, s.proposed, s.section)
         Screen.FactsToApprove -> FactsToApproveScreen(nav)
