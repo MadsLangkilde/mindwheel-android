@@ -183,8 +183,17 @@ enum class WidthClass {
 /** A session list split the way the Mac's Sessions page shows it. */
 data class SessionRow(val session: SessionInfo, val indent: Int = 0)
 
-data class SessionGroup(val id: String, val title: String, val rows: List<SessionRow>) {
+/** [outside]: the sessions started outside MindWheel in the group's scope, listed after its own. */
+data class SessionGroup(
+    val id: String,
+    val title: String,
+    val rows: List<SessionRow>,
+    val outside: List<dk.langkilde.mindwheel.remote.OutsideSession> = emptyList(),
+) {
     val needsYou: Int get() = rows.count { it.session.needsYou }
+
+    /** "3", or "3 + 2 outside" when sessions started outside MindWheel are listed with them. */
+    val countText: String get() = "${rows.size}" + if (outside.isEmpty()) "" else " + ${outside.size} outside"
 }
 
 /** A software factory in Build's session list, with the sessions started about it. */
@@ -218,8 +227,10 @@ data class GroupedSessions(
     val older: List<SessionInfo> = emptyList(),
     /** Build: the selected project's software factories, each with the sessions about it. */
     val factories: List<FactoryGroup> = emptyList(),
+    /** Build: sessions started outside MindWheel that the user ignored, folded at the bottom. */
+    val ignored: List<dk.langkilde.mindwheel.remote.OutsideSession> = emptyList(),
 ) {
-    val isEmpty get() = groups.isEmpty() && archived.isEmpty() && older.isEmpty() && factories.isEmpty()
+    val isEmpty get() = groups.isEmpty() && archived.isEmpty() && older.isEmpty() && factories.isEmpty() && ignored.isEmpty()
 }
 
 object SessionGroups {
@@ -273,9 +284,15 @@ object SessionGroups {
      * one. A helper goes under its lead when the Mac says which. Questions asked from Ask MindWheel go in their own
      * section after the scopes' sessions, never among them. The overview session (the overseer) stays out, except at
      * the top while it needs the user: "Need you" counts it, so it must be findable. A session started about one of
-     * [factories] goes under that factory instead of its scope; about another factory, in its scope.
+     * [factories] goes under that factory instead of its scope; about another factory, in its scope. Sessions started
+     * outside MindWheel ([outside]) follow their scope's own, a scope of only those included; ignored ones go apart.
      */
-    fun build(all: List<SessionInfo>, scopes: List<Pair<String, String>>, factories: List<Factory> = emptyList()): GroupedSessions {
+    fun build(
+        all: List<SessionInfo>,
+        scopes: List<Pair<String, String>>,
+        factories: List<Factory> = emptyList(),
+        outside: List<dk.langkilde.mindwheel.remote.OutsideSession> = emptyList(),
+    ): GroupedSessions {
         val overview = all.filter { it.space == "build" && it.role == "overseer" && !it.archived && it.needsYou }
         val build = all.filter { it.space == "build" && it.role != "overseer" }.sortedByDescending { it.updated }
         val live = build.filter { !it.archived }
@@ -293,21 +310,25 @@ object SessionGroups {
         val order = scopes.map { it.first }
         val titles = scopes.toMap()
         val buckets = linkedMapOf<String?, MutableList<SessionInfo>>()
-        (order + top.mapNotNull { it.scope?.takeIf(String::isNotBlank) }.filter { it !in order }.distinct()).forEach { buckets[it] = mutableListOf() }
+        val (ignored, shownOutside) = outside.partition { it.ignored }
+        val outsideBy = shownOutside.groupBy { it.scope?.takeIf(String::isNotBlank) }
+        val extra = (top.map { it.scope } + shownOutside.map { it.scope }).mapNotNull { it?.takeIf(String::isNotBlank) }
+        (order + extra.filter { it !in order }.distinct()).forEach { buckets[it] = mutableListOf() }
         buckets[null] = mutableListOf()
         top.forEach { s -> buckets.getValue(s.scope?.takeIf(String::isNotBlank)).add(s) }
         val first = if (overview.isEmpty()) emptyList() else listOf(SessionGroup("overview", "Overview", overview.map { SessionRow(it) }))
-        val groups = first + buckets.filterValues { it.isNotEmpty() }.map { (scope, list) ->
+        val groups = first + buckets.filter { (scope, list) -> list.isNotEmpty() || outsideBy[scope].orEmpty().isNotEmpty() }.map { (scope, list) ->
             SessionGroup(
                 scope ?: "-",
                 scope?.let { titles[it] ?: it } ?: "No project",
                 withHelpers(list, 0),
+                outsideBy[scope].orEmpty(),
             )
         }
         val questions = if (asks.isEmpty()) emptyList() else listOf(
             SessionGroup(QUESTIONS, asks.firstNotNullOfOrNull { it.kindTitle?.takeIf(String::isNotBlank) } ?: "Questions", withHelpers(asks, 0)),
         )
-        return GroupedSessions(groups + questions, build.filter { it.archived }, factories = factoryGroups)
+        return GroupedSessions(groups + questions, build.filter { it.archived }, factories = factoryGroups, ignored = ignored)
     }
 
     /**

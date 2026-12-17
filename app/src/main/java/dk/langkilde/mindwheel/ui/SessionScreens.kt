@@ -78,6 +78,11 @@ fun SessionsScreen(nav: Nav, mode: Mode, filter: SessionFilter? = null) {
     val (factoryState, retryFactories) = rememberLoad(scopeId, mode, trigger = factoryTick) {
         if (mode == Mode.BUILD && filter == null) runCatching { loadFactories(app, scopeId) }.getOrDefault(emptyList()) else emptyList()
     }
+    val outsideTick = rememberEventTick("outside.changed")
+    val (outsideState, retryOutside) = rememberLoad(mode, filter, trigger = outsideTick) {
+        if (mode == Mode.BUILD && filter == null) loadOutsideSessions(app) else emptyList()
+    }
+    var showIgnored by rememberSaveable { mutableStateOf(false) }
     val fromMac = state.value?.objects("sessions")?.map(SessionInfo::parse).orEmpty()
     LaunchedEffect(fromMac) {
         fromMac.forEach { s -> if (SessionArchive.overrides[s.id] == s.archived) SessionArchive.overrides.remove(s.id) }
@@ -89,15 +94,16 @@ fun SessionsScreen(nav: Nav, mode: Mode, filter: SessionFilter? = null) {
     val factories = factoryState.value.orEmpty().filter { f ->
         query.isBlank() || f.name.contains(query.trim(), ignoreCase = true) || all.any { it.aboutFactoryId == f.id }
     }
+    val outside = outsideState.value.orEmpty().filter { query.isBlank() || it.title.contains(query.trim(), ignoreCase = true) }
     val grouped = when {
         filter != null -> SessionGroups.filtered(all, filter, mode, scopes)
-        mode == Mode.BUILD -> SessionGroups.build(all, scopes, factories)
+        mode == Mode.BUILD -> SessionGroups.build(all, scopes, factories, outside)
         else -> SessionGroups.plan(all)
     }
     val toggle: (SessionInfo) -> Unit = { s -> SessionArchive.toggle(app, scope, s.id, s.title, !s.archived, incognito = s.incognito) }
     val open: (SessionInfo) -> Unit = { s -> if (s.archived) bringBack = s else openSession(app, scope, nav, s) }
 
-    RefreshList(state.refreshing, { retry(); retryFactories() }) {
+    RefreshList(state.refreshing, { retry(); retryFactories(); retryOutside() }) {
         item(key = "head") {
             if (filter == null) {
                 ChipFlow(Modifier.padding(top = 4.dp)) {
@@ -121,7 +127,7 @@ fun SessionsScreen(nav: Nav, mode: Mode, filter: SessionFilter? = null) {
         }
         if (grouped.factories.isNotEmpty()) {
             item(key = "factories") {
-                SessionGroupHeader("Software factories", grouped.factories.size, grouped.factories.sumOf { it.needsYou })
+                SessionGroupHeader("Software factories", "${grouped.factories.size}", grouped.factories.sumOf { it.needsYou })
             }
             grouped.factories.forEach { fg ->
                 item(key = "f-" + fg.factory.id) { FactoryRowView(fg.factory, nav) }
@@ -132,16 +138,23 @@ fun SessionsScreen(nav: Nav, mode: Mode, filter: SessionFilter? = null) {
         }
         grouped.groups.forEach { g ->
             item(key = "g-" + g.id) {
-                SessionGroupHeader(g.title, g.rows.size, g.needsYou)
+                SessionGroupHeader(g.title, g.countText, g.needsYou)
             }
             items(g.rows, key = { "s-" + it.session.id }) { r ->
                 SessionRowView(r.session, r.indent, nav, onOpen = { open(r.session) }, onToggle = toggle)
             }
+            items(g.outside, key = { "x-" + it.id }) { o -> OutsideSessionRow(o, 1, nav) }
         }
         if (grouped.older.isNotEmpty()) {
             item(key = "older") { FoldedHeader("Older · ${grouped.older.size}", showOlder, "older sessions") { showOlder = !showOlder } }
             if (showOlder) {
                 items(grouped.older, key = { "o-" + it.id }) { s -> SessionRowView(s, 0, nav, onOpen = { open(s) }, onToggle = toggle) }
+            }
+        }
+        if (grouped.ignored.isNotEmpty()) {
+            item(key = "ignored") { FoldedHeader("Ignored · ${grouped.ignored.size}", showIgnored, "ignored sessions") { showIgnored = !showIgnored } }
+            if (showIgnored) {
+                items(grouped.ignored, key = { "xi-" + it.id }) { o -> OutsideSessionRow(o, 0, nav) }
             }
         }
         if (grouped.archived.isNotEmpty()) {
@@ -254,7 +267,7 @@ private fun originScreen(origin: String?): Screen? {
 }
 
 @Composable
-private fun SessionGroupHeader(title: String, count: Int, needs: Int) {
+private fun SessionGroupHeader(title: String, count: String, needs: Int) {
     Row(Modifier.fillMaxWidth().padding(top = 16.dp, bottom = 10.dp), verticalAlignment = Alignment.CenterVertically) {
         Text(
             "$title · $count", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold,
@@ -340,9 +353,7 @@ private fun SessionRowView(s: SessionInfo, indent: Int, nav: Nav, onOpen: () -> 
                                 WaitingPreviewsButton(s, nav, Modifier.padding(top = 6.dp))
                                 s.waitsFor?.let { Text(it, style = MaterialTheme.typography.bodySmall, maxLines = 2, modifier = Modifier.padding(top = 4.dp)) }
                             }
-                            if (s.offersArchive && !s.needsYou && !s.busy) {
-                                NeedsYouChip("Needs you", Modifier.padding(top = 4.dp))
-                            }
+                            if (s.canBeArchived && !s.busy) CanBeArchivedChip(Modifier.padding(top = 4.dp))
                             SessionChips(s, Modifier.padding(top = 4.dp))
                         }
                         if (s.busy || s.state == "working") {
@@ -393,6 +404,7 @@ fun SessionChatScreen(nav: Nav, id: String, title: String) {
                 Text(sessionTitle, style = MaterialTheme.typography.titleMedium)
             }
             if (s != null) {
+                if (s.canBeArchived && !s.busy) CanBeArchivedChip(Modifier.padding(bottom = 4.dp))
                 SessionChips(s, Modifier.padding(bottom = 4.dp))
                 s.landing?.takeIf { s.space == "build" }?.detail?.takeIf { it.isNotBlank() }?.let {
                     Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -410,7 +422,7 @@ fun SessionChatScreen(nav: Nav, id: String, title: String) {
  * are left without asking.
  */
 @Composable
-private fun KeepQuestion(nav: Nav, id: String) {
+fun KeepQuestion(nav: Nav, id: String) {
     val app = LocalApp.current
     val chats = app.liveChat.chats
     val chat = remember(id) { chats.acquire(id) }

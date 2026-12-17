@@ -1,5 +1,17 @@
 package dk.langkilde.mindwheel.ui
 
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.semantics.heading
+import androidx.compose.runtime.key
+import androidx.compose.foundation.clickable
+import androidx.compose.animation.animateContentSize
+import dk.langkilde.mindwheel.delivery.TestReadiness
+import dk.langkilde.mindwheel.delivery.BuildGroups
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.contentDescription
+import kotlin.math.roundToInt
+import dk.langkilde.mindwheel.voice.VoiceLocale
 import androidx.compose.foundation.layout.PaddingValues
 import android.annotation.SuppressLint
 import android.app.Activity
@@ -129,6 +141,24 @@ fun TestScreen(nav: Nav) {
     val picks by app.buildFrom.picks.collectAsState()
     val picked = picks[scopeId.orEmpty()]
     val (sources, retrySources) = rememberLoad(scopeId) { app.testSources(scopeId).also { app.buildFrom.reconcile(scopeId, it) } }
+    var statusAnswered by remember(scopeId) { mutableStateOf(false) }
+    var sourcesAnswered by remember(scopeId) { mutableStateOf(false) }
+    var waitedAMoment by remember(scopeId) { mutableStateOf(false) }
+    var seenStatusLoading by remember(scopeId) { mutableStateOf(false) }
+    var seenSourcesLoading by remember(scopeId) { mutableStateOf(false) }
+    LaunchedEffect(scopeId) {
+        delay(1_000)
+        waitedAMoment = true
+    }
+    LaunchedEffect(state.loading, state.value, state.error) {
+        if (state.loading) seenStatusLoading = true
+        else if (seenStatusLoading && (state.value != null || state.error != null)) statusAnswered = true
+    }
+    LaunchedEffect(sources.loading, sources.value, sources.error) {
+        if (sources.loading) seenSourcesLoading = true
+        else if (seenSourcesLoading) sourcesAnswered = true
+    }
+    val readiness = TestReadiness.of(statusAnswered, sourcesAnswered, state.value != null, sources.value != null || sources.error != null, waitedAMoment)
     var detecting by remember { mutableStateOf(false) }
     var rechecking by remember { mutableStateOf(false) }
     var repair by remember { mutableStateOf<RepairNote?>(null) }
@@ -144,7 +174,10 @@ fun TestScreen(nav: Nav) {
     val problem = buildable.associate { t -> t.id to problems[t.id]?.takeIf { it.appliesTo(latest[t.id]) } }
     val onCard = buildable.associate { t -> t.id to BuildProgress.onCard(latest[t.id], problem[t.id], t.working) }
     val shown = onCard.values.mapNotNull { it?.id }.toSet()
-    val earlier = here.filter { it.id !in shown }
+    val older = BuildGroups.older(buildable.map { it.id }, here, shown)
+    val earlier = older[null].orEmpty()
+    val buildsFrom = TestSources.sessionToBuild(picked, sources.value)?.let { id -> sources.value?.find(id) ?: picked }?.let { "session ${it.fullLabel}" }
+        ?: sources.value?.localFullLabel?.replaceFirstChar { it.lowercase() } ?: "the project's own copy"
     fun fromLabel(d: Delivery) = d.session?.let { id -> sources.value?.find(id)?.let { "From ${it.label}" } ?: "From a session's version" }
 
     fun checkAgain() {
@@ -197,16 +230,28 @@ fun TestScreen(nav: Nav) {
     }
 
     RefreshList(state.refreshing, retry) {
-        item { LoadStatus(state, retry) }
+        item {
+            if (readiness == TestReadiness.WAITING && state.error == null) TestLookingUp(mac)
+            else if (state.value == null && (readiness != TestReadiness.QUIET || !state.loading)) LoadStatus(state, retry)
+        }
         if (state.value != null) item {
-            SectionTitle("Build and install on this phone")
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.weight(1f)) { SectionTitle("Build and install on this phone") }
+                if (readiness == TestReadiness.CHECKING) {
+                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(start = 8.dp)) {
+                        CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp)
+                        Text("Checking…", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(start = 6.dp))
+                    }
+                }
+            }
             if (checking) {
                 Text("Checking what $mac can build…", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(vertical = 4.dp))
                 LinearProgressIndicator(Modifier.fillMaxWidth())
             }
             when {
                 buildable.isNotEmpty() -> {
-                    BuildFromPicker(sources, picked, retrySources) { app.buildFrom.pick(scopeId, it) }
+                    BuildFromPicker(sources, picked, retrySources, enabled = !readiness.locked) { app.buildFrom.pick(scopeId, it) }
                     buildable.forEach { t ->
                         val d = onCard[t.id]
                         TargetBuildCard(
@@ -215,7 +260,9 @@ fun TestScreen(nav: Nav) {
                             stopping = t.id in stopping, repair = repair?.takeIf { it.from == t.id },
                             onBuild = { app.requestTestBuild(t, scopeId, TestSources.sessionToBuild(picked, sources.value)) },
                             onStop = { stop(t) }, onRepair = { fixTesting(t.id) },
+                            locked = readiness.locked, buildsFrom = "Builds: ${t.title} from $buildsFrom",
                         )
+                        OlderBuilds(older[t.id].orEmpty(), steps, nav, ::fromLabel)
                     }
                     if (!checking && buildable.any { it.whyNot != null }) {
                         OutlinedButton(enabled = !rechecking, onClick = ::checkAgain) { Text(if (rechecking) "Checking $mac again…" else "Check $mac again") }
@@ -237,10 +284,7 @@ fun TestScreen(nav: Nav) {
                 }
             }
         }
-        if (earlier.isNotEmpty()) {
-            item { SectionTitle("Earlier builds") }
-            items(earlier, key = { "build-" + it.id }) { d -> EarlierBuildRow(d, steps[d.id], nav, fromLabel(d)) }
-        }
+        if (earlier.isNotEmpty()) item { OlderBuilds(earlier, steps, nav, ::fromLabel, title = "Other builds") }
         val findings = state.value?.obj("compatibility")?.objects("findings").orEmpty()
         if (targets.isNotEmpty() || findings.isNotEmpty()) item {
             Spacer(Modifier.size(12.dp))
@@ -330,7 +374,7 @@ private fun RepairResult(repair: RepairNote?) {
  * without sessions' versions shows nothing here.
  */
 @Composable
-private fun BuildFromPicker(state: Loaded<TestSources>, picked: BuildSource?, onRetry: () -> Unit, onPick: (BuildSource?) -> Unit) {
+private fun BuildFromPicker(state: Loaded<TestSources>, picked: BuildSource?, onRetry: () -> Unit, enabled: Boolean = true, onPick: (BuildSource?) -> Unit) {
     val sources = state.value
     if (sources?.supported == false) return
     var open by remember { mutableStateOf(false) }
@@ -342,7 +386,7 @@ private fun BuildFromPicker(state: Loaded<TestSources>, picked: BuildSource?, on
     }
     Column(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
         Box(Modifier.fillMaxWidth()) {
-            OutlinedCard(onClick = { open = true }, modifier = Modifier.fillMaxWidth()) {
+            OutlinedCard(onClick = { open = true }, enabled = enabled, modifier = Modifier.fillMaxWidth()) {
                 Row(Modifier.padding(horizontal = 14.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
                         Text("Build from", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -413,6 +457,10 @@ private fun SourceItem(label: String, full: String?, selected: Boolean, onClick:
 private fun TargetBuildCard(
     t: TestTarget, latest: Delivery?, step: InstallStep?, asking: Boolean, problem: String?, from: String?,
     checking: Boolean, nav: Nav, onChanged: () -> Unit, stopping: Boolean, repair: RepairNote?, onBuild: () -> Unit, onStop: () -> Unit, onRepair: () -> Unit,
+    /** Test waits for the Mac's answers: nothing can be built yet. */
+    locked: Boolean = false,
+    /** "Builds: <target> from <what>", above the buttons. */
+    buildsFrom: String? = null,
 ) {
     val app = LocalApp.current
     val context = LocalContext.current
@@ -463,6 +511,9 @@ private fun TargetBuildCard(
             Text("Android asks you before it uninstalls anything; then this build installs.", style = MaterialTheme.typography.bodySmall,
                 modifier = Modifier.padding(top = 6.dp))
         }
+        if (buildsFrom != null && !p.isBuilding && blocked == null) {
+            Text(buildsFrom, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium, modifier = Modifier.padding(top = 10.dp))
+        }
         ChipFlow(Modifier.padding(top = 8.dp)) {
             when {
                 p.isBuilding -> {
@@ -474,10 +525,10 @@ private fun TargetBuildCard(
                     }
                 }
                 p.fixes.isNotEmpty() -> p.fixes.filter { it != Diagnosis.Fix.RETRY || blocked == null }.forEachIndexed { i, fix ->
-                    FixButton(fix, primary = i == 0, repairing = repair?.running == true, onBuild = onBuild, onRepair = onRepair)
+                    FixButton(fix, primary = i == 0, repairing = repair?.running == true, onBuild = onBuild, onRepair = onRepair, locked = locked)
                 }
                 else -> when (p.next) {
-                    BuildProgress.Next.BUILD -> if (blocked == null) Button(onClick = onBuild) { Text(if (latest == null) t.buildLabel else "Build again") }
+                    BuildProgress.Next.BUILD -> if (blocked == null) Button(onClick = onBuild, enabled = !locked) { Text(if (latest == null) t.buildLabel else "Build again") }
                     BuildProgress.Next.INSTALL -> latest?.let { d ->
                         Button(onClick = { app.deliveries.install(d) }) { Text(if (p.headline == BuildProgress.Headline.NOT_INSTALLED) "Try again" else "Install") }
                     }
@@ -495,7 +546,7 @@ private fun TargetBuildCard(
             if (p.offerFix && latest != null && !fixing) OutlinedButton(onClick = { fixing = true }) { Text("Have $mac fix it") }
             val buildAgain = p.next in setOf(BuildProgress.Next.INSTALL, BuildProgress.Next.UNINSTALL, BuildProgress.Next.OPEN, BuildProgress.Next.ALLOW_INSTALLS,
                 BuildProgress.Next.OPEN_SESSION)
-            if (buildAgain && blocked == null) TextButton(onClick = onBuild) { Text("Build again") }
+            if (buildAgain && blocked == null) TextButton(onClick = onBuild, enabled = !locked) { Text("Build again") }
             if (latest?.hasLog == true && !latest.isBuilding) TextButton(onClick = { nav.go(Screen.BuildLog(latest.id, latest.title)) }) { Text("Show log") }
             latest?.fix?.takeIf { p.next != BuildProgress.Next.OPEN_SESSION && (it.pending || it.underway) }?.let { f ->
                 TextButton(onClick = { nav.go(Screen.SessionChat(f.session, f.title ?: "Session")) }) { Text("Open the session") }
@@ -546,12 +597,12 @@ private fun FixComposer(d: Delivery, mac: String, onDone: () -> Unit) {
 
 /** One fix a failed build offers: build again, fix testing on the Mac, or restart MindWheel there. */
 @Composable
-private fun FixButton(fix: Diagnosis.Fix, primary: Boolean, repairing: Boolean, onBuild: () -> Unit, onRepair: () -> Unit) {
+private fun FixButton(fix: Diagnosis.Fix, primary: Boolean, repairing: Boolean, onBuild: () -> Unit, onRepair: () -> Unit, locked: Boolean = false) {
     when (fix) {
         Diagnosis.Fix.RESTART -> RestartMindWheelButton(outlined = !primary, short = true)
         else -> {
             val label = if (fix == Diagnosis.Fix.REPAIR && repairing) "Fixing testing…" else fix.label
-            val enabled = !(fix == Diagnosis.Fix.REPAIR && repairing)
+            val enabled = !(fix == Diagnosis.Fix.REPAIR && repairing) && !(locked && fix != Diagnosis.Fix.REPAIR)
             val onClick = if (fix == Diagnosis.Fix.REPAIR) onRepair else onBuild
             if (primary) Button(enabled = enabled, onClick = onClick) { Text(label) }
             else OutlinedButton(enabled = enabled, onClick = onClick) { Text(label) }
@@ -655,14 +706,78 @@ private fun EarlierBuildRow(d: Delivery, step: InstallStep?, nav: Nav, from: Str
     }
 }
 
-/** Removes a build from the list here and on the Mac, files and all; it goes at once. */
+/** Deletes a build here and on the Mac, files and all, once confirmed; it goes at once. */
 @Composable
 private fun RemoveBuildButton(d: Delivery) {
     val app = LocalApp.current
     val ui = rememberCoroutineScope()
-    TextButton(onClick = {
-        ui.launch { runCatching { app.deliveries.remove(d) }.onFailure { app.problem("Couldn't remove it. ${it.userMessage()}") } }
-    }) { Text("Remove", color = MaterialTheme.colorScheme.error) }
+    var asking by remember(d.id) { mutableStateOf(false) }
+    TextButton(onClick = { asking = true }) { Text("Delete", color = MaterialTheme.colorScheme.error) }
+    if (asking) {
+        ConfirmDialog(
+            "Delete this build?", "${d.label ?: d.title} goes from the phone's list and from the Mac, files and all.", "Delete",
+            onConfirm = { ui.launch { runCatching { app.deliveries.remove(d) }.onFailure { app.problem("Couldn't delete it. ${it.userMessage()}") } } },
+            onDismiss = { asking = false },
+        )
+    }
+}
+
+/**
+ * A target's older builds, folded until opened: one row each, and Delete older builds for all of them but those
+ * still building (asked once).
+ */
+@Composable
+private fun OlderBuilds(builds: List<Delivery>, steps: Map<String, InstallStep>, nav: Nav, fromLabel: (Delivery) -> String?, title: String = "Older builds") {
+    if (builds.isEmpty()) return
+    val app = LocalApp.current
+    val ui = rememberCoroutineScope()
+    var open by rememberSaveable(builds.firstOrNull()?.target, title) { mutableStateOf(false) }
+    var asking by remember { mutableStateOf(false) }
+    val deletable = BuildGroups.deletable(builds)
+    Column(Modifier.fillMaxWidth().padding(bottom = 8.dp).animateContentSize()) {
+        Row(
+            Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(onClickLabel = if (open) "Fold" else "Show") { open = !open }
+                .padding(horizontal = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text("$title · ${builds.size}", style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f).semantics { heading() })
+            FoldChevron(open)
+        }
+        if (open) {
+            builds.forEach { d -> key(d.id) { EarlierBuildRow(d, steps[d.id], nav, fromLabel(d)) } }
+            if (deletable.isNotEmpty()) {
+                TextButton(onClick = { asking = true }) {
+                    Text(if (deletable.size == builds.size) "Delete older builds" else "Delete older builds (not those building)",
+                        color = MaterialTheme.colorScheme.error)
+                }
+            }
+        }
+    }
+    if (asking) {
+        ConfirmDialog(
+            "Delete ${deletable.size} older build${if (deletable.size == 1) "" else "s"}?",
+            "They go from the phone's list and from the Mac, files and all. Builds still building stay; stop them first.", "Delete",
+            onConfirm = {
+                ui.launch {
+                    deletable.forEach { d -> runCatching { app.deliveries.remove(d) }.onFailure { app.problem("Couldn't delete ${d.label ?: d.title}. ${it.userMessage()}") } }
+                }
+            },
+            onDismiss = { asking = false },
+        )
+    }
+}
+
+/** While Test waits for the Mac's answers with nothing from before to show. */
+@Composable
+private fun TestLookingUp(mac: String) {
+    Row(Modifier.fillMaxWidth().padding(vertical = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+        CircularProgressIndicator(Modifier.size(28.dp), strokeWidth = 3.dp)
+        Column(Modifier.padding(start = 14.dp)) {
+            Text("Looking up the branches and sessions you can build…", style = MaterialTheme.typography.bodyLarge)
+            Text("$mac checks what it can build and which sessions have a version of their own. Building waits until it knows.",
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 2.dp))
+        }
+    }
 }
 
 @Composable
@@ -851,12 +966,17 @@ fun ConnectionScreen(nav: Nav) {
                     }
                 }
             }
+            SectionCard("Home") {
+                Text("Which cards Home shows, and in what order.", style = MaterialTheme.typography.bodyMedium)
+                OutlinedButton(onClick = { nav.go(Screen.CustomiseHome) }, modifier = Modifier.padding(top = 8.dp)) { Text("Customise") }
+            }
             SectionCard("Voice") {
                 VoiceEngineLine(Modifier.padding(bottom = 4.dp))
                 SwitchRow("Always use the phone's own voice", settings.keylessOnly, { v -> app.updateSettings { it.copy(keylessOnly = v) } },
                     detail = "Off: the Mac decides, and may use its real-time voice.")
                 SwitchRow("Bluetooth headset or car", settings.routeToHeadset, { v -> app.updateSettings { it.copy(routeToHeadset = v) } },
                     detail = "Talk through it when one is connected.")
+                VoiceLanguageAndPause(settings)
                 VoiceApiSection(Modifier.padding(top = 6.dp))
             }
             SectionCard("Links") {
@@ -937,4 +1057,38 @@ private fun MacsCard(nav: Nav) {
             onDismiss = { removing = null },
         )
     }
+}
+
+/**
+ * The language voice listens and speaks in, one only (never guessed per sentence), and how long a pause after your
+ * last words sends what you said in live voice.
+ */
+@Composable
+private fun VoiceLanguageAndPause(settings: dk.langkilde.mindwheel.store.AppSettings) {
+    val app = LocalApp.current
+    val macConfig by app.voiceConfig.collectAsState()
+    val macLanguage = macConfig?.language?.takeIf { !VoiceLocale.isAuto(it) }
+    Text("Language", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = 10.dp))
+    ChipFlow(Modifier.padding(vertical = 4.dp)) {
+        VoiceLocale.CHOICES.forEach { (tag, title) ->
+            Choice(title, settings.voiceLanguage == tag) { app.updateSettings { it.copy(voiceLanguage = tag) } }
+        }
+    }
+    Text(
+        if (macLanguage != null) "The Mac's voice settings say ${VoiceLocale.title(macLanguage)}, so that is used; this applies when they say Auto."
+        else "Now: ${app.voiceLocale().let { it.getDisplayName(it) }}. Speech is always heard in this one language, never guessed.",
+        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+    val seconds = settings.endOfTurnMs / 1000f
+    Text("Wait before sending: ${"%.1f".format(java.util.Locale.ROOT, seconds)} s", style = MaterialTheme.typography.bodyMedium,
+        modifier = Modifier.padding(top = 12.dp))
+    androidx.compose.material3.Slider(
+        value = seconds, valueRange = 1f..5f, steps = 7,
+        onValueChange = { v -> app.updateSettings { it.copy(endOfTurnMs = (v * 2).roundToInt() * 500L) } },
+        modifier = Modifier.semantics { contentDescription = "Wait before sending" },
+    )
+    Text(
+        "In live voice, what you say goes once you have been quiet this long after your last words, so you can think mid-sentence.",
+        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
 }

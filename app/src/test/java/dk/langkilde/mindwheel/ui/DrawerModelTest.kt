@@ -79,4 +79,29 @@ class DrawerModelTest {
         assertEquals("99", DrawerModel.badgeText(99))
         assertEquals("99+", DrawerModel.badgeText(100))
     }
+
+    @Test fun theFirstRowsOpenInTheirOwnModeAndMoreHoldsBothModesOnce() {
+        assertEquals(listOf("home", "sessions", "factories", "testing"), DrawerModel.MAIN.map { it.id })
+        assertEquals(DrawerPlace(Mode.PLAN, DrawerModel.MAIN[0], Screen.Home), DrawerModel.mainPlace(DrawerModel.MAIN[0], Mode.BUILD))
+        assertEquals(Screen.Sessions("build"), DrawerModel.mainPlace(DrawerModel.MAIN[1], Mode.BUILD).screen)
+        assertEquals(Mode.BUILD, DrawerModel.mainPlace(DrawerModel.MAIN[2], Mode.PLAN).mode)
+        val structure = AppStructure(listOf(
+            ModeStructure(Mode.PLAN, "Plan", listOf(NavSection("home", "Home"), NavSection("research", "Research"), NavSection("pullRequests", "Pull requests"))),
+            ModeStructure(Mode.BUILD, "Build", listOf(NavSection("overview", "Overview"), NavSection("factories", "Factories"), NavSection("pullRequests", "Pull requests"))),
+        ))
+        val more = DrawerModel.more(structure)
+        assertEquals(listOf("research", "pullRequests", "overview", "skills", "network", "more"), more.map { it.section.id })
+        assertEquals(Mode.BUILD, more.first { it.section.id == "overview" }.mode)
+        assertEquals("My Work", more.first { it.section.id == "overview" }.section.title)
+        assertEquals("Everything else", more.last().section.title)
+    }
+
+    @Test fun theShortListIsNeedsYouThenWorkingThenRecentSixAtMost() {
+        val all = listOf(
+            s("r1", updated = 50.0), s("w", updated = 10.0).copy(busy = true), s("n", space = "build", updated = 1.0, needs = true),
+            s("r2", updated = 40.0), s("r3", updated = 30.0), s("r4", updated = 20.0), s("r5", updated = 15.0), s("r6", updated = 5.0),
+            s("gone", updated = 60.0, archived = true),
+        )
+        assertEquals(listOf("n", "w", "r1", "r2", "r3", "r4"), DrawerModel.shortList(all).map { it.id })
+    }
 }

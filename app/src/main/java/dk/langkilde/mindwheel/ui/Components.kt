@@ -232,6 +232,13 @@ fun StatusChip(text: String, c: StatusColors, modifier: Modifier = Modifier) {
     }
 }
 
+/** A session whose work is done and only waits for the user's word to archive it (`offersArchive`): teal, not "Needs you". */
+@Composable
+fun CanBeArchivedChip(modifier: Modifier = Modifier) {
+    val cs = MaterialTheme.colorScheme
+    StatusChip("Can be archived", StatusColors(cs.primaryContainer, cs.onPrimaryContainer, cs.primary), modifier)
+}
+
 /** A section's heading: what follows belongs to it. [trailing] is a quiet action on the right. */
 @Composable
 fun SectionTitle(text: String, modifier: Modifier = Modifier, trailing: (@Composable RowScope.() -> Unit)? = null) {

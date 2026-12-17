@@ -84,79 +84,6 @@ import java.util.Locale
 /** One count on the dashboard: what it is, how many, where it leads, and how urgent it is. */
 private data class Stat(val label: String, val count: Int, val icon: ImageVector, val status: Status, val screen: Screen)
 
-/**
- * Plan's dashboard: a greeting with the day in a sentence, Ask MindWheel, quick actions, what needs you as tiles,
- * today's meetings, then sessions that wait or work.
- */
-@Composable
-fun HomeScreen(nav: Nav) {
-    val app = LocalApp.current
-    val (state, retry) = rememberLoad(rememberCurrentScope()) { app.runAction("overview", jsonOf("scope" to app.currentScope)) }
-    val (meetings, retryMeetings) = rememberLoad(rememberCurrentScope()) {
-        runCatching { app.runAction("calendar.upcoming", jsonOf("days" to 1)) }.getOrNull()?.takeIf { it.ok }
-    }
-    val (sessions, retrySessions) = rememberSessions()
-    val (pending, retryPending) = rememberPendingFacts()
-    val quickWork = rememberQuickWork()
-    val outcome = state.value
-    val d = outcome?.data
-    fun count(k: String) = d?.int(k) ?: 0
-    val stats = buildList {
-        when (pending.value?.supported) {
-            true -> pending.value?.entries?.size?.takeIf { it > 0 }?.let { add(factsToApprove(it)) }
-            false -> if (count("proposedFacts") > 0) add(Stat("Proposed facts", count("proposedFacts"), Icons.Default.Lightbulb, Status.NEEDS_YOU, Screen.Facts(proposed = true)))
-            null -> Unit
-        }
-        if (count("followupsMine") > 0) add(Stat("Follow-ups on you", count("followupsMine"), Icons.Default.Checklist, Status.NEEDS_YOU, Screen.Followups("mine")))
-        if (count("workItems") > 0) add(Stat("Your work items", count("workItems"), Icons.AutoMirrored.Filled.List, Status.NEEDS_YOU, Screen.Backlog))
-        if (count("factoryQuestions") > 0) add(Stat("Factory questions", count("factoryQuestions"), Icons.Default.QuestionAnswer, Status.NEEDS_YOU, Screen.FactoriesOnly("questions")))
-        if (count("followupsWaiting") > 0) add(Stat("Waiting on others", count("followupsWaiting"), Icons.Default.HourglassTop, Status.IDLE, Screen.Followups("waiting")))
-        if (count("factoriesRunning") > 0) add(Stat("Factories running", count("factoriesRunning"), Icons.Default.PrecisionManufacturing, Status.RUNNING, Screen.FactoriesOnly("running")))
-    }
-    val waiting = d?.objects("sessionsWaiting")?.map(SessionInfo::parse).orEmpty()
-    val running = sessions.value.orEmpty().filter { !it.archived && (it.busy || it.state == "working") }
-
-    RefreshList(state.refreshing || sessions.refreshing, { retry(); retryMeetings(); retrySessions(); retryPending() }) {
-        item(key = "hero") {
-            Greeting(
-                outcome?.takeIf { it.status != ActionOutcome.Status.FAILED && stats.isEmpty() }?.speech,
-                waiting.size + stats.filter { it.status == Status.NEEDS_YOU }.sumOf { it.count },
-            )
-        }
-        item(key = "needs") {
-            LoadStatus(state, retry, skeletonRows = 2)
-            if (outcome?.status == ActionOutcome.Status.FAILED) ErrorState(outcome.speech, retry, compact = true)
-            if (outcome != null && outcome.ok && stats.isEmpty() && waiting.isEmpty()) {
-                EmptyState("Nothing waits for you right now.", icon = Icons.Default.AutoAwesome)
-            }
-            if (stats.isNotEmpty()) StatGrid(stats) { nav.go(it) }
-        }
-        item(key = "ask") { AskCard(nav) }
-        item(key = "quick") {
-            QuickActions(
-                listOf(
-                    QuickAction("Talk", Icons.Default.Mic) { nav.go(Screen.Voice) },
-                    QuickAction("Meeting on the Mac", Icons.Default.Groups) { nav.go(Screen.MacMeeting) },
-                    QuickAction(if (app.meeting.isLive) "Back to the phone meeting" else "Record on this phone", Icons.Default.RecordVoiceOver) { nav.go(Screen.LiveMeeting) },
-                    QuickAction("New session", Icons.Default.Add) { nav.go(Screen.NewSession(Mode.PLAN.id, ask = false)) },
-                    QuickAction("New task", Icons.Default.AddTask) { nav.go(Screen.NewTask()) }.takeIf { quickWork },
-                    QuickAction("All actions", Icons.Default.Bolt) { nav.go(Screen.AllActions()) },
-                ).filterNotNull(),
-            )
-        }
-        item(key = "nearby") { NearbyMindWheels(nav) }
-        meetings.value?.let { m -> meetingsToday(m.data, nav) }
-        if (waiting.isNotEmpty()) {
-            item(key = "waiting-title") { SectionTitle("Sessions waiting for you") }
-            items(waiting, key = { "w-" + it.id }) { s -> SessionLine(s, Status.NEEDS_YOU, nav) }
-        }
-        if (running.isNotEmpty()) {
-            item(key = "running-title") { SectionTitle("Working now") }
-            items(running.take(5), key = { "r-" + it.id }) { s -> SessionLine(s, Status.RUNNING, nav) }
-        }
-    }
-}
-
 /** Build's overview, like My Work on the Mac: sessions waiting for you, what's working, your work items. */
 @Composable
 fun MyWorkScreen(nav: Nav) {
@@ -240,7 +167,7 @@ private fun factsToApprove(n: Int) = Stat("Facts to approve", n, Icons.Default.L
 
 /** Every session, reloaded when one changes. */
 @Composable
-private fun rememberSessions(): Pair<Loaded<List<SessionInfo>>, () -> Unit> {
+internal fun rememberSessions(): Pair<Loaded<List<SessionInfo>>, () -> Unit> {
     val app = LocalApp.current
     val tick = rememberEventTick("session.changed")
     return rememberLoad(trigger = tick) { app.call("sessions.list").objects("sessions").map(SessionInfo::parse) }
@@ -284,7 +211,7 @@ private fun SessionLine(s: SessionInfo, status: Status, nav: Nav) {
 
 /** The day at a glance: a greeting in the brand's serif, the date, and the Mac's summary in a sentence. */
 @Composable
-private fun Greeting(summary: String?, needsYou: Int) {
+internal fun Greeting(summary: String?, needsYou: Int) {
     val hour = LocalTime.now().hour
     val hello = when (hour) {
         in 5..11 -> "Good morning"
@@ -303,39 +230,6 @@ private fun Greeting(summary: String?, needsYou: Int) {
         }
         if (needsYou > 0) {
             StatusChip(if (needsYou == 1) "1 thing needs you" else "$needsYou things need you", Status.NEEDS_YOU, Modifier.padding(top = 10.dp))
-        }
-    }
-}
-
-/** Ask MindWheel: the brand's teal card with the mark; white text on it reads at 7:1 or better. */
-@Composable
-fun AskCard(nav: Nav) {
-    val x = extras
-    Surface(
-        shape = MaterialTheme.shapes.large, color = Color.Transparent,
-        modifier = Modifier.fillMaxWidth().padding(top = 16.dp)
-            .semantics(mergeDescendants = true) { role = Role.Button; contentDescription = "Ask MindWheel" },
-        onClick = { nav.go(Screen.NewSession(Mode.PLAN.id)) },
-    ) {
-        Box(Modifier.background(x.brand)) {
-            Row(Modifier.padding(start = 18.dp, end = 14.dp, top = 16.dp, bottom = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Default.AutoAwesome, contentDescription = null, tint = x.onBrand, modifier = Modifier.size(20.dp))
-                        Text("Ask MindWheel", style = MaterialTheme.typography.titleLarge, color = x.onBrand, modifier = Modifier.padding(start = 8.dp))
-                    }
-                    Text(
-                        "Anything the Mac can do: start a meeting, find a decision, set up a factory. Type or dictate.",
-                        style = MaterialTheme.typography.bodyMedium, color = x.onBrand, modifier = Modifier.padding(top = 6.dp),
-                    )
-                    Surface(shape = CircleShape, color = Color.White.copy(alpha = 0.18f), contentColor = x.onBrand, modifier = Modifier.padding(top = 12.dp)) {
-                        Text("Ask anything…", style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp))
-                    }
-                }
-                Box(Modifier.padding(start = 12.dp).size(64.dp).background(Color.White.copy(alpha = 0.14f), CircleShape), contentAlignment = Alignment.Center) {
-                    BrandMark(Modifier.size(44.dp), onBrand = true)
-                }
-            }
         }
     }
 }
@@ -397,61 +291,6 @@ private fun StatTile(s: Stat, modifier: Modifier, onClick: () -> Unit) {
             Text("${s.count}", style = MaterialTheme.typography.headlineMedium.copy(fontFamily = FontFamily.Default, fontWeight = FontWeight.Bold),
                 modifier = Modifier.padding(top = 8.dp))
             Text(s.label, style = MaterialTheme.typography.labelLarge)
-        }
-    }
-}
-
-/** Today's meetings on one card, the next one with Start on Mac. */
-private fun LazyListScope.meetingsToday(data: JsonObject, nav: Nav) {
-    val now = LocalTime.now()
-    val events = data.objects("events").map(CalendarEvent::parse)
-        .filter { it.status != "cancelled" && it.status != "filed" }
-        .filter { ev ->
-            ev.status == "live" || ev.date != LocalDate.now().toString() ||
-                runCatching { LocalTime.parse(CalendarEvent.clock(ev.end).padStart(5, '0')) }.getOrNull()?.isAfter(now) != false
-        }
-        .distinctBy { it.title to it.start }
-    val nextId = data.obj("next")?.text("id") ?: data.text("next")
-    if (events.isEmpty()) return
-    item(key = "meetings") {
-        val app = LocalApp.current
-        val scope = rememberCoroutineScope()
-        SectionTitle("Coming up today", trailing = { TextButton(onClick = { nav.go(Screen.MacMeeting) }) { Text("All") } })
-        GroupCard {
-            events.take(4).forEachIndexed { i, ev ->
-                val isNext = ev.id == nextId || ev.status == "live" || (nextId == null && i == 0)
-                Row(Modifier.fillMaxWidth().padding(vertical = 10.dp), verticalAlignment = Alignment.Top) {
-                    Column(Modifier.widthIn(min = 56.dp).padding(end = 12.dp)) {
-                        Text(CalendarEvent.clock(ev.start), style = MaterialTheme.typography.titleMedium,
-                            color = if (isNext) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface)
-                        Text(CalendarEvent.clock(ev.end), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                    Column(Modifier.weight(1f)) {
-                        Text(ev.title, style = MaterialTheme.typography.bodyLarge)
-                        val sub = listOf(if (ev.online) "Online" else "", ev.statusTitle.replaceFirstChar { it.uppercase() }).filter { it.isNotBlank() }.joinToString(" · ")
-                        if (sub.isNotBlank()) Text(sub, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        if (ev.status == "live") {
-                            Button(onClick = { nav.go(Screen.MacMeeting) }, modifier = Modifier.padding(top = 6.dp)) { Text("Open the live meeting") }
-                        } else if (isNext && ev.canStart) {
-                            Button(
-                                onClick = {
-                                    scope.launch {
-                                        val o = app.runAndReport("meeting.mac.start", jsonOf("event" to ev.id))
-                                        if (o?.ok == true) nav.go(Screen.MacMeeting)
-                                    }
-                                },
-                                modifier = Modifier.padding(top = 6.dp),
-                            ) {
-                                Icon(Icons.Default.Videocam, contentDescription = null, modifier = Modifier.size(18.dp))
-                                Text("Start on Mac", modifier = Modifier.padding(start = 8.dp))
-                            }
-                        }
-                    }
-                }
-            }
-            if (events.size > 4) {
-                TextButton(onClick = { nav.go(Screen.MacMeeting) }) { Text("${events.size - 4} more") }
-            }
         }
     }
 }

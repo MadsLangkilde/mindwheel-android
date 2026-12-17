@@ -1,24 +1,24 @@
 package dk.langkilde.mindwheel.ui
 
-import androidx.compose.animation.animateColorAsState
-import androidx.compose.foundation.background
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Chat
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.Code
-import androidx.compose.material.icons.filled.Map
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -30,7 +30,6 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
@@ -39,9 +38,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
@@ -100,6 +97,57 @@ object DrawerModel {
     fun modeBadge(sections: List<NavSection>, mode: Mode, inbox: Int? = null): Int =
         sections.distinctBy { it.id }.sumOf { badge(it, mode, inbox) }
 
+    /** The drawer's first rows: Home, Sessions, Factories, Testing. */
+    val MAIN: List<NavSection> = listOf(
+        NavSection("home", "Home"), NavSection("sessions", "Sessions"), NavSection("factories", "Factories"), NavSection("testing", "Testing"),
+    )
+    private val MAIN_IDS = setOf("home", "sessions", "factories", "testing", "test", "overview", "myWork", "more")
+    private val BUILD_HOME = setOf("overview", "myWork")
+
+    /** Where a first row goes, and in which mode: Home is Plan's, Factories and Testing are Build's, Sessions stays. */
+    fun mainPlace(s: NavSection, mode: Mode): DrawerPlace = when (s.id) {
+        "home" -> DrawerPlace(Mode.PLAN, s, Screen.Home)
+        "sessions" -> DrawerPlace(mode, s, Screen.Sessions(mode.id))
+        "factories" -> DrawerPlace(Mode.BUILD, s, Screen.Factories)
+        else -> DrawerPlace(Mode.BUILD, s, Screen.Test)
+    }
+
+    /** A first row's badge: sessions that wait (both modes), factory items that need the user. */
+    fun mainBadge(s: NavSection, structure: AppStructure): Int = when (s.id) {
+        "sessions" -> Mode.entries.sumOf { m -> structure.sections(m).filter { it.id == "sessions" }.sumOf { badge(it, m) } }
+        "factories" -> structure.sections(Mode.BUILD).filter { it.id == "factories" }.sumOf { badge(it, Mode.BUILD) }
+        else -> 0
+    }
+
+    /**
+     * The folded More group: both modes' other places, each once and opened in its own mode (Build's overview as My
+     * Work), then Skills and tools, Network and Everything else.
+     */
+    fun more(structure: AppStructure, kb: Collection<String> = emptyList(), meetingNotes: Boolean = false): List<DrawerPlace> {
+        val places = Mode.entries.flatMap { m ->
+            destinations(structure.sections(m), meetingNotes).filter { it.id !in MAIN_IDS || (m == Mode.BUILD && it.id in BUILD_HOME) }
+                .map { s -> DrawerPlace(m, if (s.id in BUILD_HOME) s.copy(title = "My Work") else s, s.screen(m, kb)) }
+        }
+        val extras = listOf(
+            DrawerPlace(Mode.PLAN, NavSection("skills", "Skills and tools"), Screen.SkillsTools()),
+            DrawerPlace(Mode.PLAN, NavSection("network", "Network"), Screen.Network),
+            DrawerPlace(Mode.PLAN, NavSection("more", "Everything else"), Screen.More),
+        )
+        return (places + extras).distinctBy { it.screen }
+    }
+
+    /**
+     * The drawer's short sessions list, from both modes: those that need the user, then those working, then the most
+     * recent, [max] in all. Archived ones, and Build's overview and questions unless they need the user, stay out.
+     */
+    fun shortList(all: List<SessionInfo>, max: Int = 6): List<SessionInfo> {
+        val mine = all.filter { inDrawer(it, Mode.PLAN) || inDrawer(it, Mode.BUILD) }.sortedByDescending { it.updated }
+        val needs = mine.filter { it.needsYou }
+        val working = mine.filter { !it.needsYou && (it.busy || it.state == "working") }
+        val rest = mine.filter { it !in needs && it !in working }
+        return (needs + working + rest).take(max)
+    }
+
     /** A badge's text: the count, or 99+. */
     fun badgeText(n: Int): String = if (n > 99) "99+" else "$n"
 
@@ -108,6 +156,9 @@ object DrawerModel {
         else -> s.space != "build"
     }
 }
+
+/** A place in the drawer: its row, the screen it opens and the mode that screen belongs to. */
+data class DrawerPlace(val mode: Mode, val section: NavSection, val screen: Screen)
 
 /** Opening from the drawer: a session or a new one takes the place of the one on screen instead of piling up. */
 private class DrawerNav(private val navigator: Navigator) : Nav(navigator) {
@@ -118,9 +169,11 @@ private class DrawerNav(private val navigator: Navigator) : Nav(navigator) {
 }
 
 /**
- * The app's navigation: Plan | Build, the mode's places as the Mac's sidebar has them, New session, the mode's
- * sessions (those that need you first), then the project and the Mac.
+ * The app's navigation, most used first: the Mac and project on one row; Home, Sessions, Factories and Testing; a
+ * short list of sessions (those that need you, then working, then recent) with All sessions; both modes' other places
+ * folded under More, each opening in its own mode; Settings last.
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun DrawerContent(
     navigator: Navigator,
@@ -162,38 +215,33 @@ fun DrawerContent(
     }
     val inbox = inboxLoad.value
 
+    val short = DrawerModel.shortList(all)
+    var moreOpen by rememberSaveable { mutableStateOf(false) }
+    val more = DrawerModel.more(structure, kb, meetingNotes = rememberMeetingNotesSupport() == true)
+    val inMore = more.any { it.screen == selected && it.mode == mode }
+
     Column(modifier.fillMaxHeight().verticalScroll(rememberScrollState()).padding(horizontal = 12.dp, vertical = 12.dp)) {
-        Row(Modifier.padding(start = 12.dp, bottom = 10.dp, top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.padding(start = 8.dp, bottom = 8.dp, top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             BrandMark(Modifier.size(28.dp))
-            Text("MindWheel", style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(start = 10.dp))
-        }
-        DrawerModeSwitch(mode, Mode.entries.associateWith { DrawerModel.modeBadge(structure.sections(it), it, inbox) }) { navigator.switchMode(it) }
-
-        var heading: String? = null
-        DrawerModel.destinations(sections, meetingNotes = rememberMeetingNotesSupport() == true).forEach { s ->
-            if (s.group != null && s.group != heading) DrawerHeading(s.group)
-            heading = s.group
-            val screen = s.screen(mode, kb)
-            DrawerRow(
-                s.title, sectionIcon(s.id, s.icon), selected = selected == screen && !state.canGoUp,
-                badge = DrawerModel.badge(s, mode, inbox),
-            ) { navigator.selectTab(screen); close() }
-        }
-
-        HorizontalDivider(Modifier.padding(vertical = 8.dp, horizontal = 12.dp), color = MaterialTheme.colorScheme.outlineVariant)
-        DrawerRow("New session", Icons.Default.Add, selected = state.top is Screen.NewSession) {
-            nav.go(newSessionFrom(state.top, mode, ask = false)); close()
-        }
-        Row(
-            Modifier.fillMaxWidth().padding(start = 16.dp, top = 12.dp, bottom = 2.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text("${mode.title} sessions", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.weight(1f).semantics { heading() })
-            TextButton(onClick = { navigator.selectTab(Screen.Sessions(mode.id)); close() }) {
-                Text("All")
+            FlowRow(
+                Modifier.weight(1f).padding(start = 10.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                MacPicker(compact = true) { navigator.go(it); close() }
+                ScopePicker(compact = true) { navigator.go(it); close() }
             }
         }
+
+        DrawerModel.MAIN.forEach { s ->
+            val p = DrawerModel.mainPlace(s, mode)
+            DrawerRow(
+                s.title, sectionIcon(s.id), selected = selected == p.screen && p.mode == mode && !state.canGoUp,
+                badge = DrawerModel.mainBadge(s, structure),
+            ) { navigator.open(p.mode, p.screen); close() }
+        }
+
+        DrawerHeading("Sessions")
         when {
             loaded.value == null && loaded.loading -> Row(Modifier.padding(start = 16.dp, top = 4.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                 CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp)
@@ -201,27 +249,41 @@ fun DrawerContent(
             }
             loaded.value == null && loaded.error != null -> Text(loaded.error, style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 4.dp))
-            loaded.value != null && sessions.isEmpty() -> Text("No ${mode.title} sessions yet.", style = MaterialTheme.typography.bodySmall,
+            loaded.value != null && short.isEmpty() -> Text("No sessions yet.", style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(start = 16.dp, top = 4.dp, bottom = 4.dp))
         }
-        sessions.forEach { s ->
+        short.forEach { s ->
             val open = (state.top as? Screen.SessionChat)?.id == s.id
             DrawerSessionRow(s, open) { openSession(app, ui, nav, s); close() }
         }
+        TextButton(onClick = { navigator.selectTab(Screen.Sessions(mode.id)); close() }, modifier = Modifier.padding(start = 4.dp)) {
+            Text("All sessions")
+        }
 
-        val usage by app.usage.collectAsState()
-        usage?.let { u ->
-            HorizontalDivider(Modifier.padding(vertical = 8.dp, horizontal = 12.dp), color = MaterialTheme.colorScheme.outlineVariant)
-            Column(Modifier.padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 4.dp)) {
-                Text("${u.brain} usage", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(bottom = 8.dp).semantics { heading() })
-                UsageSummary(u)
+        NavigationDrawerItem(
+            label = { Text("More", style = MaterialTheme.typography.labelLarge) },
+            selected = false,
+            onClick = { moreOpen = !moreOpen },
+            icon = { Icon(sectionIcon("more"), contentDescription = null) },
+            badge = { FoldChevron(moreOpen || inMore) },
+            colors = drawerItemColors(),
+            modifier = Modifier.heightIn(min = 48.dp).semantics { stateDescription = if (moreOpen || inMore) "Open" else "Folded" },
+        )
+        AnimatedVisibility(moreOpen || inMore) {
+            Column(Modifier.padding(start = 12.dp)) {
+                more.forEach { p ->
+                    DrawerRow(
+                        p.section.title, sectionIcon(p.section.id, p.section.icon), selected = selected == p.screen && p.mode == mode && !state.canGoUp,
+                        badge = DrawerModel.badge(p.section, p.mode, inbox),
+                    ) { navigator.open(p.mode, p.screen); close() }
+                }
             }
         }
 
         HorizontalDivider(Modifier.padding(vertical = 8.dp, horizontal = 12.dp), color = MaterialTheme.colorScheme.outlineVariant)
-        ScopePicker { navigator.go(it); close() }
-        MacPicker { navigator.go(it); close() }
+        DrawerRow("Settings", Icons.Default.Settings, selected = selected == Screen.Connection && !state.canGoUp) {
+            navigator.selectTab(Screen.Connection); close()
+        }
     }
 }
 
@@ -270,12 +332,17 @@ private fun DrawerSessionRow(s: SessionInfo, open: Boolean, onClick: () -> Unit)
                 val status = when {
                     s.needsYou -> listOfNotNull(s.waitsFor ?: SessionGroups.stateTitle(s.state.ifBlank { "waiting" }), s.factoryName).joinToString(" · ")
                     s.busy || s.state == "working" -> "Working"
+                    s.canBeArchived -> "Can be archived"
                     else -> ""
                 }
                 if (status.isNotEmpty()) {
                     Text(status, style = MaterialTheme.typography.labelSmall, maxLines = 2,
                         overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
-                        color = if (s.needsYou) extras.needsYou.dot else MaterialTheme.colorScheme.onSurfaceVariant)
+                        color = when {
+                            s.needsYou -> extras.needsYou.dot
+                            s.canBeArchived && !s.busy -> MaterialTheme.colorScheme.primary
+                            else -> MaterialTheme.colorScheme.onSurfaceVariant
+                        })
                 }
             }
         },
@@ -291,34 +358,4 @@ private fun DrawerSessionRow(s: SessionInfo, open: Boolean, onClick: () -> Unit)
         colors = drawerItemColors(),
         modifier = Modifier.heightIn(min = 48.dp).semantics { contentDescription = s.title + if (s.needsYou) ", needs you" else "" },
     )
-}
-
-/** Plan | Build at the top of the drawer, as at the top of the Mac's window; the other mode with its rows' badges together. */
-@Composable
-private fun DrawerModeSwitch(mode: Mode, needs: Map<Mode, Int>, onPick: (Mode) -> Unit) {
-    val cs = MaterialTheme.colorScheme
-    Surface(shape = CircleShape, color = cs.surfaceContainerHigh, modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 4.dp)) {
-        Row(Modifier.padding(3.dp), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-            Mode.entries.forEach { m ->
-                val on = m == mode
-                val bg by animateColorAsState(if (on) cs.primary else Color.Transparent, label = "modeBg")
-                val fg by animateColorAsState(if (on) cs.onPrimary else cs.onSurfaceVariant, label = "modeFg")
-                val n = if (on) 0 else needs[m] ?: 0
-                Row(
-                    Modifier.weight(1f).heightIn(min = 44.dp).clip(CircleShape).background(bg)
-                        .selectable(on, role = Role.Tab) { onPick(m) }
-                        .semantics { contentDescription = m.title + if (n > 0) ", $n need you" else "" }
-                        .padding(horizontal = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.Center,
-                ) {
-                    Icon(if (m == Mode.PLAN) Icons.Default.Map else Icons.Default.Code, contentDescription = null, tint = fg,
-                        modifier = Modifier.size(18.dp))
-                    Text(m.title, style = MaterialTheme.typography.labelLarge, color = fg, maxLines = 1,
-                        modifier = Modifier.padding(start = 6.dp))
-                    AttentionBadge(n, Modifier.padding(start = 6.dp))
-                }
-            }
-        }
-    }
 }

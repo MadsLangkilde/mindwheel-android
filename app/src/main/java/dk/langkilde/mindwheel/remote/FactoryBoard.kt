@@ -60,6 +60,8 @@ data class FactoryBoard(
         val landing: Landing?,
         /** The user queued it: the factory takes it first (`factory.queue`). */
         val queued: Boolean = false,
+        /** Waits in In review or Needs you with its session idle: the user may move it to Done (`factory.item.done`). */
+        val canFinish: Boolean = false,
     ) {
         val isTask get() = kind == "task"
 
@@ -132,11 +134,30 @@ data class FactoryBoard(
     fun card(workItem: Int): Card? = lanes.asSequence().flatMap { it.cards }.firstOrNull { it.workItem == workItem }
     val needsYou: Int get() = lane(NEEDS_YOU)?.count ?: 0
 
+    /**
+     * The board with [workItems] already in Done, first there, as the user just moved them: what the Mac shows next
+     * either way. Cards that are in Done already stay as they are.
+     */
+    fun movedToDone(workItems: Set<Int>): FactoryBoard {
+        if (workItems.isEmpty() || lane(DONE) == null) return this
+        val moving = lanes.filter { it.id != DONE }.flatMap { l -> l.cards.filter { it.workItem in workItems } }
+        if (moving.isEmpty()) return this
+        val gone = moving.map { it.workItem }.toSet()
+        return copy(lanes = lanes.map { l ->
+            if (l.id == DONE) l.copy(cards = moving.map { it.copy(lane = DONE, waits = null, canFinish = false, busy = false) } + l.cards, count = l.count + moving.size)
+            else {
+                val kept = l.cards.filter { it.workItem !in gone }
+                l.copy(cards = kept, count = (l.count - (l.cards.size - kept.size)).coerceAtLeast(0))
+            }
+        })
+    }
+
     companion object {
         const val NEEDS_YOU = "needsYou"
         const val UP_NEXT = "upNext"
         const val REVIEW = "review"
-        val LANES = listOf(UP_NEXT, "working", NEEDS_YOU, "review", "done")
+        const val DONE = "done"
+        val LANES = listOf(UP_NEXT, "working", NEEDS_YOU, "review", DONE)
 
         fun parse(o: JsonObject): FactoryBoard {
             val f = o.obj("factory")
@@ -181,6 +202,7 @@ data class FactoryBoard(
                 },
                 landing = o.obj("landing")?.let(Landing::parse),
                 queued = o.bool("queued") == true,
+                canFinish = o.bool("canFinish") == true,
             )
         }
 

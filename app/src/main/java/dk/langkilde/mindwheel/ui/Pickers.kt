@@ -61,7 +61,20 @@ fun macStatus(mac: StoredPairing, active: Boolean, conn: ConnectionState): Pair<
 
 /** A row in the drawer that opens a menu: the current project or Mac. Its text wraps rather than being cut off. */
 @Composable
-private fun PickerRow(icon: ImageVector, heading: String, value: String, detail: String?, description: String, onClick: () -> Unit) {
+private fun PickerRow(icon: ImageVector, heading: String, value: String, detail: String?, description: String, compact: Boolean = false, onClick: () -> Unit) {
+    if (compact) {
+        Surface(
+            onClick = onClick, shape = CircleShape, color = MaterialTheme.colorScheme.surfaceContainerHigh, contentColor = MaterialTheme.colorScheme.onSurface,
+            modifier = Modifier.heightIn(min = 40.dp).semantics { contentDescription = description },
+        ) {
+            Row(Modifier.padding(start = 12.dp, end = 8.dp, top = 6.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(18.dp))
+                Text(value, style = MaterialTheme.typography.labelLarge, maxLines = 2, modifier = Modifier.padding(start = 6.dp).widthIn(max = 200.dp))
+                Icon(Icons.Default.ExpandMore, contentDescription = null, modifier = Modifier.size(18.dp))
+            }
+        }
+        return
+    }
     Surface(
         onClick = onClick, shape = CircleShape, color = Color.Transparent, contentColor = MaterialTheme.colorScheme.onSurface,
         modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp).semantics { contentDescription = description },
@@ -96,7 +109,7 @@ private fun Selected(on: Boolean) {
  * opens Connection.
  */
 @Composable
-fun MacPicker(go: (Screen) -> Unit) {
+fun MacPicker(compact: Boolean = false, go: (Screen) -> Unit) {
     val app = LocalApp.current
     val pairings by app.connection.pairings.collectAsState()
     val conn by app.connection.state.collectAsState()
@@ -104,7 +117,7 @@ fun MacPicker(go: (Screen) -> Unit) {
     var open by remember { mutableStateOf(false) }
     val (status, _) = macStatus(active, true, conn)
     Box {
-        PickerRow(Icons.Default.LaptopMac, "Mac", active.macName, status, "Mac: ${active.macName}, $status. Switch Mac") {
+        PickerRow(Icons.Default.LaptopMac, "Mac", active.macName, status, "Mac: ${active.macName}, $status. Switch Mac", compact) {
             if (pairings.macs.size < 2) go(Screen.Connection) else open = true
         }
         DropdownMenu(expanded = open, onDismissRequest = { open = false }, modifier = Modifier.widthIn(max = 320.dp)) {
@@ -141,7 +154,7 @@ fun MacPicker(go: (Screen) -> Unit) {
  * too" a pick also makes it the Mac's current one. Stays usable while the Mac is away, from what it said last.
  */
 @Composable
-fun ScopePicker(go: (Screen) -> Unit) {
+fun ScopePicker(compact: Boolean = false, go: (Screen) -> Unit) {
     val app = LocalApp.current
     val hello by app.connection.lastHello.collectAsState()
     val settings by app.settings.collectAsState()
@@ -154,7 +167,7 @@ fun ScopePicker(go: (Screen) -> Unit) {
     val chosen = scopes.firstOrNull { it.id == current }
     val label = chosen?.let(Scopes::label) ?: current ?: "Pick a project"
     Box {
-        PickerRow(Icons.Default.Folder, "Project", label, null, "Project: $label. Change project") { open = true }
+        PickerRow(Icons.Default.Folder, "Project", label, null, "Project: $label. Change project", compact) { open = true }
         DropdownMenu(expanded = open, onDismissRequest = { open = false }, modifier = Modifier.widthIn(max = 320.dp)) {
             if (scopes.isEmpty()) {
                 Text(

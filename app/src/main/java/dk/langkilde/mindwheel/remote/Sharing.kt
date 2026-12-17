@@ -28,6 +28,27 @@ data class Suggestion(
 }
 
 /**
+ * Adding or dismissing suggestions: Add All and Dismiss All send every id in one call; a note (one suggestion) has
+ * Claude work it into the suggestion before it is added, which takes up to a few minutes (Mac 2026-12-16 and later;
+ * older Macs ignore it).
+ */
+object SuggestionDecision {
+    const val NOTE_TIMEOUT_MS = 300_000L
+    const val NOTE_HINT = "Note to work in when adding (optional)"
+
+    fun hasNote(note: String?) = !note.isNullOrBlank()
+
+    fun addLabel(note: String?) = if (hasNote(note)) "Add with Note" else "Add"
+
+    fun method(add: Boolean) = if (add) "inbox.approve" else "inbox.reject"
+
+    fun params(ids: List<String>, add: Boolean, note: String? = null): JsonObject =
+        jsonOf("ids" to ids, "note" to note?.trim()?.takeIf { add && ids.size == 1 && it.isNotEmpty() })
+
+    fun timeoutMs(add: Boolean, note: String?): Long = if (add && hasNote(note)) NOTE_TIMEOUT_MS else 30_000L
+}
+
+/**
  * Whether an entry is private (only in the knowledge base on the Mac) or shared (a copy in the project's
  * repository), as `entry.get` and `entry.share` say it. [title] says it in words.
  */

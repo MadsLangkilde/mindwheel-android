@@ -17,6 +17,8 @@ sealed interface Screen {
     @Serializable data class Sessions(val space: String = "plan", val filter: String? = null) : Screen
     @Serializable data object Voice : Screen
     @Serializable data object More : Screen
+    /** Which cards Home shows, and in what order. */
+    @Serializable data object CustomiseHome : Screen
     /**
      * Ask MindWheel: the description and suggestions; a session is made from the first thing written or said. [ask]:
      * a question, kept apart from the work sessions; false for a work session started from a sessions list. With
@@ -73,6 +75,8 @@ sealed interface Screen {
     @Serializable data class WorkItemDetail(val item: JsonObject) : Screen
     @Serializable data class Entry(val id: String) : Screen
     @Serializable data class SessionChat(val id: String, val title: String, val archived: Boolean = false) : Screen
+    /** A session started outside MindWheel (a terminal, Claude desktop): read it, carry it on here or ignore it. */
+    @Serializable data class OutsideSession(val id: String, val title: String) : Screen
     @Serializable data class MeetingDetail(val id: String, val title: String) : Screen
     @Serializable data object LiveMeeting : Screen
     @Serializable data class Web(val title: String, val url: String, val preview: Boolean) : Screen
@@ -217,6 +221,9 @@ data class NavState(
         return withCurrent(ModeHistory(tabs, tabs.lastIndex)).copy(nextId = nextId + 1)
     }
 
+    /** Opens [root] as a section of [to], switching to that mode first when needed (the drawer's places of either mode). */
+    fun open(to: Mode, root: Screen): NavState = switchMode(to).selectTab(root)
+
     /** Plan | Build: each mode keeps its stacks; back returns to the mode switched from, once, from the start section. */
     fun switchMode(to: Mode): NavState = if (to == mode) this else copy(mode = to, previousMode = mode)
 
@@ -274,6 +281,7 @@ class Navigator(initial: NavState) {
     fun replace(s: Screen) { state = state.replace(s) }
     fun selectTab(root: Screen) = leave { state = state.selectTab(root) }
     fun switchMode(to: Mode) = leave { state = state.switchMode(to) }
+    fun open(to: Mode, root: Screen) = leave { state = state.open(to, root) }
     fun openFromList(listId: Long, s: Screen) = leave { state = state.openFromList(listId, s) }
     fun restart() { state = state.restarted() }
 

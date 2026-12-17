@@ -454,11 +454,11 @@ private fun EndLiveWhenLeft(navigator: Navigator) {
     val talking = live.session.takeIf { live.active } ?: voiceUi.session.takeIf { voiceOn }
     val startingNew = (live.active && live.fromNew && live.session == null) || (voiceOn && voiceUi.newSession != null && voiceUi.session == null)
     val state = navigator.state
-    LaunchedEffect(talking, startingNew, state) {
+    LaunchedEffect(talking, startingNew, state, app.livePlaces.toList()) {
         val onNew = state.top is Screen.NewSession
         val open = when {
-            talking != null -> onNew || state.history.any { (it.screen as? Screen.SessionChat)?.id == talking }
-            startingNew -> onNew
+            talking != null -> onNew || talking in app.livePlaces || state.history.any { (it.screen as? Screen.SessionChat)?.id == talking }
+            startingNew -> onNew || app.liveNewOwner?.let { "new:$it" in app.livePlaces } == true
             else -> true
         }
         if (!open) app.endLive()
@@ -472,6 +472,7 @@ fun Screen.title(): String = when (this) {
     is Screen.Sessions -> SessionFilter.of(filter)?.title ?: "Sessions"
     Screen.Voice -> "Voice"
     Screen.More -> "More"
+    Screen.CustomiseHome -> "Customise Home"
     is Screen.NewSession -> when {
         factory != null -> "New session" + (factoryName?.let { " about $it" } ?: "")
         ask -> "Ask MindWheel"
@@ -491,7 +492,7 @@ fun Screen.title(): String = when (this) {
     is Screen.FactoryBoard -> name
     is Screen.FactoryItem -> "#$workItem"
     Screen.Test -> "Test"
-    Screen.Connection -> "Connection"
+    Screen.Connection -> "Settings"
     is Screen.PairMac -> if (fingerprint.isBlank()) "Pair another Mac" else "Pair with $name"
     Screen.Projects -> "Projects"
     is Screen.ProjectEditor -> if (id == null) "New project" else "Edit project"
@@ -516,6 +517,7 @@ fun Screen.title(): String = when (this) {
     is Screen.WorkItemDetail -> "Work item"
     is Screen.Entry -> "Entry"
     is Screen.SessionChat -> "Session"
+    is Screen.OutsideSession -> "Started outside"
     is Screen.MeetingDetail -> "Meeting"
     Screen.LiveMeeting -> "Meeting on this phone"
     is Screen.Web -> title
@@ -889,6 +891,7 @@ private fun ScreenContent(nav: Nav, screen: Screen) {
         is Screen.Sessions -> SessionsScreen(nav, Mode.of(s.space), SessionFilter.of(s.filter))
         Screen.Voice -> VoiceScreen(nav)
         Screen.More -> MoreScreen(nav)
+        Screen.CustomiseHome -> CustomiseHomeScreen()
         is Screen.NewSession -> NewSessionScreen(nav, Mode.of(s.space), ask = s.ask, factory = s.factory, factoryName = s.factoryName)
         is Screen.NewTask -> NewTaskScreen(nav, s.factory, s.factoryName)
         is Screen.Facts -> FactsScreen(nav, s.proposed, s.section)
@@ -924,6 +927,7 @@ private fun ScreenContent(nav: Nav, screen: Screen) {
         is Screen.WorkItemDetail -> WorkItemScreen(s.item)
         is Screen.Entry -> EntryScreen(nav, s.id)
         is Screen.SessionChat -> SessionChatScreen(nav, s.id, s.title)
+        is Screen.OutsideSession -> OutsideSessionScreen(nav, s.id, s.title)
         is Screen.MeetingDetail -> MeetingDetailScreen(nav, s.id, s.title)
         Screen.LiveMeeting -> LiveMeetingScreen(nav)
         is Screen.Web -> WebScreen(s.title, s.url, s.preview)

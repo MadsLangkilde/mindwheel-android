@@ -140,6 +140,12 @@ data class SessionInfo(
     val connectionLost: Boolean = false,
     /** Its last error can be retried with `session.retry`. */
     val canRetry: Boolean = false,
+    /** While it needs the user: the reply it waits on, its choices and previews (Mac 2026-12-17 and later). */
+    val question: WaitingQuestion? = null,
+    /** A repository it works in that isn't a project in MindWheel, offered to add (`session.folder`). */
+    val foreignFolder: String? = null,
+    /** It carries on a session started outside MindWheel: `together` or `takeOver`. */
+    val carry: String? = null,
 ) {
     /** "Limit · carries on 14:32", for a session a usage limit stopped. */
     fun limitText(now: Instant = Instant.now(), zone: ZoneId = ZoneId.systemDefault()): String? =
@@ -152,6 +158,12 @@ data class SessionInfo(
     val incognito: Boolean get() = keeping == "incognito"
 
     val needsYou: Boolean get() = !archived && (needsYouFlag ?: (state == "waiting" || state == "blocked"))
+
+    /**
+     * Done, and waits only for the user's word to archive it: "Can be archived", not counted as waiting. A Mac older
+     * than 2026-12-16 sends `needsYou` true with `offersArchive`, and that stays "Needs you".
+     */
+    val canBeArchived: Boolean get() = offersArchive && !archived && !needsYou
 
     val isLink: Boolean get() = linkScreen != null || id.startsWith("link:")
 
@@ -185,6 +197,7 @@ data class SessionInfo(
             aboutFactoryId = o.obj("aboutFactory")?.text("id")?.takeIf { it.isNotBlank() },
             aboutFactoryName = o.obj("aboutFactory")?.string("name"),
             asks = SessionAsk.parse(o.obj("asks")),
+            question = WaitingQuestion.parse(o.obj("question")),
             asksArchive = o.bool("asksArchive") == true,
             offersArchive = o.bool("offersArchive") == true,
             background = SessionBackground.parse(o.obj("background")),
@@ -193,6 +206,8 @@ data class SessionInfo(
             progress = dk.langkilde.mindwheel.remote.SessionProgress.parse(o.obj("progress")),
             connectionLost = o.bool("connectionLost") == true,
             canRetry = o.bool("canRetry") == true,
+            foreignFolder = o.string("foreignFolder")?.takeIf { it.isNotBlank() },
+            carry = o.string("carry")?.takeIf { it.isNotBlank() },
         )
     }
 }
@@ -250,6 +265,19 @@ data class TrustAsk(val folders: List<String>, val why: String) {
 }
 
 /** `asks` on a session: the question, and the answers offered (a "(Recommended)" one marked, as in ```choices). */
+/** `sessions.list`'s `question`: what a session that needs the user waits on, so its card needs no `session.get`. */
+data class WaitingQuestion(val text: String, val options: List<String>, val previews: dk.langkilde.mindwheel.remote.ChatPreviews?) {
+    companion object {
+        fun parse(o: JsonObject?): WaitingQuestion? {
+            if (o == null) return null
+            val text = o.string("text")?.trim().orEmpty()
+            val options = o.strings("options").filter { it.isNotBlank() }
+            if (text.isEmpty() && options.isEmpty()) return null
+            return WaitingQuestion(text, options, dk.langkilde.mindwheel.remote.ChatPreviews.parse(o.obj("previews")))
+        }
+    }
+}
+
 data class SessionAsk(val question: String, val options: List<dk.langkilde.mindwheel.remote.ChoiceOption>) {
     companion object {
         fun parse(o: JsonObject?): SessionAsk? {

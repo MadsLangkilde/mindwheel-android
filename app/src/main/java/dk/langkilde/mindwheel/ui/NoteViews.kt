@@ -15,6 +15,7 @@ import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -25,6 +26,8 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -42,16 +45,20 @@ import dk.langkilde.mindwheel.remote.Sharing
 import dk.langkilde.mindwheel.remote.SharingDefault
 import dk.langkilde.mindwheel.remote.SharingDefaults
 import dk.langkilde.mindwheel.remote.Suggestion
+import dk.langkilde.mindwheel.remote.SuggestionDecision
 import dk.langkilde.mindwheel.remote.int
 import dk.langkilde.mindwheel.remote.jsonOf
 import dk.langkilde.mindwheel.remote.obj
 import dk.langkilde.mindwheel.remote.text
 import dk.langkilde.mindwheel.remote.userMessage
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
 /**
  * What a session or an entry suggests adding to the knowledge base, as cards in the layout: where each would go, what
- * it is and why, with Add (`inbox.approve`) and Dismiss (`inbox.reject`), and Add all when there are several.
+ * it is and why, with Add (`inbox.approve`) and Dismiss (`inbox.reject`), and Add All and Dismiss All when there are
+ * several. Each has an optional note that Claude works in before it is added ("Add with Note"); that takes a while, so
+ * its card shows a spinner until the Mac answers, and the Mac's error on the card when it fails.
  * [onChanged] loads again after a decision.
  */
 @Composable
@@ -62,41 +69,81 @@ fun SuggestionCards(
     title: String = "Suggested for your knowledge base",
 ) {
     val app = LocalApp.current
-    val scope = rememberCoroutineScope()
-    var gone by remember { mutableStateOf(setOf<String>()) }
-    var busy by remember { mutableStateOf(setOf<String>()) }
-    val shown = suggestions.filter { it.id !in gone }
+    val work = SuggestionWork
+    val shown = suggestions.filter { it.id !in work.gone }
     if (shown.isEmpty()) return
+    val busy = work.busy
+    val notes = work.notes
+    val errors = work.errors
 
-    fun decide(list: List<Suggestion>, add: Boolean) {
+    fun decide(list: List<Suggestion>, add: Boolean, note: String? = null) {
         val ids = list.map { it.id }
-        busy = busy + ids
-        scope.launch {
+        val errorKey = list.singleOrNull()?.id ?: ALL
+        busy.addAll(ids)
+        errors.remove(errorKey)
+        // The app's scope: adding with a note takes minutes, and the cards may scroll away meanwhile.
+        app.scope.launch {
             try {
-                app.call(if (add) "inbox.approve" else "inbox.reject", jsonOf("ids" to ids))
-                gone = gone + ids
-                val what = list.singleOrNull()?.let { "“${it.title}”" } ?: "${list.size} suggestions"
+                app.call(SuggestionDecision.method(add), SuggestionDecision.params(ids, add, note), SuggestionDecision.timeoutMs(add, note))
+                work.gone.addAll(ids)
+                ids.forEach(notes::remove)
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
-                app.problem(e)
+                errors[errorKey] = e.userMessage()
             }
-            busy = busy - ids.toSet()
+            busy.removeAll(ids.toSet())
             onChanged()
         }
     }
 
     Column(modifier.fillMaxWidth()) {
-        SectionTitle(title) {
-            if (shown.size > 1) TextButton(enabled = shown.none { it.id in busy }, onClick = { decide(shown, true) }) { Text("Add all") }
+        SectionTitle(title)
+        if (shown.size > 1) {
+            ChipFlow(Modifier.padding(bottom = 6.dp)) {
+                val enabled = shown.none { it.id in busy }
+                FilledTonalButton(enabled = enabled, onClick = { decide(shown, true) }) { Text("Add All") }
+                TextButton(enabled = enabled, onClick = { decide(shown, false) }) { Text("Dismiss All") }
+            }
         }
+        errors[ALL]?.let { ErrorLine(it) }
         shown.forEach { s ->
-            SuggestionCard(s, busy = s.id in busy, onAdd = { decide(listOf(s), true) }, onDismiss = { decide(listOf(s), false) })
+            SuggestionCard(
+                s, busy = s.id in busy, note = notes[s.id].orEmpty(), error = errors[s.id],
+                onNote = { notes[s.id] = it },
+                onAdd = { decide(listOf(s), true, notes[s.id]) },
+                onDismiss = { decide(listOf(s), false) },
+            )
         }
     }
 }
 
+private const val ALL = ":all"
+
+/**
+ * The suggestion cards' work, kept while the app runs: what is being added or dismissed, what is gone, the notes typed
+ * and the Mac's errors, so a card that scrolls away and back still shows its spinner, note and error.
+ */
+private object SuggestionWork {
+    val busy = mutableStateListOf<String>()
+    val gone = mutableStateListOf<String>()
+    val notes = mutableStateMapOf<String, String>()
+    val errors = mutableStateMapOf<String, String>()
+}
+
 @Composable
-private fun SuggestionCard(s: Suggestion, busy: Boolean, onAdd: () -> Unit, onDismiss: () -> Unit) {
+private fun ErrorLine(text: String) {
+    Text(text, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error,
+        modifier = Modifier.padding(top = 2.dp, bottom = 6.dp))
+}
+
+@Composable
+private fun SuggestionCard(
+    s: Suggestion, busy: Boolean, note: String, error: String?,
+    onNote: (String) -> Unit, onAdd: () -> Unit, onDismiss: () -> Unit,
+) {
     val cs = MaterialTheme.colorScheme
+    val withNote = SuggestionDecision.hasNote(note)
     Surface(color = cs.surfaceContainerLow, shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp)) {
         Column(Modifier.padding(start = 12.dp, end = 12.dp, top = 10.dp, bottom = 4.dp)) {
             if (s.section.isNotBlank()) {
@@ -107,10 +154,26 @@ private fun SuggestionCard(s: Suggestion, busy: Boolean, onAdd: () -> Unit, onDi
             if (s.reason.isNotBlank()) {
                 Text(s.reason, style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant, modifier = Modifier.padding(top = 2.dp))
             }
+            OutlinedTextField(
+                value = note, onValueChange = onNote, enabled = !busy,
+                placeholder = { Text(SuggestionDecision.NOTE_HINT) },
+                textStyle = MaterialTheme.typography.bodyMedium, maxLines = 6,
+                modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
+            )
             ChipFlow(Modifier.padding(top = 4.dp)) {
-                FilledTonalButton(enabled = !busy, onClick = onAdd) { Text("Add") }
+                FilledTonalButton(enabled = !busy, onClick = onAdd) { Text(SuggestionDecision.addLabel(note)) }
                 TextButton(enabled = !busy, onClick = onDismiss) { Text("Dismiss") }
+                if (busy) {
+                    Row(Modifier.padding(top = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                        CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+                        if (withNote) {
+                            Text("Working your note in…", style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant,
+                                modifier = Modifier.padding(start = 8.dp))
+                        }
+                    }
+                }
             }
+            error?.let { ErrorLine(it) }
         }
     }
 }

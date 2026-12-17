@@ -1,5 +1,8 @@
 package dk.langkilde.mindwheel.ui
 
+import dk.langkilde.mindwheel.remote.string
+import androidx.compose.material.icons.filled.DoneAll
+import dk.langkilde.mindwheel.voice.NewSessionSpec
 import android.content.Intent
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -114,7 +117,8 @@ fun FactoryBoardScreen(nav: Nav, id: String) {
     val settings by app.settings.collectAsState()
     val scope = rememberCoroutineScope()
     val (state, failure, reload) = rememberBoard(id)
-    val board = state.value
+    val (moved, finishing, finish) = rememberFinisher(id) { reload(false) }
+    val board = state.value?.movedToDone(moved)
     var pending by remember(id) { mutableStateOf<String?>(null) }
     val quickWork = rememberQuickWork()
     var queuedNow by remember(id) { mutableStateOf(mapOf<Int, Boolean>()) }
@@ -146,6 +150,16 @@ fun FactoryBoardScreen(nav: Nav, id: String) {
         },
     )
 
+    WithInlineSession(panel = {
+        InlineSessionPanel(
+            place = "factory-$id",
+            spec = NewSessionSpec(Mode.BUILD.id, assistant = false, factory = id),
+            scopeId = null,
+            placeholder = "Ask about ${board?.name ?: "this factory"}…",
+            nav = nav,
+            modifier = Modifier.padding(top = 4.dp),
+        )
+    }) {
     PullToRefreshBox(isRefreshing = state.refreshing, onRefresh = { reload(true) }, modifier = Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = 24.dp)) {
             LoadStatus(state, { reload(true) }, skeletonRows = 4)
@@ -161,10 +175,11 @@ fun FactoryBoardScreen(nav: Nav, id: String) {
                     Choice("List", settings.factoryBoardList) { app.updateSettings { it.copy(factoryBoardList = true) } }
                 }
                 val open: (FactoryBoard.Card) -> Unit = { c -> nav.go(Screen.FactoryItem(board.id, c.workItem, c.title)) }
-                val actions = CardActions(board.id, nav) { reload(false) }
+                val actions = CardActions(board.id, nav, { reload(false) }, finish = finish, finishing = { it.workItem in finishing })
                 if (settings.factoryBoardList) BoardList(board, queue, actions, open) else BoardLanes(board, open, queue, actions)
             }
         }
+    }
     }
 }
 
@@ -212,7 +227,51 @@ internal class QueueActions(
 )
 
 /** What a card on the user's own board can do beyond opening: show a question's previews, answer a review. */
-internal class CardActions(val factory: String, val nav: Nav, val reload: () -> Unit)
+internal class CardActions(
+    val factory: String,
+    val nav: Nav,
+    val reload: () -> Unit,
+    /** Moving a card to Done by hand (`factory.item.done`), and whether that is under way for one. */
+    val finish: ((FactoryBoard.Card) -> Unit)? = null,
+    val finishing: (FactoryBoard.Card) -> Boolean = { false },
+)
+
+/** Move to Done, for a card that waits in In review or Needs you with nothing left to do; a spinner while it goes. */
+@Composable
+internal fun MoveToDoneButton(c: FactoryBoard.Card, finishing: Boolean, onFinish: () -> Unit, modifier: Modifier = Modifier) {
+    if (!c.canFinish || (c.lane != FactoryBoard.REVIEW && c.lane != FactoryBoard.NEEDS_YOU)) return
+    if (finishing) Loading(modifier, text = "Moving to Done…")
+    else OutlinedButton(onClick = onFinish, modifier = modifier) {
+        Icon(Icons.Default.DoneAll, contentDescription = null, modifier = Modifier.size(18.dp))
+        Text("Move to Done", modifier = Modifier.padding(start = 6.dp))
+    }
+}
+
+/**
+ * Moves a card to Done by hand: at once on the board, then `factory.item.done`, whose words go in the notice line. If
+ * the Mac says no, the card goes back where it was.
+ */
+@Composable
+internal fun rememberFinisher(factory: String, reload: () -> Unit): Triple<Set<Int>, Set<Int>, (FactoryBoard.Card) -> Unit> {
+    val app = LocalApp.current
+    var moved by remember(factory) { mutableStateOf(setOf<Int>()) }
+    var going by remember(factory) { mutableStateOf(setOf<Int>()) }
+    val finish: (FactoryBoard.Card) -> Unit = { c ->
+        going = going + c.workItem
+        moved = moved + c.workItem
+        app.scope.launch {
+            try {
+                val o = app.runAndReport("factory.item.done", jsonOf("factory" to factory, "work_item" to c.workItem))
+                if (o?.ok == true) (o.data?.string("text") ?: o.speech).takeIf { it.isNotBlank() }?.let { app.show(it) }
+                else moved = moved - c.workItem
+            } finally {
+                going = going - c.workItem
+                reload()
+            }
+        }
+    }
+    return Triple(moved, going, finish)
+}
 
 /** What testing the default branch gives: the answer to "what's in main?". */
 @Composable
@@ -327,7 +386,7 @@ private fun BoardCard(c: FactoryBoard.Card, onClick: () -> Unit, queue: QueueAct
             }
             Text(c.title, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium, maxLines = 4,
                 modifier = Modifier.padding(top = 4.dp))
-            if (actions != null) w?.previews?.takeIf { w.kind == "session" }?.let { p ->
+            if (actions != null) w?.previews?.let { p ->
                 ReviewOptionsButton(p, Modifier.padding(top = 6.dp)) { actions.nav.go(previewScreen(p)) }
             }
             val line = w?.line ?: c.now
@@ -339,6 +398,7 @@ private fun BoardCard(c: FactoryBoard.Card, onClick: () -> Unit, queue: QueueAct
             if (actions != null && w != null && w.isReview && reviews) {
                 ReviewActions(actions.factory, c, w, actions.nav, actions.reload, Modifier.padding(top = 6.dp))
             }
+            actions?.finish?.let { f -> MoveToDoneButton(c, actions.finishing(c), { f(c) }, Modifier.padding(top = 6.dp)) }
             val queued = queue?.queued?.invoke(c) ?: c.queued
             ChipFlow(Modifier.padding(top = 6.dp)) {
                 if (queued) StatusChip("Queued", Status.RUNNING)
@@ -453,7 +513,8 @@ fun FactoryItemScreen(nav: Nav, factory: String, workItem: Int) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val (state, failure, reload) = rememberBoard(factory)
-    val board = state.value
+    val (moved, finishing, finish) = rememberFinisher(factory) { reload(false) }
+    val board = state.value?.movedToDone(moved)
     val card = board?.card(workItem)
     var confirm by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
@@ -501,6 +562,7 @@ fun FactoryItemScreen(nav: Nav, factory: String, workItem: Int) {
         }
         lane?.let { Text(it.caption, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp)) }
         if (busy) LinearProgressIndicator(Modifier.fillMaxWidth().padding(vertical = 6.dp))
+        MoveToDoneButton(card, card.workItem in finishing, { finish(card) }, Modifier.padding(top = 8.dp))
 
         card.waits?.let { w -> WaitsCard(w, card, busy, lock.takeIf { w.kind != "question" }, onAnswer = { answer ->
             if (w.kind == "question" && w.question != null) run("factory.answer", jsonOf("question" to w.question, "answer" to answer))
@@ -508,7 +570,8 @@ fun FactoryItemScreen(nav: Nav, factory: String, workItem: Int) {
         }, onLetItDecide = w.question?.let { q -> { run("factory.question.skip", jsonOf("question" to q)) } },
             onOpenSession = card.session?.let { s -> { nav.go(Screen.SessionChat(s, card.sessionTitle ?: card.title)) } },
             onPreviews = { p -> nav.go(previewScreen(p)) },
-            review = if (reviews) ({ ReviewActions(factory, card, w, nav, { reload(false) }, Modifier.padding(top = 8.dp)) }) else null) }
+            review = if (reviews) ({ ReviewActions(factory, card, w, nav, { reload(false) }, Modifier.padding(top = 8.dp)) }) else null,
+            factory = factory) }
 
         card.landing?.let { l ->
             SectionCard("Where the work is") {
@@ -588,41 +651,73 @@ private fun WaitsCard(
     onPreviews: (ChatPreviews) -> Unit,
     /** The review buttons, for a `review` wait on a Mac that takes `factory.review`; null shows its text only. */
     review: (@Composable () -> Unit)?,
+    factory: String,
 ) {
+    val app = LocalApp.current
+    val openLink = rememberBrowserOpener()
     var answer by rememberSaveable(card.workItem, w.text) { mutableStateOf("") }
-    Surface(
-        color = extras.needsYou.container, contentColor = extras.needsYou.content, shape = MaterialTheme.shapes.large,
-        modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
+    val key = "factory-$factory-${card.workItem}"
+    val fingerprint = NeedsYou.fingerprint(w.kind, w.text, w.question)
+    var dismissing by remember(card.workItem, w.text) { mutableStateOf(false) }
+    if (app.notNow[key] == fingerprint) return
+    val kind = when (w.kind) {
+        "question" -> if (w.question != null) CardDismiss.DISMISS else CardDismiss.NOT_NOW
+        "session" -> if (card.session != null) CardDismiss.DISMISS else CardDismiss.NOT_NOW
+        else -> CardDismiss.NOT_NOW
+    }
+    fun dismiss() {
+        if (kind == CardDismiss.NOT_NOW) {
+            app.notNow[key] = fingerprint
+            return
+        }
+        dismissing = true
+        app.scope.launch {
+            try {
+                val done = if (w.kind == "question") app.runAndReport("factory.question.skip", jsonOf("question" to w.question))?.ok == true
+                else card.session?.let { app.dismissQuestion(it); true } == true
+                if (done) app.notNow[key] = fingerprint
+            } catch (e: Exception) {
+                app.notSent(e)
+            } finally {
+                dismissing = false
+            }
+        }
+    }
+    NeedsYouCard(
+        title = "Needs you: ${w.title.lowercase()}",
+        text = if (w.isReview) w.line else w.text,
+        modifier = Modifier.padding(vertical = 8.dp),
+        previews = w.previews,
+        onPreviews = onPreviews,
+        onLink = openLink,
+        dismiss = kind,
+        dismissing = dismissing,
+        onDismiss = ::dismiss,
     ) {
-        Column(Modifier.padding(16.dp)) {
-            Text("Needs you: ${w.title.lowercase()}", style = MaterialTheme.typography.titleSmall, modifier = Modifier.semantics { heading() })
-            w.previews?.takeIf { w.kind == "session" }?.let { p -> ReviewOptionsButton(p, Modifier.padding(top = 8.dp)) { onPreviews(p) } }
-            Text(if (w.isReview) w.line else w.text, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = 6.dp))
-            if (w.isReview) {
-                w.pr?.title?.takeIf { it.isNotBlank() }?.let {
-                    Text(it, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Medium, modifier = Modifier.padding(top = 4.dp))
-                }
-                review?.invoke()
-                return@Column
+        if (w.isReview) {
+            w.pr?.title?.takeIf { it.isNotBlank() }?.let {
+                Text(it, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Medium, modifier = Modifier.padding(top = 4.dp))
             }
-            if (w.kind == "blocked") {
-                onOpenSession?.let { Button(onClick = it, modifier = Modifier.padding(top = 8.dp)) { Text("Open the session") } }
-                return@Column
-            }
-            if (w.options.isNotEmpty()) {
-                Column(Modifier.padding(top = 8.dp)) {
-                    w.options.forEach { o ->
-                        OutlinedButton(onClick = { onAnswer(o) }, enabled = !busy && lock == null, modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp)) { Text(o) }
-                    }
+            review?.invoke()
+            return@NeedsYouCard
+        }
+        if (w.kind == "blocked") {
+            onOpenSession?.let { Button(onClick = it, modifier = Modifier.padding(top = 8.dp)) { Text("Open the session") } }
+            return@NeedsYouCard
+        }
+        if (w.options.isNotEmpty()) {
+            Column(Modifier.padding(top = 8.dp)) {
+                w.options.forEach { o ->
+                    OutlinedButton(onClick = { onAnswer(o) }, enabled = !busy && lock == null, modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp)) { Text(o) }
                 }
             }
-            lock?.let { LimitLine(it, Modifier.padding(top = 6.dp)) }
-            OutlinedTextField(answer, { answer = it }, label = { Text("Your answer") }, modifier = Modifier.fillMaxWidth().padding(top = 6.dp), minLines = 2)
-            ChipFlow(Modifier.padding(top = 6.dp)) {
-                Button(onClick = { onAnswer(answer.trim()); answer = "" }, enabled = !busy && lock == null && answer.isNotBlank()) { Text("Answer") }
-                onLetItDecide?.let { TextButton(onClick = it, enabled = !busy) { Text("Let it decide") } }
-                onOpenSession?.let { TextButton(onClick = it) { Text("Open session") } }
-            }
+        }
+        lock?.let { LimitLine(it, Modifier.padding(top = 6.dp)) }
+        OutlinedTextField(answer, { answer = it }, label = { Text("Your answer") }, modifier = Modifier.fillMaxWidth().padding(top = 6.dp), minLines = 2)
+        ChipFlow(Modifier.padding(top = 6.dp)) {
+            Button(onClick = { onAnswer(answer.trim()); answer = "" }, enabled = !busy && lock == null && answer.isNotBlank()) { Text("Answer") }
+            onLetItDecide?.let { TextButton(onClick = it, enabled = !busy) { Text("Let it decide") } }
+            onOpenSession?.let { TextButton(onClick = it) { Text("Open session") } }
         }
     }
 }

@@ -52,8 +52,10 @@ interface DeviceEvents {
     fun heard(text: String)
     /** An utterance ended without words. */
     fun heardNothing() {}
-    /** The language the recogniser detected, as a BCP 47 tag (only when it detects one). */
-    fun heardLanguage(tag: String) {}
+    /** The recogniser really listens now. */
+    fun ready() {}
+    /** The microphone's level, as the recogniser reports it (about -2 to 10 dB). */
+    fun level(rmsDb: Float) {}
     fun utteranceDone(utteranceId: String)
     fun userStartedTalking()
     fun deviceProblem(message: String)
@@ -166,6 +168,10 @@ class VoiceConversation(
 
     /** Live voice in a session lost its voice API: the app carries on with on-phone live chat in the session, and shows why. */
     var onSessionFallback: ((session: String, why: String) -> Unit)? = null
+    /** The one language the phone listens and speaks in for [VoiceConfig]; see [VoiceLocale]. */
+    var pickLocale: (VoiceConfig) -> Locale = { it.locale() }
+    /** What the user said in live voice in a session, final: the session's chat shows it until the Mac writes it there. */
+    var onUserSaid: ((session: String, text: String) -> Unit)? = null
     /** The same for live voice whose new session hadn't started yet: on-phone live chat starts it instead. */
     var onNewSessionFallback: ((spec: NewSessionSpec, why: String) -> Unit)? = null
 
@@ -208,8 +214,9 @@ class VoiceConversation(
             val (conv, picked) = remote.start(scopeId, forceKeyless = keylessOnly, session = session, newSession = newSession)
             conversation = conv
             engine = if (keylessOnly) VoiceEngine.KEYLESS else picked ?: config.engine
-            machine.language = LiveLanguage.of(config.language)
-            device.configure(config.rate, config.locale(), config.voice)
+            val locale = pickLocale(config)
+            machine.language = LiveLanguage.of(locale.toLanguageTag())
+            device.configure(config.rate, locale, config.voice)
             device.begin()
             _ui.value = VoiceUi(active = true, engine = engine, engineLabel = engineLabel(), conversation = conv, session = session, newSession = newSession)
             when (engine) {
@@ -289,6 +296,7 @@ class VoiceConversation(
                 val final = data.bool("final") ?: true
                 if (role == "user" && !final) _ui.update { it.copy(partial = text) }
                 else _ui.update { it.copy(bubbles = transcribed(it.bubbles, role, text, final), partial = if (role == "user") "" else it.partial) }
+                if (role == "user" && final) _ui.value.session?.let { onUserSaid?.invoke(it, text) }
             }
             "voice.state" -> if (engine == VoiceEngine.API) {
                 _ui.update { it.copy(phase = (data.string("state") ?: "").replaceFirstChar { c -> c.uppercase() }) }
@@ -367,7 +375,7 @@ class VoiceConversation(
             apiAudio.clear()
         }
         engine = VoiceEngine.KEYLESS
-        machine.language = LiveLanguage.of(config.language)
+        machine.language = LiveLanguage.of(pickLocale(config).toLanguageTag())
         _ui.update { it.copy(engine = engine, engineLabel = engineLabel(), notice = notice) }
         if (machine.state == KeylessState.IDLE || machine.state == KeylessState.PAUSED) machine.start()
         if (speech.isNotBlank()) machine.announce(speech)

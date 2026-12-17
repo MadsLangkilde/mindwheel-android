@@ -421,7 +421,7 @@ fun MoreScreen(nav: Nav) {
             MoreRow("Network and sharing", "Who may connect to your Mac from their own MindWheel, and join requests", "sharing", Screen.Network),
             MoreRow("Other MindWheels", "Other people's MindWheels nearby, and the factories they share with you", "factories", Screen.OtherMindWheels()),
             MoreRow("Skills and tools", "The AI's skills, plugins and tools", "skills", Screen.SkillsTools()),
-            MoreRow("Connection", "Your Macs, switching between them, voice options, links, colours", "connection", Screen.Connection),
+            MoreRow("Settings", "Your Macs, Home's cards, voice, links, colours", "connection", Screen.Connection),
         ),
     ).map { (t, rows) -> t to rows.filterNotNull().filter { it.screen !in shown } }.filter { it.second.isNotEmpty() }
     val app = LocalApp.current

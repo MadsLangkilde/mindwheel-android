@@ -9,6 +9,7 @@ import dk.langkilde.mindwheel.remote.jsonOf
 import dk.langkilde.mindwheel.remote.objects
 import dk.langkilde.mindwheel.remote.parseJsonObject
 import dk.langkilde.mindwheel.remote.string
+import dk.langkilde.mindwheel.remote.long
 import dk.langkilde.mindwheel.remote.strings
 import kotlinx.serialization.json.JsonObject
 
@@ -144,12 +145,19 @@ data class AppSettings(
     val personEmail: String = "",
     /** Where links in replies open: `ask`, `app` (the phone's viewer) or `browser`; see [dk.langkilde.mindwheel.remote.OpenLinks]. */
     val openLinks: String = "ask",
+    /** The language voice listens and speaks in when the Mac's is `auto`: `auto` (the phone's) or a tag such as `da-DK`. */
+    val voiceLanguage: String = "auto",
+    /** How long a pause after the user's last words ends their turn in live voice. */
+    val endOfTurnMs: Long = 2_500L,
+    /** Home's cards in the user's order with whether each shows, as [dk.langkilde.mindwheel.ui.Dashboard] writes it; empty: the default. */
+    val dashboard: String = "",
 ) {
     fun toJson(): JsonObject = jsonOf(
         FIELD_KEYLESS_ONLY to keylessOnly,
         FIELD_ROUTE_HEADSET to routeToHeadset, FIELD_MEETING_SCREENS to meetingAutoScreens, FIELD_MODE to mode,
         FIELD_WALLPAPER to wallpaperColours, FIELD_ALSO_SWITCH_MAC to alsoSwitchMac, FIELD_FACTORY_BOARD_LIST to factoryBoardList,
         FIELD_PERSON_NAME to personName, FIELD_PERSON_EMAIL to personEmail, FIELD_OPEN_LINKS to openLinks,
+        FIELD_VOICE_LANGUAGE to voiceLanguage, FIELD_END_OF_TURN to endOfTurnMs, FIELD_DASHBOARD to dashboard,
     )
 
     companion object {
@@ -163,8 +171,12 @@ data class AppSettings(
         const val FIELD_PERSON_NAME = "personName"
         const val FIELD_PERSON_EMAIL = "personEmail"
         const val FIELD_OPEN_LINKS = "openLinks"
+        const val FIELD_VOICE_LANGUAGE = "voiceLanguage"
+        const val FIELD_END_OF_TURN = "endOfTurnMs"
+        const val FIELD_DASHBOARD = "dashboard"
         val FIELDS = setOf(FIELD_KEYLESS_ONLY, FIELD_ROUTE_HEADSET, FIELD_MEETING_SCREENS, FIELD_MODE, FIELD_WALLPAPER, FIELD_ALSO_SWITCH_MAC,
-            FIELD_FACTORY_BOARD_LIST, FIELD_PERSON_NAME, FIELD_PERSON_EMAIL, FIELD_OPEN_LINKS)
+            FIELD_FACTORY_BOARD_LIST, FIELD_PERSON_NAME, FIELD_PERSON_EMAIL, FIELD_OPEN_LINKS, FIELD_VOICE_LANGUAGE, FIELD_END_OF_TURN,
+            FIELD_DASHBOARD)
 
         /** Before several Macs, the one scope lived here; it moves to the migrated Mac. */
         const val LEGACY_FIELD_SCOPE = "scope"
@@ -180,6 +192,9 @@ data class AppSettings(
             personName = o.string(FIELD_PERSON_NAME) ?: "",
             personEmail = o.string(FIELD_PERSON_EMAIL) ?: "",
             openLinks = o.string(FIELD_OPEN_LINKS) ?: "ask",
+            voiceLanguage = o.string(FIELD_VOICE_LANGUAGE) ?: "auto",
+            endOfTurnMs = (o.long(FIELD_END_OF_TURN) ?: 2_500L).coerceIn(1_000L, 5_000L),
+            dashboard = o.string(FIELD_DASHBOARD) ?: "",
         )
     }
 }

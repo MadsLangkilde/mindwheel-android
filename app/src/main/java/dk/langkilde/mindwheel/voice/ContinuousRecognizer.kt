@@ -12,10 +12,11 @@ import android.speech.SpeechRecognizer
 import java.util.Locale
 
 /**
- * Android speech recognition in a loop. Prefers the on-device recogniser (API 31+) and falls back to the normal one
- * with offline preferred. Ends each utterance on the recogniser's own end-of-speech detection. With [continuous]
- * it starts again after every result (meetings, live chat); otherwise only after silence or a miss, until the caller
- * stops it.
+ * Android speech recognition in a loop, in one language only: it never detects or switches language by itself.
+ * Prefers the on-device recogniser (API 31+) and falls back to the normal one with offline preferred. With
+ * [continuous] it starts again at once after every result (meetings, live chat), asking the recogniser to wait
+ * [silenceMs] before it ends an utterance; otherwise only after silence or a miss, until the caller stops it. When the
+ * recogniser doesn't have the language, the next of [fallbacks] is tried.
  */
 class ContinuousRecognizer(
     private val context: Context,
@@ -26,14 +27,18 @@ class ContinuousRecognizer(
         fun onFinal(text: String)
         /** An utterance ended without words; it listens on. */
         fun onNothing() {}
-        fun onLanguage(tag: String) {}
         fun onProblem(message: String)
+        /** The recogniser really listens now. */
+        fun onReady() {}
+        /** The microphone's level, as the recogniser reports it (about -2 to 10 dB). */
+        fun onLevel(rmsDb: Float) {}
     }
 
     var continuous = false
-    /** Languages to detect between (API 34+), such as `da-DK` and `en-US`; empty recognises only the locale. */
-    var detectLanguages: List<String> = emptyList()
-    private var detectionFailed = false
+    /** How long a pause ends an utterance while [continuous]. */
+    var silenceMs = 1_500L
+    /** Languages to try next when the recogniser turns down the one asked for. */
+    var fallbacks: List<Locale> = emptyList()
     private val main = Handler(Looper.getMainLooper())
     private var recognizer: SpeechRecognizer? = null
     private var onDevice = false
@@ -52,6 +57,11 @@ class ContinuousRecognizer(
             errorsInARow = 0
             begin()
         }
+    }
+
+    /** Recognises [locale] from the next utterance on. */
+    fun updateLocale(locale: Locale) {
+        main.post { this.locale = locale }
     }
 
     fun stop() {
@@ -97,19 +107,16 @@ class ContinuousRecognizer(
         val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
             putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
-            putExtra(RecognizerIntent.EXTRA_LANGUAGE, locale.toLanguageTag())
+            val tag = locale.toLanguageTag()
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE, tag)
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, tag)
+            putExtra(RecognizerIntent.EXTRA_ONLY_RETURN_LANGUAGE_PREFERENCE, true)
+            if (Build.VERSION.SDK_INT >= 33) putExtra(RecognizerIntent.EXTRA_ENABLE_LANGUAGE_DETECTION, false)
             putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
             putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, context.packageName)
             if (!onDevice) putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
-            if (detecting()) {
-                val tags = ArrayList(detectLanguages)
-                putExtra(RecognizerIntent.EXTRA_ENABLE_LANGUAGE_DETECTION, true)
-                putExtra(RecognizerIntent.EXTRA_LANGUAGE_DETECTION_ALLOWED_LANGUAGES, tags)
-                putExtra(RecognizerIntent.EXTRA_ENABLE_LANGUAGE_SWITCH, RecognizerIntent.LANGUAGE_SWITCH_BALANCED)
-                putExtra(RecognizerIntent.EXTRA_LANGUAGE_SWITCH_ALLOWED_LANGUAGES, tags)
-            }
-            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, if (continuous) 1500L else 900L)
-            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, if (continuous) 1200L else 700L)
+            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, if (continuous) silenceMs else 900L)
+            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, if (continuous) silenceMs else 700L)
         }
         listening = true
         runCatching { r.startListening(intent) }.onFailure {
@@ -117,8 +124,6 @@ class ContinuousRecognizer(
             retry(500)
         }
     }
-
-    private fun detecting() = detectLanguages.size > 1 && !detectionFailed && Build.VERSION.SDK_INT >= 34
 
     private fun retry(delayMs: Long) {
         if (!active) return
@@ -131,9 +136,9 @@ class ContinuousRecognizer(
     }
 
     private val callbacks = object : RecognitionListener {
-        override fun onReadyForSpeech(params: Bundle?) = Unit
+        override fun onReadyForSpeech(params: Bundle?) = listener.onReady()
         override fun onBeginningOfSpeech() = Unit
-        override fun onRmsChanged(rmsdB: Float) = Unit
+        override fun onRmsChanged(rmsdB: Float) = listener.onLevel(rmsdB)
         override fun onBufferReceived(buffer: ByteArray?) = Unit
         override fun onEndOfSpeech() = Unit
         override fun onEvent(eventType: Int, params: Bundle?) = Unit
@@ -150,15 +155,12 @@ class ContinuousRecognizer(
             if (!active) return
             if (text.isBlank()) {
                 listener.onNothing()
-                retry(100)
+                retry(RESTART_MS)
                 return
-            }
-            if (Build.VERSION.SDK_INT >= 34) {
-                results?.getString(SpeechRecognizer.DETECTED_LANGUAGE)?.takeIf { it.isNotBlank() }?.let { listener.onLanguage(it) }
             }
             if (!continuous) active = false
             listener.onFinal(text)
-            if (continuous) retry(100)
+            if (continuous) retry(RESTART_MS)
         }
 
         override fun onError(error: Int) {
@@ -169,19 +171,24 @@ class ContinuousRecognizer(
                 SpeechRecognizer.ERROR_NO_MATCH, SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> {
                     errorsInARow = 0
                     listener.onNothing()
-                    retry(100)
+                    retry(RESTART_MS)
                 }
                 SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> {
                     active = false
                     listener.onProblem("MindWheel needs the microphone permission to listen.")
                 }
                 SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED, SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE -> {
-                    if (detecting()) {
-                        detectionFailed = true
-                        retry(100)
-                    } else if (onDevice) {
+                    if (onDevice) {
                         onDeviceFailed = true
                         dropRecognizer()
+                        retry(100)
+                    } else if (fallbacks.isNotEmpty()) {
+                        val missing = locale
+                        locale = fallbacks.first()
+                        fallbacks = fallbacks.drop(1)
+                        onDeviceFailed = false
+                        dropRecognizer()
+                        listener.onProblem("Speech recognition doesn't have ${missing.displayName} on this phone, so it listens in ${locale.displayName}.")
                         retry(100)
                     } else {
                         active = false
@@ -210,5 +217,9 @@ class ContinuousRecognizer(
                 }
             }
         }
+    }
+
+    private companion object {
+        const val RESTART_MS = 30L
     }
 }

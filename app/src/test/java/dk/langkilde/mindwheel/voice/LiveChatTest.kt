@@ -80,7 +80,7 @@ class LiveChatTest {
         assertEquals(LivePhase.SPEAKING, m.phase)
         val ack = fx.spoken.single()
         assertTrue(ack.second in Acknowledgements.PHRASES.getValue(LiveLanguage.EN))
-        assertEquals("the acknowledgement shows in the chat too", listOf(ack.second), fx.notes)
+        assertEquals("the acknowledgement is only said, not written in the chat", emptyList<String>(), fx.notes)
         assertTrue("the recogniser is off while the phone talks", "stopListening" in fx.log)
 
         fx.log.clear()
@@ -90,7 +90,7 @@ class LiveChatTest {
 
         m.reply("Two things need you.")
         assertEquals(LivePhase.SPEAKING, m.phase)
-        assertEquals("replies are in the chat already", 1, fx.notes.size)
+        assertEquals("replies are in the chat already", 0, fx.notes.size)
         m.sessionWorking(false)
         assertEquals("still speaking", LivePhase.SPEAKING, m.phase)
         m.utteranceDone(fx.spoken[1].first)
@@ -187,17 +187,23 @@ class LiveChatTest {
         m.reply("A long answer. With two sentences.")
         fx.log.clear()
         m.soundWhileSpeaking()
-        assertEquals(listOf("stopSpeaking", "unwatch", "listen"), fx.log)
+        assertEquals("speech goes on while it listens", listOf("unwatch", "listen"), fx.log)
         assertEquals(LiveChatMachine.CONFIRM_MS, fx.confirm)
         assertTrue(m.checkingBargeIn)
-        assertEquals("it listens, the session still works", LivePhase.WAITING, m.phase)
+        assertEquals(LivePhase.SPEAKING, m.phase)
         val before = fx.spoken.size
         m.reply("Another reply.")
-        assertEquals("nothing is said while it checks", before, fx.spoken.size)
+        assertEquals("nothing more is said while it checks", before, fx.spoken.size)
+
+        m.partial("with two")
+        assertTrue("its own voice coming back is not the user", m.checkingBargeIn)
+        assertFalse("stopSpeaking" in fx.log)
 
         m.partial("wait")
         assertEquals("words: the user is talking", null, fx.confirm)
         assertFalse(m.checkingBargeIn)
+        assertTrue("stopSpeaking" in fx.log)
+        assertEquals(LivePhase.WAITING, m.phase)
         m.heard("wait, use the other branch")
         m.pauseOver()
         assertEquals(listOf("hi", "wait, use the other branch"), fx.sent)
@@ -209,7 +215,7 @@ class LiveChatTest {
         assertEquals("later replies are read as usual", "New answer.", fx.spoken.last().second)
     }
 
-    @Test fun aSoundThatIsNotTheUserGoesOnFromTheStartOfTheCutSentence() {
+    @Test fun aSoundThatIsNotTheUserNeverInterruptsTheSpeech() {
         val fx = Fx()
         val m = LiveChatMachine(fx, Acknowledgements(Random(5)))
         m.start()
@@ -222,7 +228,8 @@ class LiveChatTest {
         m.soundWhileSpeaking()
         val before = fx.spoken.size
         m.confirmOver()
-        assertEquals("the cut sentence again, then the rest", listOf("Two.", "Three."), texts(fx, before))
+        assertEquals("nothing is said again: it never stopped", before, fx.spoken.size)
+        assertFalse("stopSpeaking" in fx.log)
         assertEquals(LivePhase.SPEAKING, m.phase)
         assertTrue("the recogniser stops again", "stopListening" in fx.log)
         assertTrue("watching harder after a false alarm", "watch:strict" in fx.log)
@@ -230,7 +237,7 @@ class LiveChatTest {
         fx.log.clear()
         m.soundWhileSpeaking()
         m.heardNothing()
-        assertEquals("silence from the recogniser ends the check early too", listOf("Two.", "Three.", "Two.", "Three."), texts(fx, before))
+        assertFalse("silence from the recogniser ends the check too", m.checkingBargeIn)
         assertFalse("after two false alarms it stops watching for this stretch", fx.log.any { it.startsWith("watch") })
 
         m.finishSpeaking(fx)
@@ -238,6 +245,26 @@ class LiveChatTest {
         fx.log.clear()
         m.reply("Fresh.")
         assertTrue("the next stretch is watched as usual", "watch" in fx.log)
+    }
+
+    @Test fun repliesWaitWhileTheUserTalksAndThinks() {
+        val fx = Fx()
+        val m = LiveChatMachine(fx, Acknowledgements(Random(6)))
+        m.start()
+        m.say(fx, "make a list of tasks")
+        m.finishSpeaking(fx)
+        val before = fx.spoken.size
+        m.partial("the first one")
+        m.reply("Shall I start the factory?")
+        assertEquals("not while words come in", before, fx.spoken.size)
+        m.heard("the first one is the login")
+        m.heardNothing()
+        assertEquals("nor while the user pauses to think", before, fx.spoken.size)
+        assertTrue("a noise doesn't restart the pause", fx.timer != null)
+        m.pauseOver()
+        assertEquals("make a list of tasks", fx.sent[0])
+        assertEquals("the first one is the login", fx.sent[1])
+        assertTrue("then the reply is read", texts(fx, before).contains("Shall I start the factory?"))
     }
 
     @Test fun theStopButtonStopsReadingAndLaterRepliesAreStillRead() {
@@ -465,14 +492,15 @@ class LiveChatInSessionTest {
         val shown = pane.log.items
         assertEquals("Fix the login bug", shown[2].text)
         assertTrue("it shows at once, on its way", shown[2].pending && shown[2].spoken)
-        assertTrue("the acknowledgement shows after it, on the phone only", shown[3].local && shown[3].text in Acknowledgements.PHRASES.getValue(LiveLanguage.EN))
+        assertEquals("the acknowledgement is said, not written in the chat", 3, shown.size)
+        assertTrue(phone.spoken.last().second in Acknowledgements.PHRASES.getValue(LiveLanguage.EN))
         mac.gate = null
         gate.complete(Unit)
         runCurrent()
         val confirmed = pane.log.items
         assertEquals(listOf("hi", "Hello.", "Fix the login bug"), pane.log.confirmedItems.map { it.text })
         assertFalse(confirmed[2].pending)
-        assertTrue(confirmed[3].local)
+        assertEquals(3, confirmed.size)
         assertEquals(listOf("Fix the login bug"), mac.sent)
         phone.finishSpeaking()
         assertEquals(LivePhase.WAITING, live.ui.value.phase)

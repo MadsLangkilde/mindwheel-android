@@ -226,6 +226,22 @@ interface LiveEffects {
  */
 enum class LivePhase { IDLE, LISTENING, WAITING, SPEAKING, PAUSED }
 
+/**
+ * Tells the phone's own voice, picked up by the microphone while it speaks, from the user talking: most of the words
+ * heard are words of what is being said.
+ */
+object EchoFilter {
+    private fun words(s: String) = s.lowercase().split(Regex("[^\\p{L}\\p{N}]+")).filter { it.isNotEmpty() }
+
+    fun isEcho(heard: String, speaking: List<String>): Boolean {
+        val said = words(heard)
+        if (said.isEmpty()) return true
+        val spoken = speaking.flatMap(::words).toSet()
+        if (spoken.isEmpty()) return false
+        return said.count { it in spoken } * 10 >= said.size * 7
+    }
+}
+
 /** A whole utterance that means "stop what you're doing", in English or Danish. */
 object StopCommand {
     private val PHRASES = setOf(
@@ -246,19 +262,22 @@ object StopCommand {
 }
 
 /**
- * Talking live in a session. What the user says is collected until they pause ([PAUSE_MS] after the recogniser's
- * last result) and then sent, with a short acknowledgement; said while the session works, it is sent too and waits
- * there for the turn under way, which the acknowledgement says. Replies are read out sentence by sentence as they
- * come, each after what is being said, with the recogniser off (it would hear the phone) and a detector watching
- * for the user talking over it. A sound stops the speech and listens: words within [CONFIRM_MS] are the user
- * barging in, and the rest of that reply is left to the chat; no words, and speech goes on from the start of the
- * sentence that was cut. Losing the audio to another app pauses the same way and resumes there. Everything runs on
- * one thread.
+ * Talking live in a session. What the user says is collected until they have been quiet after their last words for
+ * the end-of-turn pause ([pauseMs], [TurnTimer]), however the recogniser cut it into utterances, and then sent with a
+ * short acknowledgement; said while the session works, it is sent too and waits there for the turn under way, which
+ * the acknowledgement says. Sounds without words neither start nor end a turn. Replies wait while the user talks
+ * and are read out sentence by sentence once their turn is sent, each after what is being said, with a detector
+ * watching for the user talking over it. A sound doesn't stop the speech: the recogniser listens alongside, and only
+ * words that aren't the phone's own voice coming back within [CONFIRM_MS] stop it (the rest of that reply is left to
+ * the chat); otherwise it goes on as if nothing happened. Losing the audio to another app pauses and resumes from the
+ * start of the sentence that was cut. Everything runs on one thread.
  */
 class LiveChatMachine(
     private val fx: LiveEffects,
     private val acknowledgements: Acknowledgements = Acknowledgements(),
     private val onPhase: (LivePhase) -> Unit = {},
+    private val pauseMs: () -> Long = { PAUSE_MS },
+    private val now: () -> Long = System::currentTimeMillis,
 ) {
     var phase = LivePhase.IDLE
         private set(value) {
@@ -277,6 +296,8 @@ class LiveChatMachine(
 
     private data class Line(val id: String, val text: String, val kind: String, val group: Int)
 
+    private val turn = TurnTimer(pauseMs, now)
+    private var timing = false
     private var hearing = false
     private var checking = false
     private var muted = false
@@ -291,8 +312,18 @@ class LiveChatMachine(
     /** Sentences handed to speech and not finished; the first is being said. */
     val queued: Int get() = lines.size
 
-    /** Speech stopped for a sound, and it listens whether that was the user. */
+    /** A sound came while the phone spoke, and it listens whether that was the user. */
     val checkingBargeIn: Boolean get() = checking
+
+    /** When the user's turn goes if they say nothing more (epoch ms), while that pause runs. */
+    var turnEndsAt: Long? = null
+        private set
+
+    /** When the user's last words came, for showing the pause. */
+    val lastWordsAt: Long? get() = turn.lastWordsAt
+
+    /** The user is in the middle of their turn: words coming in or heard and not sent. */
+    val userTalking: Boolean get() = hearing || draft.isNotEmpty()
 
     fun start() {
         reset()
@@ -302,19 +333,24 @@ class LiveChatMachine(
 
     /** The recogniser has words for the utterance in progress. */
     fun partial(text: String) {
-        if (checking && text.isNotBlank()) confirmBargeIn()
+        if (checking) {
+            if (text.isBlank() || isEcho(text)) return
+            confirmBargeIn()
+        }
         if (!collecting() || text.isBlank()) return
         hearing = true
-        fx.cancelSendTimer()
+        turn.words()
+        stopTimer()
     }
 
     /** One utterance recognised. */
     fun heard(text: String) {
         if (checking) {
-            if (text.isBlank()) { falseAlarm(); return }
+            if (text.isBlank() || isEcho(text)) { falseAlarm(); return }
             confirmBargeIn()
         }
         if (!collecting()) return
+        val hadWords = hearing
         hearing = false
         val t = text.trim()
         if (t.isEmpty()) { heardNothing(); return }
@@ -323,19 +359,22 @@ class LiveChatMachine(
             return
         }
         draft = if (draft.isEmpty()) t else "$draft $t"
-        fx.startSendTimer(PAUSE_MS)
+        if (!hadWords) turn.words()
+        startTimer()
     }
 
-    /** The recogniser stopped without words (silence, or nothing it could make out). */
+    /** The recogniser stopped without words (silence, a noise, or nothing it could make out): the turn's pause runs on. */
     fun heardNothing() {
         if (checking) { falseAlarm(); return }
         if (!collecting()) return
         hearing = false
-        if (draft.isNotEmpty()) fx.startSendTimer(PAUSE_MS) else speakHeld()
+        if (draft.isNotEmpty()) { if (!timing) startTimer() } else speakHeld()
     }
 
-    /** The pause after the last utterance is long enough: send what was heard. */
+    /** The pause after the last words is long enough: send what was heard. */
     fun pauseOver() {
+        timing = false
+        turnEndsAt = null
         if (hearing || checking) return
         sendDraft()
     }
@@ -352,8 +391,9 @@ class LiveChatMachine(
 
     /** The user threw away what was heard. */
     fun discardDraft() {
-        fx.cancelSendTimer()
+        stopTimer()
         draft = ""
+        turn.reset()
         speakHeld()
     }
 
@@ -405,7 +445,8 @@ class LiveChatMachine(
         val at = lines.indexOfFirst { it.id == id }
         if (at < 0) return
         repeat(at + 1) { lines.removeFirst() }
-        if (lines.isNotEmpty() || checking) return
+        if (lines.isNotEmpty()) return
+        endCheck()
         stopWatch()
         falseAlarms = 0
         if (phase == LivePhase.SPEAKING) {
@@ -426,18 +467,18 @@ class LiveChatMachine(
         listen()
     }
 
-    /** The detector heard something while the phone spoke: stop, and listen whether it is the user. */
+    /**
+     * The detector heard something while the phone spoke: go on speaking, and listen alongside whether the user talks.
+     */
     fun soundWhileSpeaking() {
         if (phase != LivePhase.SPEAKING || checking) return
         checking = true
-        fx.stopSpeaking()
         stopWatch()
-        phase = if (working) LivePhase.WAITING else LivePhase.LISTENING
         listen()
         fx.startConfirmTimer(CONFIRM_MS)
     }
 
-    /** No words came while checking: it was the phone's own voice or a noise. */
+    /** No words of the user's came while checking: it was the phone's own voice or a noise. */
     fun confirmOver() {
         if (checking) falseAlarm()
     }
@@ -449,7 +490,7 @@ class LiveChatMachine(
         working = false
         muted = true
         held.clear()
-        fx.cancelSendTimer()
+        stopTimer()
         endCheck()
         draft = ""
         if (lines.isNotEmpty()) {
@@ -466,7 +507,7 @@ class LiveChatMachine(
         fx.stopSpeaking()
         silence()
         stopWatch()
-        fx.cancelSendTimer()
+        stopTimer()
         endCheck()
         hearing = false
         phase = LivePhase.PAUSED
@@ -479,7 +520,7 @@ class LiveChatMachine(
         falseAlarms = 0
         sayAgain()
         if (lines.isEmpty()) listen()
-        if (draft.isNotEmpty()) fx.startSendTimer(PAUSE_MS) else speakHeld()
+        if (draft.isNotEmpty()) startTimer() else speakHeld()
     }
 
     fun end() {
@@ -487,7 +528,7 @@ class LiveChatMachine(
         fx.stopSpeaking()
         silence()
         stopWatch()
-        fx.cancelSendTimer()
+        stopTimer()
         endCheck()
         reset()
         phase = LivePhase.IDLE
@@ -495,14 +536,21 @@ class LiveChatMachine(
 
     private fun collecting() = phase == LivePhase.LISTENING || phase == LivePhase.WAITING
 
+    /** The user talks over the phone: stop speaking and listen; replies after the one cut wait their turn. */
     private fun confirmBargeIn() {
         endCheck()
         falseAlarms = 0
+        fx.stopSpeaking()
         val cut = lines.firstOrNull()?.group
         held.addAll(0, lines.filter { it.kind == "reply" && it.group != cut })
         lines.clear()
+        if (phase == LivePhase.SPEAKING) phase = if (working) LivePhase.WAITING else LivePhase.LISTENING
     }
 
+    /** What the recogniser heard is the phone's own voice coming back: most of its words are in what is being said. */
+    private fun isEcho(text: String): Boolean = EchoFilter.isEcho(text, lines.map { it.text })
+
+    /** The sound wasn't the user: the recogniser stops, speech goes on, and the detector watches again (harder). */
     private fun falseAlarm() {
         endCheck()
         falseAlarms++
@@ -512,7 +560,11 @@ class LiveChatMachine(
             speakHeld()
             return
         }
-        sayAgain()
+        silence()
+        if (falseAlarms < MAX_FALSE_ALARMS) {
+            watching = true
+            fx.startBargeInWatch(strict = true)
+        }
         speakHeld()
     }
 
@@ -529,9 +581,10 @@ class LiveChatMachine(
     }
 
     private fun sendDraft() {
-        fx.cancelSendTimer()
+        stopTimer()
         val text = draft.trim()
         draft = ""
+        turn.reset()
         if (text.isEmpty()) { speakHeld(); return }
         val waits = working
         working = true
@@ -543,27 +596,23 @@ class LiveChatMachine(
     }
 
     private fun speakHeld() {
-        if (held.isEmpty() || phase == LivePhase.PAUSED || phase == LivePhase.IDLE) return
+        if (held.isEmpty() || phase == LivePhase.PAUSED || phase == LivePhase.IDLE || userTalking) return
         val all = held.toList()
         held.clear()
         all.forEach(::speakLine)
     }
 
     private fun say(kind: String, text: String) {
-        fx.note(text)
+        if (kind != "ack") fx.note(text)
         speakLine(Line(id(kind), text, kind, ++groups))
     }
 
     private fun speakLine(line: Line) {
-        if (checking) {
-            lines += line
-            return
-        }
         if (phase != LivePhase.SPEAKING) {
             silence()
             phase = LivePhase.SPEAKING
         }
-        if (!watching && falseAlarms < MAX_FALSE_ALARMS) {
+        if (!watching && !checking && falseAlarms < MAX_FALSE_ALARMS) {
             watching = true
             fx.startBargeInWatch(strict = falseAlarms > 0)
         }
@@ -572,6 +621,19 @@ class LiveChatMachine(
     }
 
     private fun id(kind: String) = "$kind:${n++}"
+
+    private fun startTimer() {
+        val ms = turn.remaining()
+        timing = true
+        turnEndsAt = now() + ms
+        fx.startSendTimer(ms)
+    }
+
+    private fun stopTimer() {
+        timing = false
+        turnEndsAt = null
+        fx.cancelSendTimer()
+    }
 
     private fun stopWatch() {
         if (watching) { watching = false; fx.stopBargeInWatch() }
@@ -591,6 +653,9 @@ class LiveChatMachine(
     }
 
     private fun reset() {
+        turn.reset()
+        timing = false
+        turnEndsAt = null
         working = false
         muted = false
         hearing = false
@@ -603,8 +668,8 @@ class LiveChatMachine(
     }
 
     companion object {
-        /** How long a pause after the last utterance sends the message (the recogniser has waited ~1.5 s already). */
-        const val PAUSE_MS = 1_600L
+        /** How long a pause after the user's last words sends the message, unless the settings say otherwise. */
+        const val PAUSE_MS = TurnTimer.DEFAULT_MS
         /** How long after stopping for a sound words have to come for it to be the user talking. */
         const val CONFIRM_MS = 1_500L
         /** False alarms in one stretch of speech after which it stops watching (the stop button still works). */

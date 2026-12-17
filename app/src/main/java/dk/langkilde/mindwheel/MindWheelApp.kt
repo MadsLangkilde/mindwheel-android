@@ -55,6 +55,10 @@ import dk.langkilde.mindwheel.store.PrefsKeyValueStore
 import dk.langkilde.mindwheel.voice.AndroidApiAudio
 import dk.langkilde.mindwheel.voice.AndroidKeylessDevice
 import dk.langkilde.mindwheel.voice.LiveChat
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
+import dk.langkilde.mindwheel.voice.LivePrefs
+import dk.langkilde.mindwheel.voice.VoiceLocale
 import dk.langkilde.mindwheel.voice.NewSessionSpec
 import dk.langkilde.mindwheel.voice.SayResult
 import dk.langkilde.mindwheel.voice.VoiceConfig
@@ -240,12 +244,16 @@ class MindWheelApp : Application() {
         actions = ActionRunner({ m, p -> call(m, p) }, confirmations::ask)
         voiceDevice = AndroidKeylessDevice(this) { settings.value.routeToHeadset }
         voice = VoiceConversation(RpcVoiceRemote(rpc) { fetchVoiceConfig() }, voiceDevice, AndroidApiAudio(this), scope)
-        liveChat = LiveChat({ m, p -> call(m, p) }, AndroidKeylessDevice(this) { settings.value.routeToHeadset }, scope, ::bumpRefresh)
+        liveChat = LiveChat({ m, p -> call(m, p) }, AndroidKeylessDevice(this) { settings.value.routeToHeadset }, scope, ::bumpRefresh,
+            prefs = { LivePrefs(settings.value.voiceLanguage, settings.value.endOfTurnMs, preferredLocales()) },
+            cachedConfig = { _voiceConfig.value })
+        voice.pickLocale = { c -> VoiceLocale.pick(c.language, settings.value.voiceLanguage, preferredLocales()) }
         meeting = LiveMeeting(this, rpc, scope) { on -> micForMeeting = on; updateMic() }
         voice.onSessionFallback = { id, why ->
             liveChat.startInSession(id)
             problem(why)
         }
+        voice.onUserSaid = { id, text -> if (connection.hello?.writesLiveVoice == true) liveChat.chats[id]?.echo(text) }
         voice.onNewSessionFallback = { spec, why ->
             liveChat.startNew(spec, currentScope)
             problem(why)
@@ -538,6 +546,20 @@ class MindWheelApp : Application() {
     /** The Test screen's "Build from" per scope, until the app stops or another Mac is active. */
     val buildFrom = BuildFromPicks()
 
+    /**
+     * Sessions shown inside another screen (a factory's, Home's Ask card), by the place that shows them; live voice
+     * goes on while one of them shows, and the place shows its conversation again on coming back.
+     */
+    val inlineSessions = androidx.compose.runtime.mutableStateMapOf<String, String>()
+    /** Places on screen now that show an inline session or start one live (`new:<place>`). */
+    val livePlaces = androidx.compose.runtime.mutableStateListOf<String>()
+    /**
+     * Needs-you cards the user put off with Not now, by card, with what they said then: hidden until that changes.
+     */
+    val notNow = androidx.compose.runtime.mutableStateMapOf<String, String>()
+    /** The place that started live voice for a new session, which takes the session in when it exists. */
+    var liveNewOwner by androidx.compose.runtime.mutableStateOf<String?>(null)
+
     /** `test.sources`, or [TestSources.MISSING] from a Mac older than it. Slow: the Mac asks git. */
     suspend fun testSources(scopeId: String?): TestSources = TestSources.load(scopeId) { m, p -> call(m, p, 60_000) }
 
@@ -669,6 +691,15 @@ class MindWheelApp : Application() {
     private val _voiceConfig = MutableStateFlow<VoiceConfig?>(null)
     /** The Mac's voice settings as last heard (`voice.config`, `voice.changed`): which engine the next conversation uses. */
     val voiceConfig: StateFlow<VoiceConfig?> = _voiceConfig
+
+    /** The phone's preferred languages, first first. */
+    fun preferredLocales(): List<java.util.Locale> {
+        val list = android.os.LocaleList.getDefault()
+        return (0 until list.size()).map { list[it] }
+    }
+
+    /** The one language speech is recognised and spoken in now; see [VoiceLocale]. */
+    fun voiceLocale(): java.util.Locale = VoiceLocale.pick(_voiceConfig.value?.language, settings.value.voiceLanguage, preferredLocales())
 
     /** `voice.config`, kept for showing which voice is used. */
     suspend fun fetchVoiceConfig(): VoiceConfig = VoiceConfig.parse(call("voice.config")).also { _voiceConfig.value = it }

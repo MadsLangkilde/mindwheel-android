@@ -32,6 +32,22 @@ data class LiveUi(
     /** The session works, so it can be stopped, and what is said now waits for it. */
     val working: Boolean = false,
     val notice: String? = null,
+    /** What was said first, on its way while the new session is being made; then it is in the session's chat. */
+    val sending: String? = null,
+    /** The recogniser really listens (not just starting, or off while the phone speaks). */
+    val ready: Boolean = false,
+    /** When the user's last words came and when their turn goes if they say nothing more (epoch ms), while that runs. */
+    val lastWordsAt: Long? = null,
+    val turnEndsAt: Long? = null,
+    /** What the phone is reading out now, when it speaks a reply. */
+    val speaking: String? = null,
+)
+
+/** The phone's own voice settings live chat follows: its language (over the Mac's `auto`) and the end-of-turn pause. */
+data class LivePrefs(
+    val language: String = VoiceLocale.AUTO,
+    val pauseMs: Long = TurnTimer.DEFAULT_MS,
+    val preferred: List<Locale> = listOf(Locale.getDefault()),
 )
 
 /**
@@ -48,9 +64,16 @@ class LiveChat(
     private val scope: CoroutineScope,
     /** A session was just started here, so lists of sessions can show it. */
     private val onCreated: () -> Unit = {},
+    private val prefs: () -> LivePrefs = { LivePrefs() },
+    /** The Mac's voice settings as last heard, so listening starts at once instead of after asking. */
+    private val cachedConfig: () -> VoiceConfig? = { null },
 ) : DeviceEvents {
     private val _ui = MutableStateFlow(LiveUi())
     val ui: StateFlow<LiveUi> = _ui
+
+    private val _level = MutableStateFlow(0f)
+    /** The microphone's level from 0 to 1 while it listens, for the voice overlay's visual. */
+    val level: StateFlow<Float> = _level
 
     /** The session transcripts open on the phone, shared by the chat screens and live chat. */
     val chats = SessionChats(call)
@@ -72,8 +95,15 @@ class LiveChat(
 
     private val machine: LiveChatMachine = LiveChatMachine(object : LiveEffects {
         override fun startListening() = device.startDictating()
-        override fun stopListening() = device.stopListening()
-        override fun speak(text: String, utteranceId: String) = device.speak(text, utteranceId)
+        override fun stopListening() {
+            device.stopListening()
+            _ui.update { it.copy(ready = false) }
+            _level.value = 0f
+        }
+        override fun speak(text: String, utteranceId: String) {
+            _ui.update { it.copy(speaking = text) }
+            device.speak(text, utteranceId)
+        }
         override fun stopSpeaking() = device.stopSpeaking()
         override fun startBargeInWatch(strict: Boolean) = device.startBargeInWatch(strict)
         override fun stopBargeInWatch() = device.stopBargeInWatch()
@@ -108,10 +138,10 @@ class LiveChat(
         override fun note(text: String) {
             chat?.note(text) ?: run { unplaced += text }
         }
-    }) { p ->
+    }, pauseMs = { prefs().pauseMs.coerceIn(TurnTimer.RANGE_MS) }, onPhase = { p ->
         val keepsPartial = p == LivePhase.LISTENING || p == LivePhase.WAITING
-        _ui.update { it.copy(phase = p, partial = if (keepsPartial) it.partial else "") }
-    }
+        _ui.update { it.copy(phase = p, partial = if (keepsPartial) it.partial else "", speaking = if (p == LivePhase.SPEAKING) it.speaking else null) }
+    })
 
     init {
         device.events = this
@@ -129,6 +159,10 @@ class LiveChat(
         begin(LiveUi(active = true, fromNew = true))
     }
 
+    /**
+     * Starts listening at once, with the Mac's voice settings as last heard, so the first words aren't lost while it
+     * asks for them; what the Mac says now applies as soon as it answers.
+     */
     private fun begin(start: LiveUi) {
         if (active) end()
         val run = ++generation
@@ -137,18 +171,31 @@ class LiveChat(
         inFlight = 0
         awaitingAnswer = false
         _ui.value = start.copy(phase = LivePhase.LISTENING)
+        config = cachedConfig() ?: VoiceConfig()
+        applyConfig()
+        device.begin()
+        start.session?.let { attachNow(it) }
+        machine.start()
+        sync()
         scope.launch {
-            config = runCatching { VoiceConfig.parse(call("voice.config", jsonOf())) }.getOrDefault(VoiceConfig())
-            if (run != generation) return@launch
-            machine.language = LiveLanguage.of(config.language)
-            device.configure(config.rate, config.locale(), config.voice)
-            (device as? AndroidKeylessDevice)?.detectLanguages = if (config.followsPhone) DETECTED else emptyList()
-            device.begin()
-            start.session?.let { attach(it, fromStart = false) }
-            if (run != generation) return@launch
-            machine.start()
-            onChatChanged()
-            sync()
+            start.session?.let { follow(it, fromStart = false) }
+            val fresh = runCatching { VoiceConfig.parse(call("voice.config", jsonOf())) }.getOrNull()
+            if (run != generation || fresh == null || fresh == config) return@launch
+            config = fresh
+            applyConfig()
+        }
+    }
+
+    /** One language for listening and speaking; see [VoiceLocale]. */
+    private fun applyConfig() {
+        val p = prefs()
+        val all = VoiceLocale.candidates(config.language, p.language, p.preferred)
+        val locale = all.first()
+        machine.language = LiveLanguage.of(locale.toLanguageTag())
+        device.configure(config.rate, locale, config.voice)
+        (device as? AndroidKeylessDevice)?.let { d ->
+            d.fallbackLocales = all.drop(1)
+            d.silenceMs = p.pauseMs.coerceIn(TurnTimer.RANGE_MS)
         }
     }
 
@@ -162,7 +209,9 @@ class LiveChat(
         confirmTimer?.cancel()
         detach()
         unplaced.clear()
-        _ui.update { it.copy(active = false, phase = LivePhase.IDLE, partial = "", draft = "", working = false) }
+        _ui.update { it.copy(active = false, phase = LivePhase.IDLE, partial = "", draft = "", working = false, ready = false,
+            lastWordsAt = null, turnEndsAt = null, speaking = null, sending = null) }
+        _level.value = 0f
     }
 
     /** The new-session screen opened the session it made. */
@@ -192,18 +241,33 @@ class LiveChat(
         sync()
     }
 
-    private fun sync() = _ui.update { it.copy(draft = machine.draft, working = machine.working) }
+    private fun sync() = _ui.update {
+        it.copy(draft = machine.draft, working = machine.working, lastWordsAt = machine.lastWordsAt, turnEndsAt = machine.turnEndsAt)
+    }
 
-    private suspend fun attach(id: String, fromStart: Boolean) {
+    private fun attachNow(id: String): SessionChat {
+        chat?.takeIf { it.id == id }?.let { return it }
         val c = chats.acquire(id)
         chat = c
         c.addListener(onChat)
+        return c
+    }
+
+    /** Follows the session's replies from now on ([fromStart]: all of them, for a session made here). */
+    private suspend fun follow(id: String, fromStart: Boolean) {
+        val c = chat?.takeIf { it.id == id } ?: return
         c.fetch()
         if (chat !== c) return
         follower.start(if (fromStart) 0 else c.log.confirmedItems.size)
         unplaced.forEach(c::note)
         unplaced.clear()
         onChatChanged()
+    }
+
+    private suspend fun attach(id: String, fromStart: Boolean, said: String? = null) {
+        val c = attachNow(id)
+        said?.let { c.log.deliveredPending(c.queue(it, spoken = true)) }
+        follow(id, fromStart)
     }
 
     private fun detach() {
@@ -245,6 +309,7 @@ class LiveChat(
         inFlight++
         awaitingAnswer = true
         val shown = chat?.let { it to it.queue(text, spoken = true) }
+        if (shown == null) _ui.update { it.copy(sending = text) }
         scope.launch {
             sendLock.withLock {
                 try {
@@ -262,6 +327,7 @@ class LiveChat(
                     }
                 } finally {
                     inFlight--
+                    _ui.update { it.copy(sending = null) }
                     onChatChanged()
                     sync()
                 }
@@ -282,7 +348,7 @@ class LiveChat(
         val made = r.text("id") ?: throw IllegalStateException("The Mac didn't start a session.")
         if (!active) return
         _ui.update { it.copy(session = made) }
-        attach(made, fromStart = true)
+        attach(made, fromStart = true, said = text)
     }
 
     /** The transcript changed: speak what is new, in order, and tell the machine whether the session works. */
@@ -314,8 +380,9 @@ class LiveChat(
     }
 
     override fun partial(text: String) {
-        _ui.update { it.copy(partial = text) }
+        _ui.update { it.copy(partial = text, ready = true) }
         machine.partial(text)
+        sync()
     }
 
     override fun heard(text: String) {
@@ -330,13 +397,10 @@ class LiveChat(
         sync()
     }
 
-    /** The user speaks another of the two languages than before: answer and acknowledge in that one. */
-    override fun heardLanguage(tag: String) {
-        if (!config.followsPhone) return
-        val language = LiveLanguage.of(tag)
-        if (language == machine.language) return
-        machine.language = language
-        device.configure(config.rate, Locale.forLanguageTag(if (language == LiveLanguage.DA) "da-DK" else "en-US"), config.voice)
+    override fun ready() = _ui.update { it.copy(ready = true) }
+
+    override fun level(rmsDb: Float) {
+        _level.value = ((rmsDb + 2f) / 12f).coerceIn(0f, 1f)
     }
 
     override fun utteranceDone(utteranceId: String) { machine.utteranceDone(utteranceId); sync() }
@@ -349,8 +413,4 @@ class LiveChat(
 
     override fun focusGained() { machine.resume(); sync() }
 
-    private companion object {
-        /** What live chat tells apart when the language follows the phone. */
-        val DETECTED = listOf("da-DK", "en-US")
-    }
 }

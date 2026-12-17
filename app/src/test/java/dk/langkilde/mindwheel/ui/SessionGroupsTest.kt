@@ -305,4 +305,49 @@ class SessionGroupsTest {
         assertEquals(SessionFilter.WORKING, SessionFilter.of("working"))
         assertEquals(null, SessionFilter.of(null))
     }
+
+    @Test fun doneSessionsCanBeArchivedWithoutWaiting() {
+        val now = SessionInfo.parse(parseJsonObject("""{"id":"a","space":"build","state":"waiting","needsYou":false,"offersArchive":true}""")!!)
+        assertTrue(now.canBeArchived)
+        assertFalse(now.needsYou)
+        val older = SessionInfo.parse(parseJsonObject("""{"id":"b","space":"build","state":"waiting","needsYou":true,"offersArchive":true}""")!!)
+        assertFalse("an older Mac's needsYou stays Needs you", older.canBeArchived)
+        assertTrue(older.needsYou)
+        assertFalse(now.copy(archived = true).canBeArchived)
+        assertFalse(SessionInfo.parse(parseJsonObject("""{"id":"c","needsYou":false}""")!!).canBeArchived)
+        val g = SessionGroups.build(listOf(now.copy(scope = "web")), listOf("web" to "Web"))
+        assertEquals(0, g.groups.single().needsYou)
+        assertEquals(0, SessionFilter.NEEDS_YOU.pick(listOf(now), Mode.BUILD).size)
+    }
+
+    @Test fun parsesForeignFolderAndCarry() {
+        val p = SessionInfo.parse(parseJsonObject("""{"id":"a","space":"build","foreignFolder":"/Users/me/other","carry":"together"}""")!!)
+        assertEquals("/Users/me/other", p.foreignFolder)
+        assertEquals("together", p.carry)
+        val plain = SessionInfo.parse(parseJsonObject("""{"id":"b","foreignFolder":""}""")!!)
+        assertEquals(null, plain.foreignFolder)
+        assertEquals(null, plain.carry)
+    }
+
+    @Test fun outsideSessionsFollowTheirScopesOwnAndIgnoredOnesGoApart() {
+        fun o(id: String, scope: String?, ignored: Boolean = false, updated: Double = 0.0) =
+            dk.langkilde.mindwheel.remote.OutsideSession(id, id, "terminal", "Terminal", scope, "", updated, false, ignored)
+        val list = listOf(s("b1", space = "build", scope = "web"))
+        val outside = listOf(o("t1", "web"), o("t2", "billing"), o("t3", null), o("t4", "web", ignored = true), o("t5", "new"))
+        val g = SessionGroups.build(list, listOf("billing" to "Billing", "web" to "Web shop"), outside = outside)
+        assertEquals(listOf("Billing", "Web shop", "new", "No project"), g.groups.map { it.title })
+        val web = g.groups.single { it.id == "web" }
+        assertEquals(listOf("b1"), web.rows.map { it.session.id })
+        assertEquals(listOf("t1"), web.outside.map { it.id })
+        assertEquals("1 + 1 outside", web.countText)
+        val billing = g.groups.single { it.id == "billing" }
+        assertTrue(billing.rows.isEmpty())
+        assertEquals("0 + 1 outside", billing.countText)
+        assertEquals(listOf("t3"), g.groups.single { it.id == "-" }.outside.map { it.id })
+        assertEquals(listOf("t4"), g.ignored.map { it.id })
+        assertEquals("1", SessionGroups.build(list, listOf("web" to "Web")).groups.single().countText)
+        val onlyIgnored = SessionGroups.build(emptyList(), emptyList(), outside = listOf(o("t4", "web", ignored = true)))
+        assertFalse(onlyIgnored.isEmpty)
+        assertTrue(onlyIgnored.groups.isEmpty())
+    }
 }

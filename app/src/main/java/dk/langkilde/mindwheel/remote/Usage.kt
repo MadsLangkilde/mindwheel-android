@@ -79,4 +79,15 @@ object TimeText {
         }
         return DateTimeFormatter.ofPattern(pattern, Locale.UK).format(t.atZone(zone))
     }
+
+    /** How long ago, as the Mac says it in a session's caption: "just now", "5m ago", "3h ago", "2d ago". */
+    fun ago(seconds: Double, nowSeconds: Double = System.currentTimeMillis() / 1000.0): String {
+        val s = (nowSeconds - seconds).toLong().coerceAtLeast(0)
+        return when {
+            s < 60 -> "just now"
+            s < 3600 -> "${s / 60}m ago"
+            s < 86_400 -> "${s / 3600}h ago"
+            else -> "${s / 86_400}d ago"
+        }
+    }
 }

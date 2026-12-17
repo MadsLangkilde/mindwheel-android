@@ -37,7 +37,15 @@ fun ReviewOptionsButton(previews: ChatPreviews, modifier: Modifier = Modifier, o
  */
 @Composable
 fun WaitingPreviewsButton(s: SessionInfo, nav: Nav, modifier: Modifier = Modifier) {
-    if (!s.needsYou || s.asksArchive || s.state == "blocked" || s.questionLeftBehind || s.isLink) return
+    val previews = rememberWaitingPreviews(s) ?: return
+    ReviewOptionsButton(previews, modifier) { nav.go(previewScreen(previews)) }
+}
+
+/** The previews of the question session [s] waits on, read from the end of its transcript; null when it has none. */
+@Composable
+fun rememberWaitingPreviews(s: SessionInfo): ChatPreviews? {
+    if (!s.needsYou || s.asksArchive || s.state == "blocked" || s.questionLeftBehind || s.isLink) return null
+    s.question?.let { return it.previews }
     val app = LocalApp.current
     val follows = app.connection.hello?.followsAsking == true
     val (state, _) = rememberLoad(s.id, s.count, s.updated, follows) {
@@ -45,6 +53,5 @@ fun WaitingPreviewsButton(s: SessionInfo, nav: Nav, modifier: Modifier = Modifie
         val r = app.call("session.get", jsonOf("id" to s.id, "since" to since))
         ReplyParts.waitingPreviews(r.objects("items").map(ChatItem::parse), asking = Asking.of(follows, s.asking?.minus(since)))
     }
-    val previews = state.value ?: return
-    ReviewOptionsButton(previews, modifier) { nav.go(previewScreen(previews)) }
+    return state.value
 }

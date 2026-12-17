@@ -271,8 +271,9 @@ class AndroidKeylessDevice(
         override fun onPartial(text: String) { events?.partial(text) }
         override fun onFinal(text: String) { events?.heard(text) }
         override fun onNothing() { events?.heardNothing() }
-        override fun onLanguage(tag: String) { events?.heardLanguage(tag) }
         override fun onProblem(message: String) { events?.deviceProblem(message) }
+        override fun onReady() { events?.ready() }
+        override fun onLevel(rmsDb: Float) { events?.level(rmsDb) }
     })
     private val speaker = Speaker(context, { events?.utteranceDone(it) }, { events?.deviceProblem(it) })
     private val bargeIn = BargeInMonitor(context) { events?.userStartedTalking() }
@@ -281,8 +282,19 @@ class AndroidKeylessDevice(
 
     override fun configure(rate: Float, locale: Locale, voiceHint: String?) {
         this.locale = locale
+        recognizer.updateLocale(locale)
         speaker.configure(rate, locale, voiceHint)
     }
+
+    /** Languages to listen in when the recogniser doesn't have the one configured. */
+    var fallbackLocales: List<Locale>
+        get() = recognizer.fallbacks
+        set(value) { recognizer.fallbacks = value }
+
+    /** How long a pause the recogniser waits for before it ends an utterance while dictating. */
+    var silenceMs: Long
+        get() = recognizer.silenceMs
+        set(value) { recognizer.silenceMs = value }
 
     override fun begin() {
         if (!routing.acquireFocus(onLoss = { events?.focusLost() }, onGain = { events?.focusGained() })) {
@@ -303,19 +315,14 @@ class AndroidKeylessDevice(
     override fun startListening() {
         bargeIn.stop()
         recognizer.continuous = false
-        recognizer.detectLanguages = emptyList()
         recognizer.start(locale)
     }
 
     override fun startDictating() {
         bargeIn.stop()
         recognizer.continuous = true
-        recognizer.detectLanguages = detectLanguages
         recognizer.start(locale)
     }
-
-    /** Languages to tell apart while dictating, when the language follows the phone; empty for a fixed language. */
-    var detectLanguages: List<String> = emptyList()
 
     override fun stopListening() = recognizer.stop()
     override fun speak(text: String, utteranceId: String) = speaker.speak(text, utteranceId)

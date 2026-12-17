@@ -90,7 +90,14 @@ data class ChatItem(
     val previews: ChatPreviews? = null,
     /** A question the user dismissed: shown small and greyed out. */
     val dismissed: Boolean = false,
+    /** When it was written (`at`, ISO 8601), as epoch milliseconds; null when the Mac doesn't know. */
+    val at: Long? = null,
+    /** A pending message the Mac took: it shows here until the transcript has it. */
+    val delivered: Boolean = false,
 ) {
+    /** Written in the session's terminal or Claude desktop app while carried on together: the user's own words. */
+    val outside: Boolean get() = from?.kind == "outside"
+
     companion object {
         fun parse(o: JsonObject): ChatItem {
             val role = o.string("role") ?: "status"
@@ -105,8 +112,32 @@ data class ChatItem(
                 spoken = o.bool("spoken") == true,
                 previews = ChatPreviews.parse(o.obj("previews")),
                 dismissed = o.bool("dismissed") == true,
+                at = o.string("at")?.let(::parseInstant),
             )
         }
+
+        fun parseInstant(s: String): Long? = runCatching { java.time.Instant.parse(s).toEpochMilli() }.getOrNull()
+            ?: runCatching { java.time.OffsetDateTime.parse(s).toInstant().toEpochMilli() }.getOrNull()
+    }
+}
+
+/**
+ * Tells whether a user message in the Mac's transcript is the one the phone shows as on its way: the same words once
+ * case, spacing and punctuation are set aside, with the note the Mac adds to what was said out loud left off.
+ */
+object PendingMatch {
+    private const val SPOKEN_NOTE = "(Said out loud on the phone"
+
+    fun normalize(text: String): String {
+        val cut = text.indexOf(SPOKEN_NOTE).takeIf { it >= 0 }?.let { text.substring(0, it) } ?: text
+        return cut.lowercase().replace(Regex("[^\\p{L}\\p{N}]+"), " ").trim()
+    }
+
+    fun matches(pending: String, transcript: String): Boolean {
+        val a = normalize(pending)
+        val b = normalize(transcript)
+        if (a.isEmpty() || b.isEmpty()) return false
+        return a == b || (a.length >= 12 && b.startsWith(a))
     }
 }
 
@@ -129,8 +160,15 @@ data class ChatPreviews(val id: String, val titles: List<String>) {
  * give way to the Mac's copy when it arrives; one that failed stays, marked, until it is sent again or removed. The
  * phone's own notes sit after what was there when they were added.
  */
-class ChatLog {
-    private data class Pending(val key: Long, val text: String, val spoken: Boolean, val failed: Boolean = false, val display: String? = null)
+class ChatLog(private val clock: () -> Long = System::currentTimeMillis) {
+    /**
+     * [base]: how many confirmed messages there were when it was added, so only what came after can be its copy.
+     * [delivered]: the Mac took it. [echo]: what live voice through the Mac heard, which the Mac writes itself.
+     */
+    private data class Pending(
+        val key: Long, val text: String, val spoken: Boolean, val failed: Boolean = false, val display: String? = null,
+        val base: Int = 0, val at: Long = 0, val delivered: Boolean = false, val echo: Boolean = false,
+    )
 
     /** After the first [count] confirmed messages, or right after the pending message [after]. */
     private data class Note(val text: String, val count: Int, val after: Long? = null)
@@ -149,7 +187,8 @@ class ChatLog {
                 if (i < confirmed.size) out += confirmed[i]
             }
             pending.forEach { p ->
-                out += ChatItem("user", p.display ?: p.text, pending = true, spoken = p.spoken, failed = p.failed, key = p.key)
+                out += ChatItem("user", p.display ?: p.text, pending = true, spoken = p.spoken, failed = p.failed,
+                    key = p.key.takeIf { !p.echo }, at = p.at, delivered = p.delivered)
                 notes.filter { it.after == p.key }.forEach { out += note(it) }
             }
             return out
@@ -212,13 +251,17 @@ class ChatLog {
         val kept = if (askedSince == 0) emptyList() else confirmed.take(askedSince)
         confirmed = kept + fresh
         val left = pending.toMutableList()
+        val size = total ?: (kept.size + fresh.size)
         fresh.forEachIndexed { k, item ->
             if (item.role != "user" || item.from != null) return@forEachIndexed
-            val body = item.body.trim()
-            val i = left.indexOfFirst { it.text.trim() == body || it.display?.trim() == body }
+            val at = kept.size + k
+            val i = left.indexOfFirst { p ->
+                at >= (if (size < p.base) 0 else p.base) &&
+                    (PendingMatch.matches(p.text, item.body) || p.display?.let { PendingMatch.matches(it, item.body) } == true)
+            }
             if (i < 0) return@forEachIndexed
             val p = left.removeAt(i)
-            notes = notes.map { if (it.after == p.key) Note(it.text, kept.size + k + 1) else it }
+            notes = notes.map { if (it.after == p.key) Note(it.text, at + 1) else it }
         }
         pending = left
         return false
@@ -243,8 +286,21 @@ class ChatLog {
      */
     fun addPending(text: String, spoken: Boolean = false, display: String? = null): Long {
         val key = ++keys
-        pending = pending + Pending(key, text, spoken, display = display)
+        pending = pending + Pending(key, text, spoken, display = display, base = confirmed.size, at = clock())
         return key
+    }
+
+    /** What live voice through the Mac heard the user say: shown until the Mac writes it into the transcript. */
+    fun addEcho(text: String): Long? {
+        if (text.isBlank() || pending.any { it.echo && PendingMatch.normalize(it.text) == PendingMatch.normalize(text) }) return null
+        val key = ++keys
+        pending = pending + Pending(key, text.trim(), spoken = true, base = confirmed.size, at = clock(), delivered = true, echo = true)
+        return key
+    }
+
+    /** The Mac took the pending message [key]: it waits for the transcript, quietly. */
+    fun deliveredPending(key: Long) {
+        pending = pending.map { if (it.key == key) it.copy(delivered = true, failed = false) else it }
     }
 
     fun dropPending(text: String) {
@@ -264,7 +320,7 @@ class ChatLog {
     /** A failed message goes again: its text and whether it was said, or null when it is gone. */
     fun retryPending(key: Long): Pair<String, Boolean>? {
         val p = pending.firstOrNull { it.key == key } ?: return null
-        pending = pending.map { if (it.key == key) it.copy(failed = false) else it }
+        pending = pending.map { if (it.key == key) it.copy(failed = false, delivered = false) else it }
         return p.text to p.spoken
     }
 
@@ -350,19 +406,26 @@ class SessionChat(val id: String, private val call: suspend (String, JsonObject)
     fun queue(text: String, spoken: Boolean = false, display: String? = null): Long = log.addPending(text, spoken, display).also { changed() }
 
     /**
-     * Sends the queued message [key] with `session.send` and fetches what follows. When it fails, a spoken message
-     * (or one sent again, [keep]) stays in the chat, marked, to send again; a typed one leaves it, for its message
-     * box to take back. [display] is what the conversation shows instead of [text]. Throws what went wrong.
+     * Sends the queued message [key] with `session.send` and fetches what follows. It stays in the chat until the
+     * Mac's transcript has it; when sending fails it stays marked, to send again or remove. [display] is what the
+     * conversation shows instead of [text]. Throws what went wrong.
      */
-    suspend fun deliver(key: Long, text: String, spoken: Boolean, keep: Boolean = spoken, display: String? = null) {
+    suspend fun deliver(key: Long, text: String, spoken: Boolean, display: String? = null) {
         try {
             call("session.send", jsonOf("id" to id, "text" to text, "spoken" to (if (spoken) true else null), "display" to display))
         } catch (e: Exception) {
-            if (keep && e !is CancellationException) log.failPending(key) else log.dropPending(key)
+            if (e !is CancellationException) log.failPending(key) else log.dropPending(key)
             changed()
             throw e
         }
+        log.deliveredPending(key)
+        changed()
         fetch()
+    }
+
+    /** What live voice through the Mac heard, shown at once; the Mac writes it into the transcript itself. */
+    fun echo(text: String) {
+        if (log.addEcho(text) != null) changed()
     }
 
     suspend fun send(text: String, spoken: Boolean = false, display: String? = null) =
@@ -373,7 +436,7 @@ class SessionChat(val id: String, private val call: suspend (String, JsonObject)
         val display = log.pendingDisplay(key)
         val (text, spoken) = log.retryPending(key) ?: return
         changed()
-        deliver(key, text, spoken, keep = true, display = display)
+        deliver(key, text, spoken, display = display)
     }
 
     /** Takes a message that failed out of the chat. */

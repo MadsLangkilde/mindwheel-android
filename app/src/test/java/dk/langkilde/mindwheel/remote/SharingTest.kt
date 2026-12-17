@@ -61,4 +61,22 @@ class SharingTest {
         assertEquals("Filed", NoteText.statusTitle("filed"))
         assertEquals("Open", NoteText.statusTitle(null))
     }
+
+    @Test fun addingWithANoteAndAllAtOnce() {
+        assertEquals("Add", SuggestionDecision.addLabel(""))
+        assertEquals("Add", SuggestionDecision.addLabel("   "))
+        assertEquals("Add", SuggestionDecision.addLabel(null))
+        assertEquals("Add with Note", SuggestionDecision.addLabel("Mention JDK 21"))
+        assertEquals("inbox.approve", SuggestionDecision.method(true))
+        assertEquals("inbox.reject", SuggestionDecision.method(false))
+        assertEquals(parseJsonObject("""{"ids":["a"],"note":"Mention JDK 21"}"""),
+            SuggestionDecision.params(listOf("a"), add = true, note = "  Mention JDK 21 "))
+        assertEquals(parseJsonObject("""{"ids":["a"]}"""), SuggestionDecision.params(listOf("a"), add = true, note = " "))
+        assertEquals(parseJsonObject("""{"ids":["a","b"]}"""), SuggestionDecision.params(listOf("a", "b"), add = true, note = "only for one"))
+        assertEquals(parseJsonObject("""{"ids":["a","b"]}"""), SuggestionDecision.params(listOf("a", "b"), add = false))
+        assertEquals(parseJsonObject("""{"ids":["a"]}"""), SuggestionDecision.params(listOf("a"), add = false, note = "ignored"))
+        assertTrue(SuggestionDecision.timeoutMs(true, "note") >= 120_000L)
+        assertEquals(30_000L, SuggestionDecision.timeoutMs(true, null))
+        assertEquals(30_000L, SuggestionDecision.timeoutMs(false, "note"))
+    }
 }
