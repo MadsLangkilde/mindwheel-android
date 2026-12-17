@@ -21,7 +21,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -40,7 +39,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
@@ -147,18 +146,20 @@ fun OfflineOverlayHost(onChooseMac: () -> Unit, content: @Composable (offline: B
         AnimatedVisibility(shows, enter = fadeIn(tween(260)), exit = fadeOut(tween(220))) {
             val mac = (conn as? ConnectionState.MacClosed)?.macName ?: pairings.active?.macName ?: "your Mac"
             val text = OverlayText.of(conn, mac, switching, restart, launch, canStartMindWheel(pairings.active, conn), canRestartMindWheel(pairings.active, conn))
-            val scrim = if (androidx.compose.foundation.isSystemInDarkTheme()) Color.Black.copy(alpha = 0.45f) else Color(0xFF0B0F12).copy(alpha = 0.22f)
+            // A full-screen message over the kept screen. Its own buttons get taps first (the scrim only takes what they
+            // leave, in the Main pass); nothing reaches the screen beneath.
+            val scrim = if (androidx.compose.foundation.isSystemInDarkTheme()) Color(0xFF0B0F12).copy(alpha = 0.9f) else Color(0xFFF6F7F8).copy(alpha = 0.92f)
             Box(
                 Modifier.fillMaxSize().background(scrim).pointerInput(Unit) {
                     awaitEachGesture {
-                        awaitFirstDown(pass = PointerEventPass.Initial).consume()
+                        awaitFirstDown(requireUnconsumed = false)
                         while (true) {
-                            val e = awaitPointerEvent(PointerEventPass.Initial)
+                            val e = awaitPointerEvent()
                             e.changes.forEach { it.consume() }
                             if (e.changes.none { it.pressed }) break
                         }
                     }
-                },
+                }.systemBarsPadding(),
                 contentAlignment = Alignment.Center,
             ) {
                 OverlayCard(text, several = pairings.macs.size > 1, onChooseMac = onChooseMac)
@@ -172,19 +173,17 @@ private fun OverlayCard(text: OverlayText, several: Boolean, onChooseMac: () -> 
     val app = LocalApp.current
     val launch by app.connection.launch.collectAsState()
     Column(
-        Modifier.padding(24.dp).widthIn(max = 360.dp).fillMaxWidth()
-            .glass(RoundedCornerShape(24.dp), lifted = true, glow = true)
-            .padding(horizontal = 20.dp, vertical = 22.dp)
+        Modifier.padding(horizontal = 32.dp).widthIn(max = 420.dp).fillMaxWidth()
             .semantics { liveRegion = LiveRegionMode.Polite },
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         PulseRing()
-        Text(text.title, style = MaterialTheme.typography.titleLarge, textAlign = TextAlign.Center, modifier = Modifier.padding(top = 14.dp))
+        Text(text.title, style = MaterialTheme.typography.headlineSmall, textAlign = TextAlign.Center, modifier = Modifier.padding(top = 14.dp))
         text.detail?.let {
             Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center,
                 modifier = Modifier.padding(top = 6.dp))
         }
-        Column(Modifier.fillMaxWidth().padding(top = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        Column(Modifier.fillMaxWidth().padding(top = 28.dp), verticalArrangement = Arrangement.spacedBy(8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
             val asking = launch is LaunchState.Asking || launch is LaunchState.Starting
             if (text.start) {
                 Button(enabled = !asking, onClick = { app.connection.startMac() }, modifier = Modifier.fillMaxWidth()) {
@@ -208,8 +207,8 @@ private fun PulseRing() {
     val accent = MaterialTheme.colorScheme.primary
     val t = rememberInfiniteTransition(label = "pulse")
     val p by t.animateFloat(0f, 1f, infiniteRepeatable(tween(1600), RepeatMode.Restart), label = "p")
-    Box(Modifier.size(44.dp).drawBehind {
+    Box(Modifier.size(72.dp).drawBehind {
         drawCircle(accent.copy(alpha = (1f - p) * 0.45f), radius = size.minDimension / 2 * (0.35f + 0.65f * p))
-        drawCircle(accent, radius = 6.dp.toPx())
+        drawCircle(accent, radius = 8.dp.toPx())
     })
 }

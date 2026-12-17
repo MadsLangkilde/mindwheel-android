@@ -298,7 +298,8 @@ fun ModeSwitch(mode: Mode, otherNeedsYou: Int, modifier: Modifier = Modifier, on
     val build = ModeAccent.scheme(MaterialTheme.colorScheme, Mode.BUILD, dark, false).primary
     val accent = androidx.compose.ui.graphics.lerp(plan, build, at)
     val shape = androidx.compose.foundation.shape.CircleShape
-    androidx.compose.foundation.layout.Box(modifier.height(40.dp).glass(shape).padding(3.dp)) {
+    // Both halves keep one fixed size, whatever is selected or waiting, so tapping never resizes the bar.
+    androidx.compose.foundation.layout.Box(modifier.height(46.dp).glass(shape).padding(3.dp)) {
         androidx.compose.ui.layout.Layout(
             content = {
                 androidx.compose.foundation.layout.Box(
@@ -312,30 +313,30 @@ fun ModeSwitch(mode: Mode, otherNeedsYou: Int, modifier: Modifier = Modifier, on
                 )
                 Mode.entries.forEach { m ->
                     val badge = if (m != mode) otherNeedsYou else 0
-                    Row(
+                    androidx.compose.foundation.layout.Box(
                         Modifier.clip(shape).clickable(role = androidx.compose.ui.semantics.Role.Tab) {
                             if (m != mode) {
                                 haptics.performHapticFeedback(HapticFeedbackType.SegmentTick)
                                 onSwitch(m)
                             }
-                        }.padding(horizontal = 16.dp).semantics(mergeDescendants = true) {
+                        }.semantics(mergeDescendants = true) {
                             selected = m == mode
                             contentDescription = m.title + if (badge > 0) ", ${PhoneNav.badgeText(badge)} waiting for you" else ""
                         },
-                        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center,
+                        contentAlignment = Alignment.Center,
                     ) {
                         Text(
-                            m.title, maxLines = 1,
+                            m.title, maxLines = 1, softWrap = false,
                             style = MaterialTheme.typography.labelLarge.copy(fontFamily = SpaceGrotesk, fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold),
                             color = if (m == mode) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
                         )
-                        if (badge > 0) SparkBadge(badge, Modifier.padding(start = 6.dp))
+                        if (badge > 0) SparkBadge(badge, Modifier.align(Alignment.TopEnd).padding(top = 3.dp, end = 6.dp))
                     }
                 }
             },
         ) { ms, c ->
-            val segs = ms.drop(1).map { it.measure(androidx.compose.ui.unit.Constraints(minHeight = c.maxHeight, maxHeight = c.maxHeight)) }
-            val w = segs.maxOf { it.width }
+            val w = ModeSwitchSegment.roundToPx()
+            val segs = ms.drop(1).map { it.measure(androidx.compose.ui.unit.Constraints.fixed(w, c.maxHeight)) }
             val ind = ms[0].measure(androidx.compose.ui.unit.Constraints.fixed(w, c.maxHeight))
             layout(w * segs.size, c.maxHeight) {
                 ind.place((w * at).toInt(), 0)
@@ -344,6 +345,8 @@ fun ModeSwitch(mode: Mode, otherNeedsYou: Int, modifier: Modifier = Modifier, on
         }
     }
 }
+
+private val ModeSwitchSegment = 84.dp
 
 /** What waits for the user, as the coral spark: a tiny dot with the count. */
 @Composable
