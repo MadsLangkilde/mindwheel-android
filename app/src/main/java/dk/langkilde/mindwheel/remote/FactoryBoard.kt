@@ -71,7 +71,8 @@ data class FactoryBoard(
 
     /**
      * Why a card needs the user: a factory question, a question its session ended with (with [previews] when it asks
-     * about things to look at), something it was refused, or its open pull request waiting for the user's review ([pr]).
+     * about things to look at), something it was refused, its open pull request waiting for the user's review ([pr]),
+     * or its session asking whether to move its work item on the board ([trackerAsk]: shown as the work item card).
      */
     data class Waits(
         val kind: String,
@@ -80,6 +81,7 @@ data class FactoryBoard(
         val question: String?,
         val previews: ChatPreviews? = null,
         val pr: ReviewPR? = null,
+        val trackerAsk: TrackerAsk? = null,
     ) {
         val isReview get() = kind == REVIEW
 
@@ -91,9 +93,10 @@ data class FactoryBoard(
         }
 
         /** What the board card says of it in a line. */
-        val line: String get() = when (kind) {
-            "blocked" -> title
-            REVIEW -> text.ifBlank { pr?.let { "Pull request #${it.number} waits for your review." } ?: title }
+        val line: String get() = when {
+            kind == "blocked" -> title
+            kind == REVIEW -> text.ifBlank { pr?.let { "Pull request #${it.number} waits for your review." } ?: title }
+            trackerAsk != null -> trackerAsk.line
             else -> "Asks: $text"
         }
     }
@@ -218,6 +221,7 @@ data class FactoryBoard(
                         pr = w.obj("pr")?.let { p ->
                             p.int("number")?.let { n -> ReviewPR(n, p.string("url")?.takeIf { it.isNotBlank() }, p.string("title").orEmpty()) }
                         },
+                        trackerAsk = TrackerAsk.parse(w.obj("trackerAsk")),
                     )
                 },
                 landing = o.obj("landing")?.let(Landing::parse),

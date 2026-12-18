@@ -141,5 +141,33 @@ class FactoryBoardTest {
         assertEquals("Merged into main", reviewBoard.card(34)!!.outcome)
         assertEquals("Merged into main", reviewBoard.card(34)!!.now)
     }
-}
 
+    @Test
+    fun aSessionWaitThatAsksAboutTheBoardCarriesItsWorkItemCard() {
+        val b = FactoryBoard.parse(parseJsonObject(
+            """
+            {"factory": {"id": "f1", "name": "Pixel", "status": "running"},
+             "lanes": [{"id": "needsYou", "title": "Needs you", "count": 2, "cards": [
+               {"workItem": 7, "title": "Glide", "kind": "task", "lane": "needsYou", "session": "s7",
+                "waits": {"kind": "session", "text": "A pull request was made for #7 “Glide” (Bug, In Progress in Azure DevOps, in the Active column). Move it on the board?",
+                          "options": ["Move to In PR (stays In Progress)", "Leave it"],
+                          "trackerAsk": {"workItem": 7, "title": "Glide", "type": "Bug", "event": "pr", "current": "In Progress",
+                                         "states": [{"name": "In Progress", "category": "InProgress"}, {"name": "Resolved", "category": "Resolved"}],
+                                         "column": "Active", "columns": [{"name": "Active", "state": "In Progress"}, {"name": "In PR", "state": "In Progress"}],
+                                         "suggestedColumn": "In PR", "tracker": "Azure DevOps", "remember": [{"title": "Every time for Bugs in Shop"}],
+                                         "options": ["Move to In PR (stays In Progress)", "Leave it"]}}},
+               {"workItem": 8, "title": "Plain", "kind": "task", "lane": "needsYou", "session": "s8",
+                "waits": {"kind": "session", "text": "Which one?", "options": []}}]}]}
+            """.trimIndent(),
+        )!!)
+        val w = b.card(7)!!.waits!!
+        val ask = w.trackerAsk!!
+        assertEquals(7, ask.workItem)
+        assertEquals("Move to In PR (stays In Progress)", ask.primaryTitle)
+        assertEquals("In PR", TrackerAsk.primary("s7", ask, null)!!.string("column"))
+        assertEquals(listOf("Move to In PR (stays In Progress)", "Leave it"), w.options)
+        assertTrue(w.line.startsWith("Move #7 on the board?"))
+        assertNull(b.card(8)!!.waits!!.trackerAsk)
+        assertEquals("Asks: Which one?", b.card(8)!!.waits!!.line)
+    }
+}

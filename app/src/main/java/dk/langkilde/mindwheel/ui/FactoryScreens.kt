@@ -4,6 +4,7 @@ import dk.langkilde.mindwheel.remote.string
 import androidx.compose.material.icons.filled.DoneAll
 import dk.langkilde.mindwheel.voice.NewSessionSpec
 import android.content.Intent
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -612,7 +613,7 @@ fun FactoryItemScreen(nav: Nav, factory: String, workItem: Int) {
             onOpenSession = card.session?.let { s -> { nav.go(Screen.SessionChat(s, card.sessionTitle ?: card.title)) } },
             onPreviews = { p -> nav.go(previewScreen(p)) },
             review = if (reviews) ({ ReviewActions(factory, card, w, nav, { reload(false) }, Modifier.padding(top = 8.dp)) }) else null,
-            factory = factory) }
+            factory = factory, onTrackerDone = { reload(false) }) }
 
         card.landing?.let { l ->
             SectionCard("Where the work is") {
@@ -694,8 +695,22 @@ private fun WaitsCard(
     /** The review buttons, for a `review` wait on a Mac that takes `factory.review`; null shows its text only. */
     review: (@Composable () -> Unit)?,
     factory: String,
+    /** A [FactoryBoard.Waits.trackerAsk] was answered on its card: load the board again. */
+    onTrackerDone: () -> Unit = {},
 ) {
     val app = LocalApp.current
+    // Its session asks whether to move the work item on the board: the same card as in the session, never a field.
+    val session = card.session
+    if (w.trackerAsk != null && session != null) {
+        var answered by remember(card.workItem) { mutableStateOf<dk.langkilde.mindwheel.remote.TrackerAsk?>(null) }
+        val ask = w.trackerAsk.takeIf { it != answered }
+        AnimatedVisibility(ask != null, enter = CalmEnter, exit = CalmExit) {
+            rememberLast(ask)?.let { t ->
+                TrackerAskCard(session, t, Modifier.padding(vertical = 8.dp)) { answered = t; onTrackerDone() }
+            }
+        }
+        return
+    }
     val openLink = rememberBrowserOpener()
     var answer by rememberSaveable(card.workItem, w.text) { mutableStateOf("") }
     val key = "factory-$factory-${card.workItem}"
