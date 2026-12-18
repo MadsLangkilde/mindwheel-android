@@ -45,7 +45,6 @@ class MainActivity : ComponentActivity() {
 
     override fun onStart() {
         super.onStart()
-        (application as MindWheelApp).connection.onForeground()
         (application as MindWheelApp).appShown()
     }
 

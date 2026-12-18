@@ -107,9 +107,9 @@ fun Modifier.glass(shape: Shape, lifted: Boolean = false, glow: Boolean = false)
 }
 
 /** The screen's ground: deep ink (or soft off-white) with a faint glow of the mode's accent at the top. */
-fun Modifier.backdrop(): Modifier = composed {
+fun Modifier.backdrop(tint: Color? = null): Modifier = composed {
     val bg = MaterialTheme.colorScheme.background
-    val accent = MaterialTheme.colorScheme.primary
+    val accent = tint ?: MaterialTheme.colorScheme.primary
     val alpha = if (bg.luminance() < 0.5f) 0.10f else 0.07f
     val view = androidx.compose.ui.platform.LocalView.current
     var at by remember { mutableStateOf(Offset.Zero) }
@@ -132,6 +132,24 @@ fun GlowDot(color: Color, modifier: Modifier = Modifier, size: Dp = 8.dp) {
         modifier.size(size * 2.2f).drawBehind {
             drawCircle(Brush.radialGradient(listOf(color.copy(alpha = 0.45f), Color.Transparent)), radius = this.size.minDimension / 2)
             drawCircle(color, radius = size.toPx() / 2)
+        },
+    )
+}
+
+/**
+ * A status dot that breathes: its halo swells and fades about every [breathMs] (1.6 s), gently, for something that
+ * runs right now. With the phone's animations off it is a plain [GlowDot].
+ */
+@Composable
+fun PulsingDot(color: Color, modifier: Modifier = Modifier, size: Dp = 8.dp, breathMs: Int = 1_600) {
+    if (!rememberLive()) return GlowDot(color, modifier, size)
+    val t = rememberInfiniteTransition(label = "breath")
+    val p by t.animateFloat(0f, 1f, infiniteRepeatable(tween(breathMs, easing = androidx.compose.animation.core.FastOutSlowInEasing), RepeatMode.Reverse), label = "p")
+    Box(
+        modifier.size(size * 2.2f).drawBehind {
+            val r = this.size.minDimension / 2
+            drawCircle(Brush.radialGradient(listOf(color.copy(alpha = 0.25f + 0.35f * p), Color.Transparent)), radius = r * (0.7f + 0.3f * p))
+            drawCircle(color.copy(alpha = 0.8f + 0.2f * p), radius = size.toPx() / 2 * (0.9f + 0.12f * p))
         },
     )
 }
@@ -188,10 +206,11 @@ fun RefreshHairline(on: Boolean, modifier: Modifier = Modifier) {
 /** A skeleton block that breathes while what goes there loads. */
 @Composable
 fun ShimmerBox(modifier: Modifier, shape: Shape = CircleShape) {
-    val t = rememberInfiniteTransition(label = "shimmer")
-    val a by t.animateFloat(0.35f, 0.75f, infiniteRepeatable(tween(900), RepeatMode.Reverse), label = "a")
     val tone = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.10f)
-    Box(modifier.graphicsLayer { alpha = a }.background(tone, shape))
+    if (!rememberLive()) return Box(modifier.graphicsLayer { alpha = 0.55f }.background(tone, shape))
+    val t = rememberInfiniteTransition(label = "shimmer")
+    val a = t.animateFloat(0.35f, 0.75f, infiniteRepeatable(tween(900), RepeatMode.Reverse), label = "a")
+    Box(modifier.graphicsLayer { alpha = a.value }.background(tone, shape))
 }
 
 /** Content laid on the [backdrop]. */

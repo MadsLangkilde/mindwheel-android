@@ -251,3 +251,51 @@ class ConnectionMachine(
         failures = 0
     }
 }
+
+/**
+ * When the connection counts as lost while its socket is open. A slow answer never does: the Mac may be busy (git, a
+ * long list, many requests at once). Only a Mac that has sent nothing at all, no answer, event or frame, for [stallMs]
+ * while a request has waited that long is taken to hang; the socket's own pings find a dead network.
+ */
+class Liveness(val stallMs: Long = STALL_MS) {
+    fun stalled(now: Long, lastHeardAt: Long, oldestWaitingSince: Long?): Boolean =
+        oldestWaitingSince != null && now - oldestWaitingSince >= stallMs && now - lastHeardAt >= stallMs
+
+    companion object {
+        const val STALL_MS = 45_000L
+    }
+}
+
+/** What the connection does when the app comes back to the front. */
+enum class ForegroundStep {
+    /** The socket is up and was hidden only for a glance: nothing. */
+    NOTHING,
+
+    /** It is probably fine: `ping` it, and only when that goes unanswered move to a fresh socket. */
+    PING,
+
+    /**
+     * It was hidden long enough that the network may have dropped the socket without either side knowing: open a fresh
+     * one beside it and move over, so the app stays connected throughout (no overlay, cached screens stay).
+     */
+    FRESH_SOCKET,
+
+    /** Not connected: start the backoff over and try at once. */
+    RETRY_NOW,
+}
+
+object ForegroundPolicy {
+    /** Hidden for at least this long, the socket may be dead though it looks open. */
+    const val STALE_AFTER_MS = 20_000L
+
+    /** Hidden for less than this, nothing can have happened to the socket. */
+    const val GLANCE_MS = 3_000L
+
+    /** [keptAwake]: live voice or a meeting ran meanwhile, which keeps the socket alive in the background. */
+    fun step(connected: Boolean, hiddenForMs: Long, keptAwake: Boolean): ForegroundStep = when {
+        !connected -> ForegroundStep.RETRY_NOW
+        hiddenForMs < GLANCE_MS -> ForegroundStep.NOTHING
+        keptAwake || hiddenForMs < STALE_AFTER_MS -> ForegroundStep.PING
+        else -> ForegroundStep.FRESH_SOCKET
+    }
+}

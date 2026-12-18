@@ -59,6 +59,7 @@ import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.mutableLongStateOf
 import dk.langkilde.mindwheel.remote.macName
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.filter
 import androidx.compose.foundation.clickable
@@ -96,8 +97,12 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.runtime.State
+import androidx.compose.runtime.snapshotFlow
+import kotlinx.coroutines.flow.first
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
@@ -396,7 +401,7 @@ fun IconBadge(icon: ImageVector, container: Color = MaterialTheme.colorScheme.se
 }
 
 /**
- * How many things in a place are new or wait for the user: white on orange, a circle that grows into a pill, 99+ at
+ * How many things in a place are new or wait for the user: white on coral, a circle that grows into a pill, 99+ at
  * most. Nothing for 0. Only for those counts: a plain total gets no number at all.
  */
 @Composable
@@ -439,6 +444,23 @@ fun rememberCurrentScope(): String? {
     return dk.langkilde.mindwheel.remote.Scopes.resolve(chosen, hello?.scope, hello?.scopes)
 }
 
+/**
+ * Whether the mode these screens belong to is the one on screen. The other mode's screens stay composed but hold their
+ * loads until they show again, and their endless animations rest. A [State], so only code that reads it reacts.
+ */
+val LocalPageActive = staticCompositionLocalOf<State<Boolean>> { AlwaysActive }
+
+private object AlwaysActive : State<Boolean> {
+    override val value: Boolean get() = true
+}
+
+/** True while something here may move on its own: the phone's animations are on and this mode is on screen. */
+@Composable
+fun rememberLive(): Boolean = !rememberReducedMotion() && LocalPageActive.current.value
+
+/** After its mode shows again, a screen waits this long before it catches up, so the switch itself stays smooth. */
+internal const val PAGE_SETTLE_MS = 350L
+
 /** [waiting]: nothing loaded yet because the Mac isn't connected; not an error, the load runs once it is. */
 class Loaded<T>(val value: T?, val loading: Boolean, val error: String?, val waiting: Boolean = false, val pulled: Boolean = false) {
     /** A reload the user asked for (pull to refresh, Retry) is running; background reloads stay quiet. */
@@ -468,6 +490,7 @@ fun <T> rememberLoad(vararg keys: Any?, trigger: Any? = null, shared: String? = 
     val conn by app.connection.state.collectAsState()
     val connected = conn is ConnectionState.Connected
     val latestLoad by rememberUpdatedState(load)
+    val pageActive = LocalPageActive.current
     var manual by remember { mutableIntStateOf(0) }
     var pulled by remember { mutableStateOf(false) }
     val site = currentCompositeKeyHash
@@ -487,6 +510,10 @@ fun <T> rememberLoad(vararg keys: Any?, trigger: Any? = null, shared: String? = 
         asks.trySend(Unit)
         var first = true
         for (ask in asks) {
+            if (!pageActive.value) {
+                snapshotFlow { pageActive.value }.first { it }
+                delay(PAGE_SETTLE_MS)
+            }
             state = Loaded(state.value, true, null, pulled = pulled)
             val join = first && !pulled
             first = false
@@ -509,8 +536,9 @@ fun <T> rememberLoad(vararg keys: Any?, trigger: Any? = null, shared: String? = 
 }
 
 /**
- * Counts the Mac's [names] events, at most once per [gapMs]: a working session sends `session.changed` many times a
- * second, and a list reloads once for a burst of them instead of once for each.
+ * Counts the Mac's [names] events, once per burst: a working session sends `session.changed` many times a second, and
+ * a list reloads once, [dk.langkilde.mindwheel.REFRESH_QUIET_MS] after the last of them (or every [gapMs] while they
+ * keep coming), instead of once for each.
  */
 @Composable
 fun rememberEventTick(vararg names: String, gapMs: Long = 1_000): Int {
@@ -518,10 +546,9 @@ fun rememberEventTick(vararg names: String, gapMs: Long = 1_000): Int {
     var tick by remember { mutableIntStateOf(0) }
     val wanted = remember(*names) { names.toSet() }
     LaunchedEffect(wanted, gapMs) {
-        app.events.filter { it.name in wanted }.conflate().collect {
-            tick++
-            delay(gapMs)
-        }
+        val signals = kotlinx.coroutines.channels.Channel<Unit>(kotlinx.coroutines.channels.Channel.CONFLATED)
+        launch { app.events.filter { it.name in wanted }.collect { signals.trySend(Unit) } }
+        dk.langkilde.mindwheel.remote.coalesce(signals, dk.langkilde.mindwheel.REFRESH_QUIET_MS, gapMs.coerceAtLeast(dk.langkilde.mindwheel.REFRESH_QUIET_MS)) { tick++ }
     }
     return tick
 }
@@ -594,10 +621,12 @@ fun EmptyState(text: String, actionLabel: String? = null, onAction: (() -> Unit)
 /** Placeholder rows while a list loads, shaped like the rows that will come. */
 @Composable
 fun SkeletonRows(count: Int = 4) {
-    val transition = rememberInfiniteTransition(label = "skeleton")
-    val alpha by transition.animateFloat(0.45f, 0.9f, infiniteRepeatable(tween(900), RepeatMode.Reverse), label = "alpha")
-    val tone = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f * alpha / 0.9f)
-    Column(Modifier.fillMaxWidth().padding(vertical = 6.dp).semantics { contentDescription = "Loading" }) {
+    val alpha = if (rememberLive()) {
+        val transition = rememberInfiniteTransition(label = "skeleton")
+        transition.animateFloat(0.45f, 0.9f, infiniteRepeatable(tween(900), RepeatMode.Reverse), label = "alpha")
+    } else remember { mutableStateOf(0.7f) }
+    val tone = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f)
+    Column(Modifier.fillMaxWidth().padding(vertical = 6.dp).graphicsLayer { this.alpha = alpha.value / 0.9f }.semantics { contentDescription = "Loading" }) {
         repeat(count) { i ->
             Row(Modifier.fillMaxWidth().padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                 Box(Modifier.size(36.dp).background(tone, CircleShape))

@@ -102,9 +102,10 @@ fun MoreScreen(nav: Nav) {
             GroupCard {
                 ListRow(
                     "Settings", subtitle = "Connection and pairing, voice, notifications, Customise…",
-                    onClick = { nav.go(Screen.Connection) }, divider = false,
+                    onClick = { nav.go(Screen.Connection) }, divider = LocalApp.current.connection.lastHello.collectAsState().value?.canUpdate == true,
                     leading = { IconBadge(Icons.Default.Settings, size = 36.dp) },
                 )
+                UpdateMindWheelRow(nav)
             }
         }
     }

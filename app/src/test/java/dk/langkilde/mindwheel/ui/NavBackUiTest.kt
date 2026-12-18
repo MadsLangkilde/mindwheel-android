@@ -36,7 +36,7 @@ class NavBackUiTest {
                             Button(onClick = { navigator.selectTab(s) }) { Text("tab " + s.title()) }
                         }
                     }
-                    MindWheelNavDisplay(navigator, twoPane, Modifier.weight(1f)) { nav, screen ->
+                    MindWheelNavDisplay(navigator, navigator.state.mode, twoPane, Modifier.weight(1f)) { nav, screen ->
                         Column {
                             Text("screen " + screen.title())
                             if (screen == Screen.More) Button(onClick = { nav.go(Screen.Tags) }) { Text("open Tags") }

@@ -142,7 +142,7 @@ fun SessionsScreen(nav: Nav, mode: Mode, filter: SessionFilter? = null) {
             listOf("Needs you" to glance.needsYou, "Working" to glance.working, "Recent" to glance.recent).filter { it.second.isNotEmpty() }.forEach { (title, rows) ->
                 item(key = "glance-$title") { SessionGroupHeader(title, "${rows.size}", if (title == "Needs you") rows.size else 0) }
                 items(rows, key = { "glance-$title-" + it.id }) { s ->
-                    SessionRowView(s, 0, nav, onOpen = { open(s) }, onToggle = toggle)
+                    Box(Modifier.listMotion(this)) { SessionRowView(s, 0, nav, onOpen = { open(s) }, onToggle = toggle) }
                 }
             }
             item(key = "glance-end") { SectionTitle("All ${mode.title} sessions") }
@@ -163,7 +163,7 @@ fun SessionsScreen(nav: Nav, mode: Mode, filter: SessionFilter? = null) {
                 SessionGroupHeader(g.title, g.countText, g.needsYou)
             }
             items(g.rows, key = { "s-" + it.session.id }) { r ->
-                SessionRowView(r.session, r.indent, nav, onOpen = { open(r.session) }, onToggle = toggle)
+                Box(Modifier.listMotion(this)) { SessionRowView(r.session, r.indent, nav, onOpen = { open(r.session) }, onToggle = toggle) }
             }
             items(g.outside, key = { "x-" + it.id }) { o -> OutsideSessionRow(o, 1, nav) }
         }
@@ -374,6 +374,10 @@ private fun SessionRowView(s: SessionInfo, indent: Int, nav: Nav, onOpen: () -> 
                                 }
                                 WaitingPreviewsButton(s, nav, Modifier.padding(top = 6.dp))
                                 s.waitsFor?.let { Text(it, style = MaterialTheme.typography.bodySmall, maxLines = 2, modifier = Modifier.padding(top = 4.dp)) }
+                            }
+                            if (!s.needsYou && !s.busy) s.waitsForReply?.let {
+                                Text("Waiting for your reply: $it", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, modifier = Modifier.padding(top = 4.dp))
                             }
                             if (s.canBeArchived && !s.busy) CanBeArchivedChip(Modifier.padding(top = 4.dp))
                             SessionChips(s, Modifier.padding(top = 4.dp))

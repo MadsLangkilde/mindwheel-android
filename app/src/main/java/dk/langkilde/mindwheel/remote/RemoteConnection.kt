@@ -38,7 +38,12 @@ data class HelloInfo(
     val launcherPort: Int? = null,
     /** What the Mac can do that older ones couldn't (`liveVoiceTranscript`, `queue`, …); empty from older Macs. */
     val features: Set<String> = emptySet(),
+    /** The MindWheel version running on the Mac ("1.4.2"), when `hello` says; see [UpdateCheck.running]. */
+    val appVersion: String? = null,
 ) {
+    /** It can update itself from the phone (`app.update.*`). */
+    val canUpdate: Boolean get() = "update" in features
+
     /** Live voice writes what is said into the session, so the chat shows it from there. */
     val writesLiveVoice: Boolean get() = "liveVoiceTranscript" in features
 
@@ -56,6 +61,7 @@ data class HelloInfo(
             instance = InstanceRef.parse(o.obj("instance")),
             launcherPort = o.obj("launcher").int("port")?.takeIf { it in 1..65535 },
             features = o.strings("features").toSet(),
+            appVersion = (o.string("appVersion") ?: o.string("version"))?.takeIf { it.isNotBlank() },
         )
     }
 }
@@ -108,9 +114,22 @@ class RemoteConnection(
 
     /** The launcher said MindWheel runs, yet it doesn't take the connection: it may be stuck. Until it connects. */
     @Volatile private var startSaidRunning = false
+    /** A fresh socket being opened beside the current one; see [freshSocket]. */
+    @Volatile private var candidate: Link? = null
+    private val liveness = Liveness()
+
+    private val _relinked = MutableStateFlow(0)
+    /** Moves on each time the connection moved to a fresh socket without dropping: lists may have missed events. */
+    val relinked: StateFlow<Int> = _relinked
+
+    private val _quietUntil = MutableStateFlow(0L)
+    /**
+     * Until when (ms since 1970) MindWheel is expected to restart by itself (an update the phone started): the phone
+     * retries every second and shows no offline message for it.
+     */
+    val quietUntil: StateFlow<Long> = _quietUntil
     /** Counts the `hello`s that got through, so a restart can tell a new connection from the one it began on. */
     @Volatile private var hellos = 0
-    @Volatile private var checkingAlive = false
 
     /** The user said not now to starting MindWheel on the Mac; until it connects again. */
     @Volatile private var declined = false
@@ -273,14 +292,16 @@ class RemoteConnection(
         }
     }
 
-    /** A request got no answer in time: ask whether MindWheel still answers, and reconnect when it doesn't. */
-    fun checkResponsive() {
-        if (state.value !is ConnectionState.Connected || checkingAlive) return
-        checkingAlive = true
-        scope.launch {
-            try { checkAlive() } finally { checkingAlive = false }
-        }
+    /** MindWheel restarts by itself within [ms] (an update): reconnect quickly and quietly until then. */
+    fun expectRestart(ms: Long) {
+        _quietUntil.value = System.currentTimeMillis() + ms
+        machine?.reset()
+        declined = false
     }
+
+    fun endQuietRestart() { _quietUntil.value = 0L }
+
+    private val quiet: Boolean get() = System.currentTimeMillis() < _quietUntil.value
 
     /** Try again now instead of waiting out the backoff. Does nothing while connected. */
     fun retryNow() {
@@ -290,27 +311,107 @@ class RemoteConnection(
         }
     }
 
-    /** The app came to the foreground: start the backoff over and try now. */
-    fun onForeground() {
-        machine?.reset()
-        retryNow()
-        if (state.value is ConnectionState.Connected) scope.launch { checkAlive() }
+    /**
+     * The app came to the foreground after [hiddenForMs] in the background ([keptAwake]: live voice or a meeting kept
+     * it running): see [ForegroundPolicy].
+     */
+    fun onForeground(hiddenForMs: Long = 0, keptAwake: Boolean = false) {
+        when (ForegroundPolicy.step(state.value is ConnectionState.Connected, hiddenForMs, keptAwake)) {
+            ForegroundStep.NOTHING -> Unit
+            ForegroundStep.PING -> probe()
+            ForegroundStep.FRESH_SOCKET -> freshSocket()
+            ForegroundStep.RETRY_NOW -> {
+                machine?.reset()
+                retryNow()
+            }
+        }
     }
 
-    fun onNetworkChanged(available: Boolean) {
+    /**
+     * Asks the Mac `ping`, which it answers at once however busy it is (an older Mac answers `unknown_method`, which
+     * also proves the socket works). No answer within [PING_TIMEOUT_MS]: the socket is dead though it looks open, so
+     * move to a fresh one, without showing anything.
+     */
+    private fun probe() {
+        if (state.value !is ConnectionState.Connected || probing) return
+        probing = true
+        scope.launch {
+            val alive = try {
+                rpc.call("ping", EmptyJson, PING_TIMEOUT_MS)
+                true
+            } catch (e: RemoteException) {
+                e.code != ErrorCodes.TIMEOUT && e.code != ErrorCodes.OFFLINE
+            } catch (e: Exception) {
+                if (e is kotlinx.coroutines.CancellationException) throw e
+                false
+            } finally {
+                probing = false
+            }
+            if (!alive) freshSocket()
+        }
+    }
+
+    /** [changed]: the phone moved to another network (Wi-Fi to mobile data), so the socket may be dead. */
+    fun onNetworkChanged(available: Boolean, changed: Boolean = true) {
         networkAvailable = available
         if (!available) return
         machine?.reset()
-        if (state.value is ConnectionState.Connected) scope.launch { checkAlive() } else retryNow()
+        if (state.value is ConnectionState.Connected) { if (changed) freshSocket() } else retryNow()
     }
 
-    /** After a network change the socket may be dead without knowing it: ask, and drop it if the Mac doesn't answer. */
-    private suspend fun checkAlive() {
-        val l = link ?: return
-        try {
-            rpc.call("state", timeoutMs = 5_000)
-        } catch (e: RemoteException) {
-            if (link === l && e.code != ErrorCodes.UNKNOWN_METHOD) closeLink()
+    /**
+     * Opens a fresh socket beside the current one, says hello on it and moves over, so the app never shows itself
+     * offline for a socket that may have died unnoticed (after the background, on another network). Calls under way
+     * on the old socket still get their answers there. When no fresh socket opens, the old one is closed and the
+     * usual reconnecting takes over.
+     */
+    fun freshSocket() {
+        val now = state.value as? ConnectionState.Connected ?: return
+        val pairing = active ?: return
+        if (candidate != null || freshening) return
+        freshening = true
+        scope.launch {
+            try { openFresh(now, pairing) } finally { freshening = false }
+        }
+    }
+
+    @Volatile private var freshening = false
+    @Volatile private var probing = false
+
+    private suspend fun openFresh(now: ConnectionState.Connected, pairing: StoredPairing) {
+        run {
+            val problems = mutableListOf<ConnectionProblem>()
+            val hosts = listOf(now.host) + pairing.orderedHosts.filter { it != now.host }
+            val opened = openFirst(hosts, pairing.port, pairing.fingerprint, problems, report = null, adopt = false)
+            if (opened == null) {
+                if (state.value === now) closeLink()
+                return
+            }
+            val (fresh, host) = opened
+            try {
+                val info = HelloInfo.parse(rpc.call("hello", jsonOf("token" to pairing.token, "platform" to PLATFORM), 10_000, via = fresh.send))
+                val old = link
+                if (state.value !is ConnectionState.Connected || candidate !== fresh || old == null) {
+                    fresh.retire()
+                    return
+                }
+                candidate = null
+                link = fresh
+                rpc.sender = fresh.send
+                rpc.binarySender = fresh.sendBytes
+                rpc.heard()
+                _lastHello.value = info
+                hellos++
+                _state.value = machine?.connected(host, info) ?: ConnectionState.Connected(now.macName, host, info)
+                _relinked.value += 1
+                old.drain()
+            } catch (e: RemoteException) {
+                if (candidate === fresh) candidate = null
+                fresh.retire()
+                if (e.isUnauthorized || e.code == ErrorCodes.OFFLINE) {
+                    if (state.value === now) closeLink()
+                }
+            }
         }
     }
 
@@ -415,7 +516,7 @@ class RemoteConnection(
                 val opened = openFirst(pairing.orderedHosts, pairing.port, pairing.fingerprint, problems,
                     if (quiet) null else ({ host: String -> _state.value = m.trying(host) }))
                 if (opened != null) {
-                    val (l, host) = opened
+                    var (l, host) = opened
                     try {
                         val hello = rpc.call("hello", jsonOf("token" to pairing.token, "platform" to PLATFORM), 10_000)
                         val info = HelloInfo.parse(hello)
@@ -430,8 +531,20 @@ class RemoteConnection(
                         hellos++
                         if (_restart.value is RestartState.Restarting) restarted(pairing.macName)
                         _state.value = m.connected(host, info)
-                        l.closed.await()
-                        problems += ConnectionProblem(ConnectionProblem.Kind.DROPPED)
+                        rpc.heard()
+                        val stalled = watchStalls()
+                        try {
+                            while (true) {
+                                l.closed.await()
+                                val next = link
+                                if (next == null || next === l) break
+                                l = next
+                            }
+                        } finally {
+                            stalled.cancel()
+                        }
+                        problems += if (stalledOut) ConnectionProblem(ConnectionProblem.Kind.NOT_ANSWERING) else ConnectionProblem(ConnectionProblem.Kind.DROPPED)
+                        stalledOut = false
                     } catch (e: RemoteException) {
                         if (e.isUnauthorized) {
                             closeLink()
@@ -451,7 +564,12 @@ class RemoteConnection(
             val launcherPort = pairing.launcherPort
             val greets = problem.kind != ConnectionProblem.Kind.REFUSED && launcherPort != null && networkAvailable &&
                 !problem.needsUser && launcher.awake(pairing.orderedHosts, launcherPort)
-            val restarting = _restart.value is RestartState.Restarting
+            val restarting = _restart.value is RestartState.Restarting || quiet
+            if (quiet && networkAvailable) {
+                _state.value = m.failed(problem, System.currentTimeMillis()).first
+                withTimeoutOrNull(1_000) { wake.receive() }
+                continue
+            }
             if (networkAvailable && mindwheelClosed(problem, greets)) {
                 m.reset()
                 val notAnswering = (greets && problem.kind == ConnectionProblem.Kind.TIMEOUT) || startSaidRunning
@@ -475,9 +593,24 @@ class RemoteConnection(
         }
     }
 
+    @Volatile private var stalledOut = false
+
+    /** Closes the socket when MindWheel has sent nothing for long while requests wait; see [Liveness]. */
+    private fun watchStalls(): Job = scope.launch {
+        while (isActive) {
+            delay(5_000)
+            if (liveness.stalled(System.currentTimeMillis(), rpc.lastHeardAt, rpc.oldestWaitingSince)) {
+                stalledOut = true
+                closeLink()
+                return@launch
+            }
+        }
+    }
+
+    /** [adopt]: make it the connection's socket while it opens; a fresh one beside the current socket isn't. */
     private suspend fun openFirst(
         hosts: List<String>, port: Int, fingerprint: String, problems: MutableList<ConnectionProblem>,
-        report: ((String) -> Unit)?,
+        report: ((String) -> Unit)?, adopt: Boolean = true,
     ): Pair<Link, String>? {
         val client = clientFor(fingerprint) ?: run {
             problems += ConnectionProblem(ConnectionProblem.Kind.CERTIFICATE)
@@ -486,18 +619,23 @@ class RemoteConnection(
         for (host in hosts) {
             report?.invoke(host)
             val l = Link()
-            link = l
+            if (adopt) link = l else candidate = l
             val url = "wss://${if (':' in host) "[$host]" else host}:$port/"
             l.socket = client.newWebSocket(Request.Builder().url(url).build(), l)
             val ok = withTimeoutOrNull(4_000) { runCatching { l.opened.await() }.isSuccess } ?: false
-            if (ok) {
-                rpc.sender = { text -> l.socket?.send(text) ?: false }
-                rpc.binarySender = { bytes -> l.socket?.send(bytes.toByteString()) ?: false }
+            if (ok && (adopt || candidate === l)) {
+                if (adopt) {
+                    rpc.sender = l.send
+                    rpc.binarySender = l.sendBytes
+                }
                 return l to host
             }
             problems += l.problem ?: ConnectionProblem(ConnectionProblem.Kind.TIMEOUT)
             if (link === l) link = null
+            if (candidate === l) candidate = null
             l.socket?.cancel()
+            if (!adopt && !ok) continue
+            if (!adopt) return null
         }
         return null
     }
@@ -508,7 +646,7 @@ class RemoteConnection(
         val c = OkHttpClient.Builder()
             .connectTimeout(3, TimeUnit.SECONDS)
             .readTimeout(0, TimeUnit.MILLISECONDS)
-            .pingInterval(20, TimeUnit.SECONDS)
+            .pingInterval(PING_INTERVAL_S, TimeUnit.SECONDS)
             .sslSocketFactory(tm.socketFactory(), tm)
             .hostnameVerifier { _, _ -> true }
             .build()
@@ -517,6 +655,10 @@ class RemoteConnection(
     }
 
     private fun closeLink() {
+        candidate?.let { c ->
+            candidate = null
+            c.retire()
+        }
         val l = link ?: return
         link = null
         rpc.failAll()
@@ -529,13 +671,37 @@ class RemoteConnection(
         val opened = CompletableDeferred<Unit>()
         val closed = CompletableDeferred<Unit>()
         @Volatile var problem: ConnectionProblem? = null
+        @Volatile private var retired = false
+        val send: (String) -> Boolean = { text -> socket?.send(text) ?: false }
+        val sendBytes: (ByteArray) -> Boolean = { bytes -> socket?.send(bytes.toByteString()) ?: false }
+
+        /** No longer used: close it and fail what still waits on it. */
+        fun retire() {
+            retired = true
+            rpc.failVia(send)
+            socket?.close(1000, null)
+            closed.complete(Unit)
+        }
+
+        /** Replaced by a fresh socket: let the answers still due arrive, then close it. */
+        fun drain() {
+            retired = true
+            scope.launch {
+                withTimeoutOrNull(DRAIN_MS) { while (rpc.waitingOn(send) > 0) delay(100) }
+                rpc.failVia(send)
+                socket?.close(1000, null)
+            }
+        }
 
         override fun onOpen(webSocket: WebSocket, response: Response) {
             opened.complete(Unit)
         }
 
         override fun onMessage(webSocket: WebSocket, text: String) {
-            if (link === this) rpc.onText(text)
+            when {
+                link === this -> rpc.onText(text)
+                candidate === this || retired -> rpc.onText(text, events = false)
+            }
         }
 
         override fun onMessage(webSocket: WebSocket, bytes: ByteString) {
@@ -555,7 +721,7 @@ class RemoteConnection(
         }
 
         private fun ended() {
-            if (link === this) rpc.failAll()
+            if (link === this) rpc.failAll() else rpc.failVia(send)
             closed.complete(Unit)
         }
     }
@@ -592,6 +758,16 @@ const val START_PATIENCE_MS = 45_000L
 
 /** `app.restart` answers at once from a MindWheel that works; one that doesn't within this may hang. */
 const val APP_RESTART_TIMEOUT_MS = 8_000L
+
+/**
+ * How often the socket pings the Mac. A pong missing by the next ping means the socket is dead: that, or the socket
+ * closing, is what counts as offline.
+ */
+const val PING_INTERVAL_S = 15L
+const val PING_TIMEOUT_MS = 4_000L
+
+/** How long a socket replaced by a fresh one stays open for the answers still due on it. */
+const val DRAIN_MS = 30_000L
 
 /** How long "MindWheel restarted" stays once the phone is back. */
 const val RESTARTED_NOTICE_MS = 8_000L

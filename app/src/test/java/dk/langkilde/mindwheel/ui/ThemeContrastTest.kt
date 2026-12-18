@@ -38,4 +38,26 @@ class ThemeContrastTest {
             check("Ask card stop", stop, Color.White, 7.0)
         }
     }
+
+    @Test
+    fun buildsVioletReadsOnBothBackgrounds() {
+        listOf(Triple("light", ModeAccent.BuildLight, Brand.Light), Triple("dark", ModeAccent.BuildDark, Brand.Dark)).forEach { (n, a, cs) ->
+            check("$n violet button", a.primary, a.onPrimary)
+            check("$n violet text on background", cs.background, a.primary)
+            check("$n violet container", a.container, a.onContainer)
+        }
+        assertTrue(ModeAccent.BuildDark.primary == Color(0xFFA78BFA) && ModeAccent.BuildLight.primary == Color(0xFF6D28D9))
+    }
+
+    @Test
+    fun noAmberOrOrangeIsLeft() {
+        fun warm(c: Color): Boolean {
+            val r = c.red; val g = c.green; val b = c.blue
+            return r > 0.6f && g in 0.3f..0.85f && b < 0.35f && r - b > 0.4f
+        }
+        val all = listOf(LightExtras, DarkExtras).flatMap { x -> listOf(x.needsYou, x.running, x.done, x.failed, x.idle, x.waiting) }
+            .flatMap { listOf(it.container, it.content, it.dot) } +
+            listOf(ModeAccent.BuildLight, ModeAccent.BuildDark).flatMap { listOf(it.primary, it.container, it.onContainer) }
+        all.forEach { assertTrue("warm colour $it", !warm(it)) }
+    }
 }

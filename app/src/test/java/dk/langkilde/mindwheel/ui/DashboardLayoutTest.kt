@@ -38,9 +38,10 @@ class DashboardLayoutTest {
     }
 
     @Test fun theDefaultsAreTheSpecsOrder() {
-        assertEquals(listOf("needsYou:large", "today:wide", "facts:small", "followups:small", "recentPlan:wide"),
+        assertEquals(listOf("needsYou:large", "today:wide", "facts:small", "followups:small", "recentPlan:wide", "statistics:wide"),
             DashboardLayout.default(Mode.PLAN).encode().split(","))
-        assertEquals(listOf("needsYou:large", "working:wide", "factories:wide", "pullRequests:small", "latestBuild:small"),
+        assertEquals(listOf("needsYou:large", "working:wide", "factories:wide", "pullRequests:small", "latestBuild:small",
+            "statistics:wide:chart=bars;days=14;metric=buildsOk%2BbuildsFailed"),
             DashboardLayout.default(Mode.BUILD).encode().split(","))
     }
 
@@ -65,6 +66,30 @@ class DashboardLayoutTest {
         assertFalse(l.isDefault)
         assertEquals(l, DashboardLayout.parse(Mode.PLAN, l.encode()))
         assertEquals(DashboardLayout.default(Mode.PLAN), LayoutStore.home(LayoutStore.resetHome(LayoutStore.saveHome(emptyMap(), "mac", l), "mac", Mode.PLAN), Mode.PLAN, "mac"))
+    }
+
+    @Test fun tileOptionsAreKeptWithTheLayout() {
+        val l = DashboardLayout.default(Mode.PLAN)
+            .withOptions(TileKind.STATISTICS, StatOptions(StatChart.HEATMAP, listOf(StatMetric.MESSAGES, StatMetric.QUESTIONS), 30).toOptions())
+        val back = DashboardLayout.parse(Mode.PLAN, l.encode())!!
+        assertEquals(l, back)
+        val o = StatOptions.of(back.tiles.first { it.kind == TileKind.STATISTICS })
+        assertEquals(StatChart.HEATMAP, o.chart)
+        assertEquals(listOf(StatMetric.MESSAGES, StatMetric.QUESTIONS), o.metrics)
+        assertEquals(30, o.days)
+        val odd = DashboardLayout.parse(Mode.BUILD, "factories:wide:factory=a%2Cb%3Ac,statistics:large:chart=pie;days=12;metric=nope")!!
+        assertEquals("a,b:c", odd.tiles[0].option("factory"))
+        assertEquals(StatOptions(), StatOptions.of(odd.tiles[1]))
+        assertEquals(odd, DashboardLayout.parse(Mode.BUILD, odd.encode()))
+    }
+
+    @Test fun aNewTileReachesStoredHomesOnce() {
+        val stored = mapOf(LayoutStore.homeKey(Mode.PLAN) to "facts:small", LayoutStore.homeKey(Mode.BUILD, "mac") to "working:wide,statistics:large", "strip.work" to "1||")
+        val once = LayoutStore.addOnce(stored, TileKind.STATISTICS)!!
+        assertEquals("facts:small,statistics:wide", once[LayoutStore.homeKey(Mode.PLAN)])
+        assertEquals("working:wide,statistics:large", once[LayoutStore.homeKey(Mode.BUILD, "mac")])
+        assertEquals("1||", once["strip.work"])
+        assertNull(LayoutStore.addOnce(once, TileKind.STATISTICS))
     }
 
     @Test fun parsingDropsUnknownOtherModeAndRepeatedTilesAndBadSizes() {
@@ -119,7 +144,7 @@ class DashboardLayoutTest {
     @Test fun everyTileHasAStableIdAndSupportsItsDefaultSize() {
         assertEquals(
             listOf("needsYou", "ask", "usage", "connection", "recentPlan", "facts", "today", "followups", "reminders", "goals",
-                "meetingNotes", "working", "factories", "pullRequests", "myWork", "latestBuild", "backlog", "outside"),
+                "meetingNotes", "working", "factories", "pullRequests", "myWork", "latestBuild", "backlog", "outside", "statistics"),
             TileKind.entries.map { it.id },
         )
         TileKind.entries.forEach { assertTrue(it.fits(it.defaultSize)) }

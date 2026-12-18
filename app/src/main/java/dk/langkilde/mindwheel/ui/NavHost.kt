@@ -27,6 +27,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Modifier
@@ -48,24 +50,25 @@ private const val META_HINT = "mindwheel.hint"
 private val LocalListPane = compositionLocalOf<Long?> { null }
 
 /**
- * The screens of [navigator]'s back stack, drawn by Navigation 3: system back and the predictive back gesture pop
+ * The screens of [mode]'s back stack in [navigator], drawn by Navigation 3: system back and the predictive back gesture pop
  * it, each entry keeps its saved state (scroll, fields) for as long as it is on any stack, and with [twoPane] a list
  * shows its detail beside it.
  */
 @Composable
 fun MindWheelNavDisplay(
     navigator: Navigator,
+    mode: Mode,
     twoPane: Boolean,
     modifier: Modifier = Modifier,
     content: @Composable (Nav, Screen) -> Unit,
 ) {
-    val state = navigator.state
+    val history by remember(navigator, mode) { derivedStateOf { navigator.state.of(mode).history } }
+    val alive by remember(navigator, mode) { derivedStateOf { navigator.state.of(mode).tabs.flatMap { t -> t.entries.map { it.id } }.toSet() } }
     val holder = rememberSaveableStateHolder()
     val decorator = remember(holder) {
         NavEntryDecorator<NavEntryKey>(decorate = { entry -> holder.SaveableStateProvider(entry.contentKey) { entry.Content() } })
     }
     val known = remember { mutableSetOf<Long>() }
-    val alive = state.allIds
     LaunchedEffect(alive) {
         (known - alive).forEach { holder.removeState("e$it") }
         known.clear()
@@ -76,7 +79,7 @@ fun MindWheelNavDisplay(
         if (twoPane) listOf<SceneStrategy<NavEntryKey>>(ListDetailStrategy(), SinglePaneSceneStrategy()) else listOf(SinglePaneSceneStrategy())
     }
     NavDisplay(
-        backStack = state.history,
+        backStack = history,
         modifier = modifier,
         onBack = { navigator.back() },
         entryDecorators = listOf(decorator),

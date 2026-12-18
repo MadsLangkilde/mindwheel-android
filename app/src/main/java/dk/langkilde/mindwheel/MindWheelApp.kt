@@ -94,6 +94,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import dk.langkilde.mindwheel.remote.coalesce
 import kotlinx.serialization.json.JsonObject
 
 /**
@@ -200,6 +201,18 @@ private class RpcVoiceRemote(private val rpc: RpcChannel, private val loadConfig
     override fun sendFrame(frame: BinaryFrame) = rpc.sendFrame(frame)
 }
 
+/** How many reads may wait on the Mac at once. */
+const val MAX_READS = 4
+
+/** How long a write made while the connection is away waits for it before it fails. */
+const val WRITE_WAIT_MS = 120_000L
+
+/** A burst of the Mac's change events reloads lists once, this long after the last of them... */
+const val REFRESH_QUIET_MS = 300L
+
+/** ...or after this long when they keep coming. */
+const val REFRESH_MAX_WAIT_MS = 2_000L
+
 /** A test build runs the project's tests and builds it on the Mac: allow for a slow one. */
 const val TEST_BUILD_TIMEOUT_MS = 45 * 60_000L
 
@@ -214,6 +227,8 @@ class MindWheelApp : Application() {
     lateinit var meeting: LiveMeeting
     lateinit var deliveries: Deliveries
     val confirmations = ConfirmationBroker()
+    /** Updating MindWheel on the Mac from the phone. */
+    val updater by lazy { MacUpdater(this) }
     lateinit var actions: ActionRunner
     /** Other people's MindWheels the phone joins as a guest. */
     lateinit var guests: Guests
@@ -239,6 +254,12 @@ class MindWheelApp : Application() {
 
     private val _notice = MutableStateFlow<Notice?>(null)
     val notice: StateFlow<Notice?> = _notice
+
+    private val _shown = MutableStateFlow(0L)
+    /** When the app last came to the front: the offline message waits its full delay from then. */
+    val shownAt: StateFlow<Long> = _shown
+
+    private val indexChanged = kotlinx.coroutines.channels.Channel<Unit>(kotlinx.coroutines.channels.Channel.CONFLATED)
 
     private var micForVoice = false
     private var micForLive: Pair<Boolean, String?> = false to null
@@ -320,6 +341,7 @@ class MindWheelApp : Application() {
         scope.launch {
             var wasConnected = false
             connection.state.collect { s ->
+                updater.onConnection(s)
                 val connected = s is ConnectionState.Connected
                 if (connected && !wasConnected) {
                     _refresh.update { it + 1 }
@@ -345,13 +367,25 @@ class MindWheelApp : Application() {
         }
         getSystemService(ConnectivityManager::class.java)?.let { cm ->
             cm.registerDefaultNetworkCallback(object : ConnectivityManager.NetworkCallback() {
-                override fun onAvailable(network: Network) { scope.launch { connection.onNetworkChanged(true) } }
+                private var last: Network? = null
+                override fun onAvailable(network: Network) {
+                    val changed = last != null && last != network
+                    last = network
+                    scope.launch { connection.onNetworkChanged(true, changed) }
+                }
                 override fun onLost(network: Network) {
                     scope.launch { if (cm.activeNetwork == null) connection.onNetworkChanged(false) }
                 }
             })
         }
         scope.launch { activeMac.drop(1).collect { forgetMacData() } }
+        scope.launch {
+            connection.relinked.drop(1).collect {
+                cache.invalidate { true }
+                _refresh.update { it + 1 }
+            }
+        }
+        scope.launch { coalesce(indexChanged, REFRESH_QUIET_MS, REFRESH_MAX_WAIT_MS) { _refresh.update { it + 1 } } }
         connection.start()
     }
 
@@ -451,6 +485,7 @@ class MindWheelApp : Application() {
         askedAt.clear()
         _buildProblems.value = emptyMap()
         buildFrom.clear()
+        updater.forget()
         _instancesMissing.value = false
         _refresh.update { it + 1 }
     }
@@ -548,7 +583,7 @@ class MindWheelApp : Application() {
             ResponseCache.Kind.WRITE -> {
                 if (mode?.peek == true) throw CacheMiss()
                 try {
-                    callMac(method, params, timeoutMs)
+                    writeMac(method, params, timeoutMs)
                 } finally {
                     cache.invalidate()
                 }
@@ -570,17 +605,20 @@ class MindWheelApp : Application() {
     lateinit var cache: ResponseCache
         private set
 
-    private suspend fun callMac(method: String, params: JsonObject, timeoutMs: Long): JsonObject {
-        if (!rpc.isOpen && !connection.awaitConnected(8_000)) {
-            val name = connection.pairedMacName ?: "the Mac"
-            throw RemoteException(ErrorCodes.OFFLINE, "Can't reach $name right now. Check the connection and try again.")
-        }
-        return try {
-            rpc.call(method, params, timeoutMs)
-        } catch (e: RemoteException) {
-            if (e.code == ErrorCodes.TIMEOUT) connection.checkResponsive()
-            throw e
-        }
+    /** How reads and writes go out; see [Requests]. */
+    private val requests by lazy {
+        dk.langkilde.mindwheel.remote.Requests(rpc, connection::awaitConnected, ::offline, MAX_READS, writeWaitMs = WRITE_WAIT_MS)
+    }
+
+    private suspend fun callMac(method: String, params: JsonObject, timeoutMs: Long): JsonObject = requests.read(method, params, timeoutMs)
+
+    private suspend fun writeMac(method: String, params: JsonObject, timeoutMs: Long): JsonObject = requests.write(method, params, timeoutMs)
+
+    private fun offline(kept: Boolean = false): RemoteException {
+        val name = connection.pairedMacName ?: "the Mac"
+        return RemoteException(ErrorCodes.OFFLINE,
+            if (kept) "Couldn't reach $name for a while, so this wasn't sent. Try again when it's back."
+            else "Can't reach $name right now. Check the connection and try again.", unsent = true)
     }
 
     suspend fun runAction(name: String, params: JsonObject = EmptyJson): ActionOutcome = actions.run(name, params)
@@ -595,14 +633,25 @@ class MindWheelApp : Application() {
     /** Macs on the tailnet offering to pair reach the phone here while the app is open. */
     val offerListener by lazy { PairOfferListener(::deviceName, { o -> scope.launch { guests.offered(o) } }) }
 
-    /** The app came to the front: look on Wi-Fi (Bonjour), listen for offers, and ask the tailnet computers known. */
+    @Volatile private var hiddenAt: Long? = null
+
+    /**
+     * The app came to the front: the connection checks its socket (a fresh one after a while in the background, see
+     * [RemoteConnection.onForeground]); look on Wi-Fi (Bonjour), listen for offers, and ask the tailnet computers known.
+     */
     fun appShown() {
+        val hidden = hiddenAt?.let { System.currentTimeMillis() - it } ?: 0L
+        hiddenAt = null
+        val awake = voice.ui.value.active || liveChat.ui.value.active || meeting.isLive
+        connection.onForeground(hidden, awake)
+        _shown.value = System.currentTimeMillis()
         guests.startBrowsing()
         offerListener.start()
         scope.launch { guests.searchTailnet() }
     }
 
     fun appHidden() {
+        hiddenAt = System.currentTimeMillis()
         guests.stopBrowsing()
         offerListener.stop()
     }
@@ -830,7 +879,7 @@ class MindWheelApp : Application() {
 
     private fun handle(e: RemoteMessage.Event) {
         when (e.name) {
-            "index.changed" -> _refresh.update { it + 1 }
+            "index.changed" -> indexChanged.trySend(Unit)
             "projects.changed" -> scope.launch {
                 runCatching { connection.refreshState() }
                 _refresh.update { it + 1 }
@@ -859,6 +908,7 @@ class MindWheelApp : Application() {
                 _usage.value = u
                 if (!u.limited && _notice.value?.id == limitNotice) dismissNotice()
             }
+            "app.update.progress" -> updater.onEvent(e)
             else -> if (e.name.startsWith("voice.")) voice.onEvent(e.name, e.data)
         }
         _events.tryEmit(e)

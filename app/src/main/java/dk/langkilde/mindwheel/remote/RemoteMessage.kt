@@ -48,7 +48,11 @@ object ErrorCodes {
     const val LIMITED = "limited"
 }
 
-class RemoteException(val code: String, message: String) : Exception(message) {
+/**
+ * [unsent]: the request never left the phone (no socket, or the socket refused it), so sending it again can't make
+ * the Mac do it twice.
+ */
+class RemoteException(val code: String, message: String, val unsent: Boolean = false) : Exception(message) {
     val isUnknownMethod get() = code == ErrorCodes.UNKNOWN_METHOD
     val isUnavailable get() = code == ErrorCodes.UNAVAILABLE
     /**

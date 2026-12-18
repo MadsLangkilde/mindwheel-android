@@ -12,23 +12,38 @@ import org.junit.Test
 class OverlayGateTest {
     @Test fun aBlipShorterThanTheDelayNeverShowsIt() {
         var g = OverlayGate().update(away = true, now = 0)
-        assertFalse(g.shows(1_499))
-        g = g.update(away = false, now = 1_200)
+        assertFalse(g.shows(3_999))
+        g = g.update(away = false, now = 3_500)
         assertFalse(g.shows(5_000))
         assertNull(g.showsIn(5_000))
     }
 
     @Test fun itShowsAfterTheDelayAndHidesWhenTheMacIsBack() {
         var g = OverlayGate().update(away = true, now = 100)
-        assertEquals(1_500L, g.showsIn(100))
+        assertEquals(4_000L, g.showsIn(100))
         g = g.update(away = true, now = 900)
-        assertEquals(700L, g.showsIn(900))
-        assertTrue(g.shows(1_600))
-        g = g.update(away = false, now = 2_000)
-        assertFalse(g.shows(2_000))
-        g = g.update(away = true, now = 3_000)
-        assertFalse(g.shows(4_000))
-        assertTrue(g.shows(4_500))
+        assertEquals(3_200L, g.showsIn(900))
+        assertTrue(g.shows(4_100))
+        g = g.update(away = false, now = 5_000)
+        assertFalse(g.shows(5_000))
+        g = g.update(away = true, now = 6_000)
+        assertFalse(g.shows(9_000))
+        assertTrue(g.shows(10_000))
+    }
+
+    @Test fun comingBackToTheFrontGivesTheReconnectItsFullDelay() {
+        var g = OverlayGate().update(away = true, now = 0)
+        assertTrue(g.shows(60_000))
+        g = g.shown(60_000)
+        assertFalse(g.shows(63_000))
+        assertTrue(g.shows(64_000))
+        assertNull(OverlayGate().shown(5).since)
+    }
+
+    @Test fun aRestartForAnUpdateIsNotAway() {
+        val connecting = ConnectionState.Connecting("Studio", null, 1, wasConnected = true)
+        assertTrue(OverlayGate.away(connecting))
+        assertFalse(OverlayGate.away(connecting, restartingQuietly = true))
     }
 
     @Test fun onlyAPairedMacThatIsAwayCounts() {

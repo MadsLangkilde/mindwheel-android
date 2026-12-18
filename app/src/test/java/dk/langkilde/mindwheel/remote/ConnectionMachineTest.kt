@@ -150,4 +150,20 @@ class ConnectionMachineTest {
         assertTrue(RestartFlow.gaveUp("Studio", neverLeft = true).startsWith("MindWheel on Studio didn't restart"))
         assertTrue(RestartFlow.gaveUp("Studio", neverLeft = false).contains("within a minute"))
     }
+
+    @Test fun aSlowMacIsNotADeadOne() {
+        val l = Liveness(stallMs = 45_000)
+        assertFalse("nothing waits", l.stalled(now = 100_000, lastHeardAt = 0, oldestWaitingSince = null))
+        assertFalse("a request waits long, but the Mac keeps sending", l.stalled(now = 100_000, lastHeardAt = 99_000, oldestWaitingSince = 10_000))
+        assertFalse("silent, but the request is young", l.stalled(now = 100_000, lastHeardAt = 0, oldestWaitingSince = 90_000))
+        assertTrue("silent while a request waited all along", l.stalled(now = 100_000, lastHeardAt = 50_000, oldestWaitingSince = 50_000))
+    }
+
+    @Test fun backFromTheBackground() {
+        assertEquals(ForegroundStep.RETRY_NOW, ForegroundPolicy.step(connected = false, hiddenForMs = 0, keptAwake = false))
+        assertEquals(ForegroundStep.NOTHING, ForegroundPolicy.step(connected = true, hiddenForMs = 1_000, keptAwake = false))
+        assertEquals("a short break: ping, which a busy Mac still answers", ForegroundStep.PING, ForegroundPolicy.step(connected = true, hiddenForMs = 5_000, keptAwake = false))
+        assertEquals(ForegroundStep.FRESH_SOCKET, ForegroundPolicy.step(connected = true, hiddenForMs = 10 * 60_000, keptAwake = false))
+        assertEquals("live voice kept the socket alive", ForegroundStep.PING, ForegroundPolicy.step(connected = true, hiddenForMs = 10 * 60_000, keptAwake = true))
+    }
 }

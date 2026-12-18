@@ -238,7 +238,7 @@ class ResponseCache(
         /** Reads whose answer is only good right now: neither cached nor a change. */
         private val LIVE_READS = setOf(
             "state", "hello", "test.log", "preview.get", "network.nearby", "entries.search", "skill.get", "join.challenge",
-            "voice.test", "test.installed", "test.download", "meeting.review.ask",
+            "voice.test", "test.installed", "test.download", "meeting.review.ask", "app.update.check",
         )
 
         /** Cached read, live read, or a write that may change anything (so the cache goes stale). */

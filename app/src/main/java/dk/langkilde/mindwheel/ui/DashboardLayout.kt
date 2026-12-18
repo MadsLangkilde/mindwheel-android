@@ -44,7 +44,11 @@ enum class TileKind(
     LATEST_BUILD("latestBuild", "Latest build", "The newest test build and its state", TileSize.SMALL, BUILD),
     BACKLOG("backlog", "Backlog", "Open work items in the project", TileSize.SMALL, BUILD),
     OUTSIDE("outside", "Outside sessions", "Sessions started in a terminal or Claude desktop", TileSize.WIDE, BUILD),
+    STATISTICS("statistics", "Statistics", "What happened lately, as the chart you choose", TileSize.WIDE, BOTH),
     ;
+
+    /** Whether the tile has options of its own (a gear in edit mode). */
+    val hasOptions: Boolean get() = this == STATISTICS || this == FACTORIES || this == LATEST_BUILD
 
     /** Small, wide and large, in the order the size control cycles through them. */
     val sizes: List<TileSize> get() = TileSize.entries
@@ -61,7 +65,26 @@ enum class TileKind(
     }
 }
 
-data class Tile(val kind: TileKind, val size: TileSize = kind.defaultSize)
+/**
+ * A tile on Home at its size, with its own [options] (the Statistics tile's chart, metric and range; which factory or
+ * build target a tile follows), kept with the layout.
+ */
+data class Tile(val kind: TileKind, val size: TileSize = kind.defaultSize, val options: Map<String, String> = emptyMap()) {
+    fun option(key: String): String? = options[key]?.takeIf { it.isNotEmpty() }
+}
+
+/** The Statistics tile's choices, from its options; what isn't set or isn't known takes the default. */
+data class StatOptions(val chart: StatChart = StatChart.BARS, val metrics: List<StatMetric> = listOf(StatMetric.SESSIONS), val days: Int = 14) {
+    fun toOptions(): Map<String, String> = mapOf("chart" to chart.id, "metric" to metrics.joinToString("+") { it.id }, "days" to "$days")
+
+    companion object {
+        fun of(t: Tile): StatOptions = StatOptions(
+            chart = StatChart.of(t.option("chart")) ?: StatChart.BARS,
+            metrics = t.option("metric")?.split('+')?.mapNotNull(StatMetric::of)?.distinct()?.take(2)?.ifEmpty { null } ?: listOf(StatMetric.SESSIONS),
+            days = t.option("days")?.toIntOrNull()?.takeIf { it in StatRanges } ?: 14,
+        )
+    }
+}
 
 /** A tile where packing put it: its top row and left column. */
 data class PlacedTile(val tile: Tile, val row: Int, val col: Int) {
@@ -192,6 +215,10 @@ data class DashboardLayout(val mode: Mode, val tiles: List<Tile>) {
 
     fun hide(kind: TileKind) = copy(tiles = tiles.filter { it.kind != kind })
 
+    /** [kind]'s options set to [options]; empty values are dropped. */
+    fun withOptions(kind: TileKind, options: Map<String, String>): DashboardLayout =
+        copy(tiles = tiles.map { if (it.kind == kind) it.copy(options = options.filterValues { v -> v.isNotEmpty() }) else it })
+
     /** Adds [kind] at [size] (its default when it doesn't support that), at [at] or last; never twice, never the other mode's. */
     fun add(kind: TileKind, size: TileSize = kind.defaultSize, at: Int = tiles.size): DashboardLayout {
         if (kind in this || mode !in kind.modes) return this
@@ -205,26 +232,35 @@ data class DashboardLayout(val mode: Mode, val tiles: List<Tile>) {
 
     val isDefault: Boolean get() = this == default(mode)
 
-    fun encode(): String = tiles.joinToString(",") { "${it.kind.id}:${it.size.id}" }
+    /** `kind:size`, then `:key=value;key=value` for a tile with options (values URL-encoded). */
+    fun encode(): String = tiles.joinToString(",") { t ->
+        "${t.kind.id}:${t.size.id}" + if (t.options.isEmpty()) "" else ":" + t.options.entries.sortedBy { it.key }
+            .joinToString(";") { (k, v) -> "$k=${java.net.URLEncoder.encode(v, "UTF-8")}" }
+    }
 
     companion object {
         fun default(mode: Mode): DashboardLayout = DashboardLayout(mode, when (mode) {
             Mode.PLAN -> listOf(
                 Tile(TileKind.NEEDS_YOU, TileSize.LARGE), Tile(TileKind.TODAY, TileSize.WIDE), Tile(TileKind.FACTS, TileSize.SMALL),
-                Tile(TileKind.FOLLOWUPS, TileSize.SMALL), Tile(TileKind.RECENT_PLAN, TileSize.WIDE),
+                Tile(TileKind.FOLLOWUPS, TileSize.SMALL), Tile(TileKind.RECENT_PLAN, TileSize.WIDE), Tile(TileKind.STATISTICS, TileSize.WIDE),
             )
             Mode.BUILD -> listOf(
                 Tile(TileKind.NEEDS_YOU, TileSize.LARGE), Tile(TileKind.WORKING, TileSize.WIDE), Tile(TileKind.FACTORIES, TileSize.WIDE),
                 Tile(TileKind.PULL_REQUESTS, TileSize.SMALL), Tile(TileKind.LATEST_BUILD, TileSize.SMALL),
+                Tile(TileKind.STATISTICS, TileSize.WIDE, StatOptions(StatChart.BARS, listOf(StatMetric.BUILDS_OK, StatMetric.BUILDS_FAILED), 14).toOptions()),
             )
         })
 
         fun parse(mode: Mode, s: String?): DashboardLayout? {
             if (s == null) return null
             val tiles = s.split(',').map { it.trim() }.filter { it.isNotEmpty() }.mapNotNull { part ->
-                val (id, size) = part.split(':', limit = 2).let { it[0] to it.getOrNull(1) }
-                val kind = TileKind.of(id)?.takeIf { mode in it.modes } ?: return@mapNotNull null
-                Tile(kind, TileSize.of(size)?.takeIf(kind::fits) ?: kind.defaultSize)
+                val bits = part.split(':', limit = 3)
+                val kind = TileKind.of(bits[0])?.takeIf { mode in it.modes } ?: return@mapNotNull null
+                val options = bits.getOrNull(2).orEmpty().split(';').mapNotNull { kv ->
+                    val (k, v) = kv.split('=', limit = 2).takeIf { it.size == 2 } ?: return@mapNotNull null
+                    k.trim().takeIf { it.isNotEmpty() }?.let { it to runCatching { java.net.URLDecoder.decode(v, "UTF-8") }.getOrDefault(v) }
+                }.toMap()
+                Tile(kind, TileSize.of(bits.getOrNull(1))?.takeIf(kind::fits) ?: kind.defaultSize, options)
             }.distinctBy { it.kind }
             return DashboardLayout(mode, tiles)
         }
@@ -262,6 +298,19 @@ object LayoutStore {
     fun saveStrip(stored: Map<String, String>, strip: String, instance: String?, layout: StripLayout): Map<String, String> {
         val v = layout.encode()
         return stored + (stripKey(strip) to v) + (instance?.let { mapOf(stripKey(strip, it) to v) } ?: emptyMap())
+    }
+
+    /**
+     * Puts [kind] at the end of every stored Home that can show it, once ([flag] marks that it was done), so a tile that
+     * is new reaches Homes laid out before it. Null when it was done already.
+     */
+    fun addOnce(stored: Map<String, String>, kind: TileKind, size: TileSize = kind.defaultSize, flag: String = "added.${kind.id}"): Map<String, String>? {
+        if (stored.containsKey(flag)) return null
+        val homes = stored.filterKeys { it.startsWith("home.") }.mapValues { (key, v) ->
+            val mode = Mode.entries.firstOrNull { key == homeKey(it) || key.startsWith(homeKey(it) + "@") } ?: return@mapValues v
+            DashboardLayout.parse(mode, v)?.add(kind, size)?.encode() ?: v
+        }
+        return stored + homes + (flag to "1")
     }
 
     /** The card ids Home used before tiles, and the tile each became. */

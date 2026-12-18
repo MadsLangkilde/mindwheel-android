@@ -46,7 +46,22 @@ fallback are plain Kotlin (`MacChoice`) with tests. Each Mac instance keeps its 
 four failed tries "Can't reach <Mac>" with the reason and what to check (same Wi-Fi or Tailscale, MindWheel open, Remote
 on). It starts over and tries at once when the network changes or the app comes to the front.
 
-Nothing reflows when the Mac goes away. After about 1.5 s away (`OverlayGate`, so a blip never shows) a translucent
+Only a closed socket or a socket that has gone silent is lost connection: a slow or failed request never is. OkHttp
+pings every 15 s, and a socket that sends nothing for 45 s while a request waits (`Liveness`) is closed and opened
+again. Coming back from the background (`ForegroundPolicy`): after a few seconds it sends `ping` (which a busy Mac
+answers at once) and moves to a fresh socket only when that goes unanswered within 4 s; after 20 s or more it opens a
+fresh socket beside the old one, says hello on it and moves over (`RemoteConnection.freshSocket`), and the same
+happens when the phone changes network. Answers due on the old socket still arrive there. All of it is silent: the
+screens keep what they showed, and what changed is fetched again once.
+
+**Requests** (`remote/Requests.kt`): at most 4 reads at once, the rest wait their turn; writes go one at a time, in
+the order they were made. A write made while the phone reconnects waits (up to 2 minutes) and goes out once it is
+connected, showing as pending in place ("Sends when connected" on a message); only one that never left the phone is
+sent again, so nothing goes twice. Change events that come in bursts are folded into one refresh per screen, 0.3 s
+after the last (`remote/Coalesce.kt`), and Home asks for `sessions.list` once for all its tiles.
+
+Nothing reflows when the Mac goes away. After about 4 s actually disconnected (`OverlayGate`, counted again each time
+the app comes to the front, so a blip or a reconnect after the background never shows) a translucent
 blurred scrim covers the app with a small card: "Reconnecting to <Mac>…" or what else is happening, a quiet pulse,
 Retry now (Start or Restart MindWheel when that helps), Choose another MindWheel when there are several, and "Your
 changes are kept". It takes taps but changes nothing underneath: scroll positions, edit mode (a tile being dragged
@@ -79,9 +94,13 @@ keeps the list as it was.
 ## Navigation
 
 Plan and Build are two apps in one. A compact **Plan | Build** switch sits at the top of every tab's root; switching
-changes the bottom tabs, Home and the accent colour (Plan the brand teal, Build a warm amber, `ModeAccent` in
-`ui/Theme.kt`), with a light haptic tick and a quick cross-fade. Each mode keeps its own selected tab and each tab its
-own back stack, so switching back returns to exactly where you were; the app opens in the mode last used. When the
+changes the bottom tabs, Home and the accent colour (Plan the brand teal, Build violet, `ModeAccent` in
+`ui/Theme.kt`), with a light haptic tick and a quick cross-fade. Both modes' screens and tab bars stay composed, each
+in its own colours (the other mode is made ready a moment after start), so a switch builds and fetches nothing: it
+fades one over the other in the draw phase, and only the switch and the top bar change colour. The hidden mode is
+transparent, takes no touches or back, is left out for TalkBack, its loads wait until it shows again and its breathing
+dots and shimmers rest. Each mode keeps its own selected tab and each tab its own back stack, so switching back
+returns to exactly where you were; the app opens in the mode last used. When the
 other mode has something that waits for you, its segment carries the count.
 
 **Bottom tabs** (`NavigationBar`; a `NavigationRail` from 600 dp): Home, three places the user picks, and More.
@@ -91,7 +110,7 @@ other mode has something that waits for you, its segment carries the count.
 
 The free slots take the phone's own places (Sessions, Knowledge, Meetings, Voice in Plan; Sessions, Factories, Work,
 Test, Voice in Build) or any of the mode's `app.structure` sections that none of those holds (Settings → Customise…).
-A tab shows a number only as an orange badge, for things that wait for you and that its screen lists: sessions
+A tab shows a number only as a small coral badge, for things that wait for you and that its screen lists: sessions
 that need you, factory questions, Build's overview session, the Inbox, and facts to approve on Knowledge. Plain totals
 show nothing. **More** lists the mode's places that aren't tabs (in the Mac's order), then those that are everywhere
 (Ask MindWheel, Voice, Usage, Projects, Instances, Network, Other MindWheels, Skills and plugins, All actions, People,
@@ -118,8 +137,22 @@ user's order so there are never holes (`ui/DashboardLayout.kt`, `ui/TileGrid.kt`
 each with a fixed shape (`TileMetrics`), so a tile never changes size with its data: **small** (1×1, square: its icon,
 one big number, a one-line label), **wide** (2×1, half a square high: title and number, up to 2 compact lines, "+N
 more") and **large** (2×2, square: title and number, up to 6 rows with a second line, inline actions such as a
-question's options, Dismiss, Allow and Always Allow, and See all). Rows only grow with large text. A tile that has
-never loaded shows a shimmer in its shape. Edit (or a long press on a tile) lets you drag tiles into place while the
+question's options, Dismiss, Allow and Always Allow, and See all). Rows only grow with large text. Tiles show more than
+a number, drawn natively (`ui/TileCharts.kt`, the data shaping in `ui/TileData.kt`, tested): a small tile adds one
+mini visual, a wide one a visual and a line or two, a large one the full visual with its list or legend. Needs you
+stacks an icon per kind (question, refused tool, work item, factory) with how long the oldest has waited and an age
+on each row; Working now has a live strip per session (a breathing dot, its step, a progress line and the time it
+has run) and a ring of one segment per session that turns while any run; Factories a lane bar per factory (up next,
+working, needs you, in review, done), a legend and done per day; Latest builds the last ten as squares (green worked,
+red failed, violet building with a moving light); Pull requests a ring of to review, waiting, approved and changes
+asked; Usage a gauge per limit; Today the working day with its meetings and a marker for now; My work and Backlog a
+bar by state with the types; follow-ups and reminders new this week. **Statistics** charts what happened each day
+(`stats.summary`; an older Mac's phone counts sessions and builds itself) as bars, a line, an area, a ring of each
+count's share or a calendar, for one count or two, over 7 to 90 days. Values grow, sweep or roll in; only live things
+loop, and nothing moves with the phone's animations off. Every chart has a spoken summary, and a visual that fills a
+tile keeps whole pieces and says "+N more" rather than cut one off. A tile that has never loaded shows a shimmer in
+its visual's shape. Statistics, Factories (one factory or all) and Latest builds (which app) have options: a gear on
+the tile in edit mode, or a tap on Statistics, opens them; they are kept with the layout. Edit (or a long press on a tile) lets you drag tiles into place while the
 others reflow (the lifted tile grows a little and glows), cycle a tile's size small → wide → large, remove it (–) and
 add others from a sheet with a preview at the real size; Reset to default is in the sheet. Layouts are kept on the phone per mode and per Mac instance, with the mode's last layout as the
 fallback. The old Home card setting became tiles once. Factories and Work open with a strip of small tiles (one per
@@ -128,16 +161,19 @@ factory; pull requests, your items, the latest build) you rearrange and hide the
 ## Look
 
 Dark first: near-black ink (#0B0F12) under a faint radial glow of the mode's accent; light is a cool paper (#F6F7F8).
-Plan is teal (#19A7B8 dark, #0B4F5C light), Build amber (#F59E0B dark, #B45309 light); coral marks only what needs
-you, sea green what runs, green what's done (`ui/Theme.kt`, contrast checked in `ThemeContrastTest`). Cards are
+Plan is teal (#19A7B8 dark, #0B4F5C light), Build violet (#A78BFA dark, #6D28D9 light). What needs you is in the
+mode's accent; coral is only the tiny count spark on badges; sea green is what runs, green what's done, slate what
+waits; warnings are neutral or the error red, never amber or orange (`ui/Theme.kt`, contrast checked in `ThemeContrastTest`). Cards are
 frosted glass (`ui/Glass.kt`): a translucent fill, radius 22, a 1 px hairline that starts in the accent at the top
 left and fades out, no heavy shadows. Titles, tile numbers and the mode switch are in Space Grotesk (OFL, bundled in
 `res/font`, licence in `assets/licenses`); body text is the system's with tabular digits. The mode switch is a glass
 capsule whose indicator springs across with a glow; badges are small coral dots with a number. The tab bar is
 translucent with a hairline on top, the selected tab an accent pill with a filled icon, the others outlined. Rows
 are airy with inset hairline separators, status dots glow, chips are outlined glass. Long lists, Home and the chat
-fade out under the top and bottom edges once something is scrolled under them. Motion is a short spring, and snaps
-when the phone's animations are off. Connection → Look switches to the wallpaper's colours on Android 12 and later.
+fade out under the top and bottom edges once something is scrolled under them. Motion is a short spring (about a
+third of a second, `ui/Motion.kt`), and snaps when the phone's animations are off: factory cards fly to their new lane
+and new ones slide in; questions and their cards open in place and fold away once answered; rows that leave a list
+(an answered Needs you item) fold away while the rest move up; tile numbers roll to their new value. Connection → Look switches to the wallpaper's colours on Android 12 and later.
 
 ## Screens
 
@@ -186,10 +222,21 @@ Manage projects… opens Projects.
   Mac no longer lists the question. When Claude was refused a tool, a card says
   what and offers **Allow for this session** (`session.allow`) and **Always Allow** (`session.allow_always`, for every
   session from now on; hidden when the Mac doesn't know it). Home's Needs you tile and a factory's Needs you card
-  offer both too. The session's ⋮ menu archives it or shows it on the
+  offer both too. A session that asks whether to move its work item on the board (`trackerAsk`) gets a card headed
+  "Move #N on the board?" with an X that closes it without moving anything (`dismiss`), the item's title, a quiet
+  line with its type, state, board column and tracker, and what happened. Its primary button moves it to the
+  suggested board column ("Move to In PR (stays In Progress)": an Azure DevOps column can keep the state), else sets
+  the suggested state; **Another column or state…** lists the board's columns and the type's states;
+  **Leave It**; and a "Remember:" row (`session.tracker`; `remote/TrackerAsk.kt`, tested). Home's Needs you tile
+  offers the primary move, Another column or state… (opens the session), Leave It and Close. A session that needs you always shows what to answer:
+  its question with the options as buttons and a field for your own words, or, when the transcript holds nothing to
+  answer, a card with the question the Mac sent (`question`, else `waitsFor`); never a Needs you mark on nothing. A
+  yes-or-no question without options gets Yes and No (Ja and Nej in Danish). One whose last reply only ends in a
+  question (`waitsForReply`) is "Waiting for your reply" in lists, quietly, not Needs you.
+  The session's ⋮ menu archives it or shows it on the
   Mac; in Build it also has **Test**: one "Deliver …" per target of the session's project (`test.status`, then
   `test.deliver` with the session), or what a target still needs and the Test screen. The build installs by itself
-  when it's ready. Where a usage limit stopped it shows once, as an amber line with an hourglass. Its header says
+  when it's ready. Where a usage limit stopped it shows once, as a quiet line with an hourglass. Its header says
   when a limit stopped it ("Limit · carries on 14:32") and, in Build, where its code is (In main, PR #12 open,
   Branch only…) with a sentence on what that means. Grouping and choices are `remote/ChatRows.kt` and
   `remote/ReplyParts.kt`, both tested.
@@ -232,6 +279,12 @@ Manage projects… opens Projects.
   conversation; the state (listening, thinking, speaking, paused) crossfades in a line of fixed height, Stop and
   Resume keep their place, and what you say shows as your message from the first word.
 - **More**:
+  - **Update MindWheel** (also in Settings → Connection; only when `hello.features` has `update`): the Mac's running
+    version, checked on open and with **Check now**; "MindWheel X is available" with its notes and **Update and
+    Restart**, after asking. The progress fills the screen (downloading with a bar, checking, installing, "Restarting
+    MindWheel…"), with no offline message for that restart; when the phone is back on the new version, "MindWheel is
+    updated to X" and Done returns to where you were. A failure says why in plain words with Try again
+    (`remote/AppUpdate.kt`, tested; `Updater.kt`).
   - **All actions**: every action of `actions.list`, by area and searchable, each with a form made from its JSON
     schema; risky ones ask first. "Every area of the Mac" lists the areas, so each is one tap away.
   - **Facts**, **Knowledge** (sections, search everything, new entries), **Discussions**, **Tags**, **People**.
@@ -248,7 +301,11 @@ Manage projects… opens Projects.
   - **Factories**: each factory's board as on the Mac (`factory.board`): Up next, Working, Needs you, In review
     and Done, side by side to slide through or as one list to scroll (**Lanes**/**List**, remembered). Above it,
     what it does now and what's in main; on each card, why it needs you and where its code is (in main, a pull
-    request, only a branch). An item's screen answers its question, opens its session, work item or pull request,
+    request, only a branch; nothing when the Mac doesn't know). In Working a task that runs has a green dot that breathes
+    (about 1.6 s, still when animations are off) and says what it does; one that waits has a slate dot and says what it
+    waits for. Questions show their options as buttons, the recommended one filled, beside a field for your own
+    answer; a yes-or-no question without options gets Yes and No (`remote/Answers.kt`). **Move to Done** is only on
+    the item's screen, when the factory asks for it. An item's screen answers its question, opens its session, work item or pull request,
     tests its own version, tells its session to merge, or puts it back in Up next. Only the factories that work in
     the phone's project are listed (`factories.status` with `scope`, and by their `scopes[]` for a Mac that ignores
     it); with no project picked, every one. Start, pause, resume, stop; while it is finishing up, **Keep Running**

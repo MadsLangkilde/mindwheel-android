@@ -147,7 +147,7 @@ fun MyWorkScreen(nav: Nav, embedded: Boolean = false) {
             LoadStatus(sessions, retrySessions, skeletonRows = 2)
             if (sessions.value != null && waiting.isEmpty()) ListEmptyState("No Build session waits for you.")
         }
-        items(waiting, key = { "w-" + it.id }) { s -> SessionLine(s, Status.NEEDS_YOU, nav) }
+        items(waiting, key = { "w-" + it.id }) { s -> Box(Modifier.listMotion(this)) { SessionLine(s, Status.NEEDS_YOU, nav) } }
         if (running.isNotEmpty()) {
             item(key = "running-title") { SectionTitle("Working now") }
             items(running, key = { "r-" + it.id }) { s -> SessionLine(s, Status.RUNNING, nav) }

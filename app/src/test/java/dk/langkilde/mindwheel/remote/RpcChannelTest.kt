@@ -84,6 +84,47 @@ class RpcChannelTest {
         rpc.onBinary(f.encode())
         assertEquals(listOf(f), got)
     }
+    @Test
+    fun aRequestThatNeverLeftThePhoneSaysSo() = runTest(UnconfinedTestDispatcher()) {
+        val none = runCatching { RpcChannel().call("state") }.exceptionOrNull() as RemoteException
+        assertTrue(none.unsent)
+        val refused = runCatching { RpcChannel().apply { sender = { false } }.call("state") }.exceptionOrNull() as RemoteException
+        assertTrue(refused.unsent)
+        val rpc = RpcChannel().apply { sender = { true } }
+        val sent = async { runCatching { rpc.call("session.send") } }
+        rpc.failAll()
+        val e = sent.await().exceptionOrNull() as RemoteException
+        assertEquals(ErrorCodes.OFFLINE, e.code)
+        assertTrue("it went out: sending it again could make it twice", !e.unsent)
+    }
+
+    @Test
+    fun anOldSocketClosingFailsOnlyWhatWentOutOnIt() = runTest(UnconfinedTestDispatcher()) {
+        val sent = mutableListOf<String>()
+        val old: (String) -> Boolean = { sent += it; true }
+        val fresh: (String) -> Boolean = { sent += it; true }
+        val rpc = RpcChannel().apply { sender = old }
+        val a = async { runCatching { rpc.call("slow") } }
+        rpc.sender = fresh
+        val b = async { runCatching { rpc.call("quick") } }
+        assertEquals(1, rpc.waitingOn(old))
+        rpc.failVia(old)
+        assertEquals(ErrorCodes.OFFLINE, (a.await().exceptionOrNull() as RemoteException).code)
+        assertTrue(rpc.isOpen)
+        val id = sentRequests(sent).last().id
+        rpc.onText("""{"id":"$id","result":{"ok":true}}""", events = false)
+        assertEquals(true, b.await().getOrThrow().bool("ok"))
+    }
+
+    @Test
+    fun eventsFromASocketBeingReplacedAreLeftOut() {
+        val rpc = RpcChannel()
+        val heard = mutableListOf<String>()
+        rpc.addEventListener { heard += it.name }
+        rpc.onText("""{"event":"session.changed","data":{}}""", events = false)
+        assertTrue(heard.isEmpty())
+    }
+
 }
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -140,4 +181,5 @@ class ConfirmationFlowTest {
         assertEquals(ActionOutcome.Status.FAILED, out.status)
         assertEquals("Night shift isn't running.", out.speech)
     }
+
 }

@@ -119,14 +119,33 @@ data class FactoryBoard(
         val testOwnVersion get() = state in setOf("pullRequest", "pushed", "local", "mergedElsewhere")
 
         companion object {
-            /** A board card's or a Build session's `landing`. */
-            fun parse(l: JsonObject) = Landing(
+            /**
+             * A board card's or a Build session's `landing`; null while where its code is isn't known (`unknown`, or no
+             * title), which shows no chip at all rather than "Not known".
+             */
+            fun parse(l: JsonObject): Landing? = parseAny(l).takeIf { it.state != "unknown" && it.title.isNotBlank() }
+
+            private fun parseAny(l: JsonObject) = Landing(
                 state = l.string("state") ?: "unknown", title = l.string("title").orEmpty(), detail = l.string("detail").orEmpty(),
                 main = l.string("main") ?: "main", branch = l.string("branch"),
                 prNumber = l.obj("pr").int("number"), prUrl = l.obj("pr").string("url")?.takeIf { it.isNotBlank() },
                 prState = l.obj("pr").string("state"), after = l.obj("after").int("number"),
                 unpushed = l.int("unpushed") ?: 0, uncommitted = l.bool("uncommitted") == true,
             )
+        }
+    }
+
+    /** What a task card says it does now: it works (its session runs), or in the Working lane it waits. */
+    enum class CardState(val title: String) {
+        WORKING("Working"), WAITING("Waiting");
+
+        companion object {
+            fun of(c: Card): CardState? = when {
+                !c.isTask -> null
+                c.busy -> WORKING
+                c.lane == WORKING_LANE -> WAITING
+                else -> null
+            }
         }
     }
 
@@ -157,6 +176,7 @@ data class FactoryBoard(
         const val UP_NEXT = "upNext"
         const val REVIEW = "review"
         const val DONE = "done"
+        const val WORKING_LANE = "working"
         val LANES = listOf(UP_NEXT, "working", NEEDS_YOU, "review", DONE)
 
         fun parse(o: JsonObject): FactoryBoard {

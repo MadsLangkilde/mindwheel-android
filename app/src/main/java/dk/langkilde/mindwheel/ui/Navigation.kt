@@ -63,6 +63,8 @@ sealed interface Screen {
     @Serializable data class FactoryItem(val factory: String, val workItem: Int, val title: String) : Screen
     @Serializable data object Test : Screen
     @Serializable data object Connection : Screen
+    /** Updating MindWheel on the Mac from the phone. */
+    @Serializable data object UpdateMindWheel : Screen
     /** Pairing another Mac; with [fingerprint], one found nearby, so only its code is left to type. */
     @Serializable data class PairMac(val name: String = "", val hosts: List<String> = emptyList(), val port: Int = 0, val fingerprint: String = "") : Screen
     @Serializable data object Projects : Screen

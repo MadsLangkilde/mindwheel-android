@@ -324,6 +324,9 @@ class ChatLog(private val clock: () -> Long = System::currentTimeMillis) {
         return key
     }
 
+    /** Whether the message [key] still waits for the transcript to have it. */
+    fun hasPending(key: Long): Boolean = pending.any { it.key == key }
+
     /** The Mac took the pending message [key]: it waits for the transcript, quietly. */
     fun deliveredPending(key: Long) {
         pending = pending.map { if (it.key == key) it.copy(delivered = true, failed = false) else it }
@@ -457,6 +460,13 @@ class SessionChat(
         try {
             call("session.send", jsonOf("id" to id, "text" to text, "spoken" to (if (spoken) true else null), "display" to display))
         } catch (e: Exception) {
+            if (e is RemoteException && e.code == ErrorCodes.OFFLINE && !e.unsent) {
+                // The socket took it but closed before the answer: it may well have arrived. Never send it twice; look.
+                log.deliveredPending(key)
+                changed()
+                fetch()
+                if (!log.hasPending(key)) return
+            }
             if (e !is CancellationException) log.failPending(key) else log.dropPending(key)
             changed()
             throw e

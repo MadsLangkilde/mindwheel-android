@@ -394,6 +394,7 @@ fun Screen.title(): String = when (this) {
     is Screen.FactoryItem -> "#$workItem"
     Screen.Test -> "Test"
     Screen.Connection -> "Settings"
+    Screen.UpdateMindWheel -> "Update MindWheel"
     is Screen.PairMac -> if (fingerprint.isBlank()) "Pair another Mac" else "Pair with $name"
     Screen.Projects -> "Projects"
     is Screen.ProjectEditor -> if (id == null) "New project" else "Edit project"
@@ -666,6 +667,7 @@ internal fun ScreenContent(nav: Nav, screen: Screen) {
         is Screen.FactoryItem -> FactoryItemScreen(nav, s.factory, s.workItem)
         Screen.Test -> TestScreen(nav)
         Screen.Connection -> ConnectionScreen(nav)
+        Screen.UpdateMindWheel -> UpdateMindWheelScreen(nav)
         is Screen.PairMac -> PairingScreen(reason = null, embedded = true, onPaired = { nav.back() },
             start = s.fingerprint.takeIf { it.isNotBlank() }?.let { PairingInvite(s.hosts, s.port, it, "", s.name) })
         Screen.Projects -> ProjectsScreen(nav)

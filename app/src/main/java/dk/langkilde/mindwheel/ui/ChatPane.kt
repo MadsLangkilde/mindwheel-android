@@ -1,5 +1,7 @@
 package dk.langkilde.mindwheel.ui
 
+import androidx.compose.ui.unit.IntSize
+
 import android.Manifest
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -525,6 +527,8 @@ fun ChatPane(
 
     var trustBusy by remember(id) { mutableStateOf(false) }
     var folderAnswered by remember(id) { mutableStateOf<String?>(null) }
+    var trackerAnswered by remember(id) { mutableStateOf<dk.langkilde.mindwheel.remote.TrackerAsk?>(null) }
+    var questionAnswered by remember(id) { mutableStateOf<String?>(null) }
     // Refusals dismissed here, hidden until the Mac's answer says what is left.
     var leftDenials by remember(id) { mutableStateOf<List<String>?>(null) }
 
@@ -693,7 +697,7 @@ fun ChatPane(
                             item.role == "assistant" && (item.dismissed || row.index == dismissedAt) -> DismissedQuestion(item.text)
                             item.role == "assistant" -> Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                 val showLinks: (Int) -> Unit = { start -> openScreen(Screen.LinkViewer(id, item.text.hashCode(), start)) }
-                                val answerable = row.index == active && !locked
+                                val answerable = (row.index == active || row.index == waiting) && !locked
                                 val p = remember(item) { ReplyParts.previewsOf(item) }
                                 if (p is ReplyPreviews.Slideshow) PreviewsCard(p.previews) { openScreen(previewScreen(p.previews)) }
                                 AssistantMessage(item.text, if (answerable) { t: String -> send(t) } else null,
@@ -746,8 +750,10 @@ fun ChatPane(
         val background = session?.background != null
         val denials = remember(chat, version) { log.denials }
         LaunchedEffect(denials) { if (denials != leftDenials) leftDenials = null }
-        if ((denials.isNotEmpty() || log.state == "blocked") && !busy && !background && denials != leftDenials) {
-            PermissionCard(id, denials, onDone = { dismissed ->
+        val refused = (denials.isNotEmpty() || log.state == "blocked") && !busy && !background && denials != leftDenials
+        val shownDenials = rememberLast(denials.takeIf { refused })
+        AnimatedVisibility(refused, enter = CalmEnter, exit = CalmExit) {
+            PermissionCard(id, shownDenials ?: denials, onDone = { dismissed ->
                 if (dismissed) leftDenials = denials
                 scope.launch { chat.fetch() }
             })
@@ -757,8 +763,23 @@ fun ChatPane(
             ArchiveAskCard(enabled = !locked, onAnswer = ::answerArchive)
         }
         session?.trustAsk?.let { TrustAskCard(it, enabled = !trustBusy, onAnswer = ::answerTrust) }
-        session?.foreignFolder?.takeIf { it != folderAnswered }?.let { folder ->
-            ForeignFolderCard(id, folder, onDone = { folderAnswered = folder; scope.launch { chat.fetch() } })
+        val folder = session?.foreignFolder?.takeIf { it != folderAnswered }
+        AnimatedVisibility(folder != null, enter = CalmEnter, exit = CalmExit) {
+            rememberLast(folder)?.let { f -> ForeignFolderCard(id, f, onDone = { folderAnswered = f; scope.launch { chat.fetch() } }) }
+        }
+        val trackerAsk = session?.trackerAsk?.takeIf { it != trackerAnswered && !busy }
+        AnimatedVisibility(trackerAsk != null, enter = CalmEnter, exit = CalmExit) {
+            rememberLast(trackerAsk)?.let { t -> TrackerAskCard(id, t) { trackerAnswered = t; scope.launch { chat.fetch() } } }
+        }
+        // Needs you, yet nothing in the transcript to answer: what it waits on, with buttons, never a card onto nothing.
+        val unanswerable = session != null && session.needsYou && !busy && !background && waiting == null && asks == null && !asksArchive &&
+            trackerAsk == null && session.trustAsk == null && session.foreignFolder == null && denials.isEmpty() && log.state != "blocked" &&
+            session.prOutcome?.asks != true && session.question?.text != questionAnswered
+        AnimatedVisibility(unanswerable, enter = CalmEnter, exit = CalmExit) {
+            WaitingQuestionCard(session?.question, session?.waitsFor, enabled = !locked,
+                onAnswer = { questionAnswered = session?.question?.text; send(it) },
+                onDismiss = { questionAnswered = session?.question?.text; scope.launch { runCatching { app.dismissQuestion(id) }; chat.fetch() } },
+                onPreviews = { openScreen(previewScreen(it)) })
         }
         AnimatedVisibility(asks != null, enter = CalmEnter, exit = CalmExit) {
             shownAsk?.let { a ->
@@ -1108,9 +1129,11 @@ private fun UserMessage(item: ChatItem, time: String?, onResend: (Long) -> Unit,
                         Text(withCommand(item.body, cs.primary), style = MaterialTheme.typography.bodyMedium,
                             color = if (waiting && !item.delivered) cs.onSurfaceVariant else Color.Unspecified)
                     }
+                    val conn by LocalApp.current.connection.state.collectAsState()
                     val status = when {
                         item.failed -> "Not sent"
                         item.pending && item.delivered -> "Waiting…"
+                        item.pending && conn !is ConnectionState.Connected -> "Sends when connected"
                         item.pending -> "Sending…"
                         else -> null
                     }
@@ -1252,12 +1275,15 @@ private fun AssistantMessage(
 ) {
     val parts = remember(text) { ReplyParts.parse(text) }
     val trailing = remember(text) { ReplyParts.trailing(text) }
+    // A yes-or-no question asked in prose still gets its two buttons; the message box takes any other answer.
+    val yesNo = remember(text) { dk.langkilde.mindwheel.remote.Answers.yesNo(text)?.let { o -> ReplyPart.Choices(false, o.map { ChoiceOption(it, false) }) } }
     val linkColor = MaterialTheme.colorScheme.primary
     Box(Modifier.fillMaxWidth(), contentAlignment = BiasAlignment(-1f, 0f)) {
         Surface(color = MaterialTheme.colorScheme.surfaceContainerHigh, shape = RoundedCornerShape(14.dp), modifier = Modifier.padding(end = 24.dp)) {
             Row(verticalAlignment = Alignment.Top) {
                 Column(
-                    Modifier.weight(1f, fill = false).padding(start = 12.dp, end = if (onDismiss != null) 0.dp else 12.dp, top = 8.dp, bottom = 8.dp),
+                    Modifier.weight(1f, fill = false).animateContentSize(calmSpring(IntSize(1, 1)))
+                        .padding(start = 12.dp, end = if (onDismiss != null) 0.dp else 12.dp, top = 8.dp, bottom = 8.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     parts.forEach { part ->
@@ -1269,6 +1295,7 @@ private fun AssistantMessage(
                             is ReplyPart.Meters -> MetersCard(part.meters)
                         }
                     }
+                    if (onChoose != null && trailing == null) yesNo?.let { ChoiceButtons(it, onChoose) }
                 }
                 if (onDismiss != null) DismissQuestionButton(true, onDismiss = onDismiss)
             }
@@ -1283,7 +1310,7 @@ private fun MetersCard(meters: List<Meter>) {
     Surface(color = cs.surfaceContainerHighest, shape = RoundedCornerShape(10.dp), modifier = Modifier.fillMaxWidth()) {
         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             meters.forEach { m ->
-                val tint = if (m.fraction >= 0.9) Color(0xFFE8890C) else cs.primary
+                val tint = if (m.fraction >= 0.9) cs.error else cs.primary
                 Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
                     Row(verticalAlignment = Alignment.Top) {
                         Text(markdownish(m.label), style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium), modifier = Modifier.weight(1f))

@@ -102,6 +102,8 @@ data class SessionInfo(
     val linkId: String? = null,
     /** Why it needs the user, in a line, when the Mac says. */
     val waitsFor: String? = null,
+    /** Its last reply ends with a question but no options and nothing else waits: shown quietly, not as Needs you. */
+    val waitsForReply: String? = null,
     /** The software factory that started it, and the work item. */
     val factoryId: String? = null,
     val factoryName: String? = null,
@@ -146,6 +148,8 @@ data class SessionInfo(
     val foreignFolder: String? = null,
     /** It carries on a session started outside MindWheel: `together` or `takeOver`. */
     val carry: String? = null,
+    /** It asks whether to move its work item on the board (`trackerAsk`); counts as Needs you. */
+    val trackerAsk: dk.langkilde.mindwheel.remote.TrackerAsk? = null,
 ) {
     /** "Limit · carries on 14:32", for a session a usage limit stopped. */
     fun limitText(now: Instant = Instant.now(), zone: ZoneId = ZoneId.systemDefault()): String? =
@@ -184,12 +188,13 @@ data class SessionInfo(
             linkScreen = o.obj("link")?.string("screen"),
             linkId = o.obj("link")?.text("id"),
             waitsFor = o.string("waitsFor")?.takeIf { it.isNotBlank() },
+            waitsForReply = o.string("waitsForReply")?.takeIf { it.isNotBlank() },
             factoryId = o.obj("factory")?.text("id"),
             factoryName = o.obj("factory")?.string("name"),
             factoryItem = o.obj("factory")?.int("workItem"),
             limitStopped = o.bool("limitStopped") == true,
             resumesAt = o.double("resumesAt"),
-            landing = o.obj("landing")?.let(FactoryBoard.Landing::parse)?.takeIf { it.title.isNotBlank() },
+            landing = o.obj("landing")?.let(FactoryBoard.Landing::parse),
             prOutcome = dk.langkilde.mindwheel.remote.PROutcome.parse(o.obj("prOutcome")),
             ask = o.bool("ask") == true,
             keeping = o.string("keeping") ?: if (o.bool("incognito") == true) "incognito" else null,
@@ -208,6 +213,7 @@ data class SessionInfo(
             canRetry = o.bool("canRetry") == true,
             foreignFolder = o.string("foreignFolder")?.takeIf { it.isNotBlank() },
             carry = o.string("carry")?.takeIf { it.isNotBlank() },
+            trackerAsk = dk.langkilde.mindwheel.remote.TrackerAsk.parse(o.obj("trackerAsk")),
         )
     }
 }

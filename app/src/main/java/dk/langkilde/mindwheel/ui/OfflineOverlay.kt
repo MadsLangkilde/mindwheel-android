@@ -55,8 +55,9 @@ import dk.langkilde.mindwheel.remote.canStartMindWheel
 import kotlinx.coroutines.delay
 
 /**
- * When the offline overlay shows: only once the Mac has been away for [delayMs], so a blip (a socket swap, a quick
- * reconnect) never flashes it, and never before pairing. Everything under it stays exactly as it was.
+ * When the offline overlay shows: only once the Mac has been away for [delayMs], so a blip (a quick reconnect, the
+ * fresh socket after the background) never flashes it, and never before pairing. Coming back to the front starts the
+ * wait over ([shown]): what happened in the background doesn't show at once. Everything under it stays as it was.
  */
 data class OverlayGate(val since: Long? = null, val delayMs: Long = DELAY_MS) {
     /** The connection is [away] (or back) at [now]. */
@@ -68,15 +69,21 @@ data class OverlayGate(val since: Long? = null, val delayMs: Long = DELAY_MS) {
 
     fun shows(now: Long): Boolean = since != null && now - since >= delayMs
 
+    /** The app came to the front at [now]: a Mac that is away gets the full delay from now to come back. */
+    fun shown(now: Long): OverlayGate = if (since != null) copy(since = now) else this
+
     /** How long until it shows, or null while the Mac is there. */
     fun showsIn(now: Long): Long? = since?.let { (it + delayMs - now).coerceAtLeast(0) }
 
     companion object {
-        const val DELAY_MS = 1_500L
+        const val DELAY_MS = 4_000L
 
-        /** Whether [state] counts as the Mac being away (not connected, but paired and allowed in). */
-        fun away(state: ConnectionState): Boolean =
-            state !is ConnectionState.Connected && state !is ConnectionState.NotPaired && state !is ConnectionState.Unauthorized
+        /**
+         * Whether [state] counts as the Mac being away: not connected, but paired and allowed in, and not while
+         * MindWheel restarts for an update the phone started ([restartingQuietly]), which shows its own progress.
+         */
+        fun away(state: ConnectionState, restartingQuietly: Boolean = false): Boolean =
+            !restartingQuietly && state !is ConnectionState.Connected && state !is ConnectionState.NotPaired && state !is ConnectionState.Unauthorized
     }
 }
 
@@ -128,11 +135,20 @@ fun OfflineOverlayHost(onChooseMac: () -> Unit, content: @Composable (offline: B
     val restart by app.connection.restart.collectAsState()
     val launch by app.connection.launch.collectAsState()
     val pairings by app.connection.pairings.collectAsState()
+    val quietUntil by app.connection.quietUntil.collectAsState()
+    val shownAt by app.shownAt.collectAsState()
     var gate by remember { mutableStateOf(OverlayGate()) }
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
-    val away = OverlayGate.away(conn)
-    LaunchedEffect(away) {
-        gate = gate.update(away, System.currentTimeMillis())
+    val away = OverlayGate.away(conn, restartingQuietly = quietUntil > System.currentTimeMillis())
+    LaunchedEffect(quietUntil) {
+        val left = quietUntil - System.currentTimeMillis()
+        if (left > 0) {
+            delay(left)
+            now = System.currentTimeMillis()
+        }
+    }
+    LaunchedEffect(away, shownAt) {
+        gate = gate.update(away, System.currentTimeMillis()).let { if (shownAt > 0) it.shown(maxOf(shownAt, it.since ?: 0)) else it }
         now = System.currentTimeMillis()
         gate.showsIn(now)?.let { wait ->
             delay(wait)
@@ -143,7 +159,7 @@ fun OfflineOverlayHost(onChooseMac: () -> Unit, content: @Composable (offline: B
     val blur by animateFloatAsState(if (shows) 10f else 0f, tween(260), label = "blur")
     Box(Modifier.fillMaxSize()) {
         Box(Modifier.fillMaxSize().let { if (blur > 0f && Build.VERSION.SDK_INT >= 31) it.blur(blur.dp) else it }) { content(shows) }
-        AnimatedVisibility(shows, enter = fadeIn(tween(260)), exit = fadeOut(tween(220))) {
+        AnimatedVisibility(shows, enter = fadeIn(tween(260)), exit = fadeOut(tween(220))) { ChromeTheme {
             val mac = (conn as? ConnectionState.MacClosed)?.macName ?: pairings.active?.macName ?: "your Mac"
             val text = OverlayText.of(conn, mac, switching, restart, launch, canStartMindWheel(pairings.active, conn), canRestartMindWheel(pairings.active, conn))
             // A full-screen message over the kept screen. Its own buttons get taps first (the scrim only takes what they
@@ -164,7 +180,7 @@ fun OfflineOverlayHost(onChooseMac: () -> Unit, content: @Composable (offline: B
             ) {
                 OverlayCard(text, several = pairings.macs.size > 1, onChooseMac = onChooseMac)
             }
-        }
+        } }
     }
 }
 

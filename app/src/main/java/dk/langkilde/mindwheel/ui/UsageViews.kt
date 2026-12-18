@@ -44,7 +44,7 @@ fun LimitBanner(modifier: Modifier = Modifier) {
     }
 }
 
-/** A usage limit in a line, in amber with an hourglass: where it stopped a session, or why the message box waits. */
+/** A usage limit in a line, in a quiet slate with an hourglass: where it stopped a session, or why the message box waits. */
 @Composable
 fun LimitLine(text: String, modifier: Modifier = Modifier) {
     val c = extras.waiting
@@ -84,7 +84,7 @@ fun UsageSummary(u: Usage, modifier: Modifier = Modifier) {
 @Composable
 private fun UsageWindowRow(w: Usage.Window) {
     val cs = MaterialTheme.colorScheme
-    val tone = if (w.nearlyFull) extras.waiting.dot else cs.primary
+    val tone = if (w.nearlyFull) cs.error else cs.primary
     Column(Modifier.fillMaxWidth()) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(w.title, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))

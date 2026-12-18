@@ -932,6 +932,7 @@ fun ConnectionScreen(nav: Nav) {
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp)) {
         item {
             MacsCard(nav)
+            if (app.connection.lastHello.collectAsState().value?.canUpdate == true) GroupCard(Modifier.padding(top = 8.dp)) { UpdateMindWheelRow(nav) }
             SectionCard("Your Mac") {
                 val c = conn
                 Text(

@@ -2,6 +2,8 @@ package dk.langkilde.mindwheel.ui
 
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.layout.Box
+import androidx.compose.runtime.key
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
@@ -13,6 +15,10 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.zIndex
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.semantics.hideFromAccessibility
 import androidx.compose.ui.semantics.selected
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -123,6 +129,9 @@ val LocalScrollToTop = compositionLocalOf<MutableIntState> { mutableIntStateOf(0
  * Everything that shows one Mac's data; drawn afresh for another Mac so nothing of the last one stays on screen.
  * Plan and Build are two apps in one: the switch at the top changes the bottom tabs, Home and the accent colour, and
  * each mode keeps its own tabs and stacks. On a wide window the tabs are a rail at the side.
+ *
+ * Both modes' screens stay composed once shown ([ModePages]), each in a theme of its own that never changes, so
+ * switching only fades one over the other and recolours the bars; nothing is built, measured or fetched again.
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -142,10 +151,12 @@ fun MacFrame(navigator: Navigator, conn: ConnectionState, open: Screen?, onOpene
     val (pending, _) = rememberPendingFacts()
     val facts = pending.value?.takeIf { it.supported }?.entries?.size ?: 0
 
-    val places = Mode.entries.associateWith { m -> PhoneNav.places(m, structure.sections(m), kb) }
-    val tabs = Mode.entries.associateWith { m -> PhoneNav.tabs(m, places.getValue(m), choice.of(m)) }
-    val more = Mode.entries.associateWith { m ->
-        PhoneNav.more(m, places.getValue(m), tabs.getValue(m), structure.sections(m), inbox, facts, instances = openInstance != null)
+    // Kept between recompositions, so a mode switch hands the tab bars and the pages the same objects and they skip.
+    val places = remember(structure, kb) { Mode.entries.associateWith { m -> PhoneNav.places(m, structure.sections(m), kb) } }
+    val tabs = remember(places, choice) { Mode.entries.associateWith { m -> PhoneNav.tabs(m, places.getValue(m), choice.of(m)) } }
+    val hasInstances = openInstance != null
+    val more = remember(places, tabs, structure, inbox, facts, hasInstances) {
+        Mode.entries.associateWith { m -> PhoneNav.more(m, places.getValue(m), tabs.getValue(m), structure.sections(m), inbox, facts, instances = hasInstances) }
     }
     var editingHome by remember { mutableStateOf<Mode?>(null) }
     var choosingMac by remember { mutableStateOf(false) }
@@ -160,72 +171,196 @@ fun MacFrame(navigator: Navigator, conn: ConnectionState, open: Screen?, onOpene
         }
     }
 
-    val phone = PhoneContext(
-        mode, tabs, more, places, structure, instance, editingHome, { editingHome = it },
-        open = { nav, s -> if (tabs.getValue(navigator.state.mode).tabOf(s) != null) navigator.showTab(s) else nav.go(s) },
-        editHome = { m -> navigator.open(m, Screen.Home(m.id)); navigator.state.let { st -> if (st.canGoUp) navigator.selectTab(Screen.Home(m.id)) }; editingHome = m },
-        chooseMac = { choosingMac = true },
-    )
-    val scrollTop = remember { mutableIntStateOf(0) }
+    val latestTabs by androidx.compose.runtime.rememberUpdatedState(tabs)
+    val setEditing = remember { { m: Mode? -> editingHome = m } }
+    val openPlace = remember(navigator) {
+        { nav: Nav, s: Screen -> if (latestTabs.getValue(navigator.state.mode).tabOf(s) != null) navigator.showTab(s) else nav.go(s) }
+    }
+    val editHome = remember(navigator) {
+        { m: Mode ->
+            navigator.open(m, Screen.Home(m.id))
+            navigator.state.let { st -> if (st.canGoUp) navigator.selectTab(Screen.Home(m.id)) }
+            editingHome = m
+        }
+    }
+    val chooseMac = remember { { choosingMac = true } }
+    val phone = PhoneContext(mode, tabs, more, places, structure, instance, editingHome, setEditing, openPlace, editHome, chooseMac)
+    val scrollTop = remember { Mode.entries.associateWith { mutableIntStateOf(0) } }
+    val dark = androidx.compose.foundation.isSystemInDarkTheme()
+    val base = MaterialTheme.colorScheme
+    val accent = remember(base, mode, dark, settings.wallpaperColours) { ModeAccent.scheme(base, mode, dark, settings.wallpaperColours).primary }
 
-    ModeTheme(mode, settings.wallpaperColours) {
-        OfflineOverlayHost(onChooseMac = { choosingMac = true }) { offline ->
-        BoxWithConstraints(Modifier.fillMaxSize().backdrop()) {
+    CompositionLocalProvider(LocalChromeMode provides mode) {
+        UpdateProgressLayer {
+        OfflineOverlayHost(onChooseMac = chooseMac) { offline ->
+        BoxWithConstraints(Modifier.fillMaxSize().backdrop(accent)) {
             val width = WidthClass.of(maxWidth.value)
-            val ctx = NavContext(mode, structure.sections(mode), kb, width)
-            CompositionLocalProvider(LocalNavContext provides ctx, LocalPhone provides phone, LocalScrollToTop provides scrollTop, LocalOffline provides offline) {
-                val onTab: (Place) -> Unit = { p ->
-                    val st = navigator.state
-                    when {
-                        st.tab.root != p.screen -> navigator.showTab(p.screen)
-                        st.canGoUp -> navigator.selectTab(p.screen)
-                        else -> scrollTop.intValue++
+            CompositionLocalProvider(LocalOffline provides offline) {
+                val onTab: (Place) -> Unit = remember(navigator, scrollTop) {
+                    { p ->
+                        val st = navigator.state
+                        when {
+                            st.tab.root != p.screen -> navigator.showTab(p.screen)
+                            st.canGoUp -> navigator.selectTab(p.screen)
+                            else -> scrollTop.getValue(st.mode).intValue++
+                        }
                     }
                 }
-                val badges = { m: Mode, p: Place ->
-                    if (p.id == PhoneNav.MORE) more.getValue(m).badge else PhoneNav.placeBadge(p, m, structure.sections(m), inbox, facts)
+                val badges = remember(more, structure, inbox, facts) {
+                    { m: Mode, p: Place -> if (p.id == PhoneNav.MORE) more.getValue(m).badge else PhoneNav.placeBadge(p, m, structure.sections(m), inbox, facts) }
                 }
-                val otherBadge = { m: Mode -> PhoneNav.modeBadge(m, structure.sections(m), inbox, facts) }
+                val otherBadge = remember(structure, inbox, facts) { { m: Mode -> PhoneNav.modeBadge(m, structure.sections(m), inbox, facts) } }
+                val pages = remember(phone, structure, kb, width) { PageContexts(phone, structure, kb, width, scrollTop) }
                 Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))) {
                     if (width == WidthClass.COMPACT) {
                         val keyboard = WindowInsets.isImeVisible
-                        MainColumn(navigator, conn, twoPane = false, otherBadge, Modifier.weight(1f).let {
+                        MainColumn(navigator, conn, twoPane = false, otherBadge, pages, Modifier.weight(1f).let {
                             if (keyboard) it.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom)) else it
                         })
-                        if (!keyboard) TabBar(mode, tabs.getValue(mode), navigator.state.tab.root, badges, onTab)
+                        if (!keyboard) {
+                            TabBarFrame { KeptPerMode(mode, settings.wallpaperColours) { m -> TabBar(m, tabs.getValue(m), navigator.state.of(m).tab.root, badges, onTab) } }
+                        }
                     } else {
                         Row(Modifier.weight(1f).fillMaxWidth().windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom))) {
-                            TabRail(mode, tabs.getValue(mode), navigator.state.tab.root, badges, onTab)
+                            KeptPerMode(mode, settings.wallpaperColours, Modifier.fillMaxHeight()) { m ->
+                                TabRail(m, tabs.getValue(m), navigator.state.of(m).tab.root, badges, onTab)
+                            }
                             VerticalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
-                            MainColumn(navigator, conn, twoPane = width == WidthClass.EXPANDED, otherBadge, Modifier.weight(1f).fillMaxHeight())
+                            MainColumn(navigator, conn, twoPane = width == WidthClass.EXPANDED, otherBadge, pages, Modifier.weight(1f).fillMaxHeight())
                         }
                     }
                 }
             }
         }
         }
+        }
         if (choosingMac) {
             val nav = remember(navigator) { Nav(navigator) }
-            MacChooserSheet(onDismiss = { choosingMac = false }, onPair = { nav.go(Screen.PairMac()) })
+            ChromeTheme { MacChooserSheet(onDismiss = { choosingMac = false }, onPair = { nav.go(Screen.PairMac()) }) }
         }
     }
 }
 
+/** What each mode's screens are given: the frame's context with that mode in it, so switching changes nothing they read. */
+private data class PageContexts(
+    val phone: PhoneContext,
+    val structure: AppStructure,
+    val kb: List<String>,
+    val width: WidthClass,
+    val scrollTop: Map<Mode, MutableIntState>,
+)
+
 @Composable
-private fun MainColumn(navigator: Navigator, conn: ConnectionState, twoPane: Boolean, otherBadge: (Mode) -> Int, modifier: Modifier) {
-    val nav = remember(navigator) { Nav(navigator) }
+private fun MainColumn(navigator: Navigator, conn: ConnectionState, twoPane: Boolean, otherBadge: (Mode) -> Int, pages: PageContexts, modifier: Modifier) {
     Column(modifier) {
-        EndLiveWhenLeft(navigator)
-        TopBar(navigator, otherBadge)
-        val app = LocalApp.current
-        val active by app.loads.active.collectAsState()
-        RefreshHairline(rememberSteady(active > 0, holdMs = 400) { _, next -> !next })
-        Column(Modifier.padding(horizontal = 16.dp).heightAtMost(0.45f).verticalScroll(rememberScrollState())) {
-            ConnectionNotices()
-            LimitBanner()
-            AppNotice(nav)
+        ChromeTheme {
+            Column {
+                val nav = remember(navigator) { Nav(navigator) }
+                val ctx = NavContext(navigator.state.mode, pages.structure.sections(navigator.state.mode), pages.kb, pages.width)
+                CompositionLocalProvider(LocalNavContext provides ctx, LocalPhone provides pages.phone) {
+                    EndLiveWhenLeft(navigator)
+                    TopBar(navigator, otherBadge)
+                    val app = LocalApp.current
+                    val active by app.loads.active.collectAsState()
+                    RefreshHairline(rememberSteady(active > 0, holdMs = 400) { _, next -> !next })
+                    Column(Modifier.padding(horizontal = 16.dp).heightAtMost(0.45f).verticalScroll(rememberScrollState())) {
+                        ConnectionNotices()
+                        LimitBanner()
+                        AppNotice(nav)
+                    }
+                }
+            }
         }
-        MindWheelNavDisplay(navigator, twoPane, Modifier.weight(1f).fillMaxWidth()) { n, s -> ScreenContent(n, s) }
+        ModePages(navigator, twoPane, pages, Modifier.weight(1f).fillMaxWidth())
+    }
+}
+
+/**
+ * Plan's and Build's screens, each kept composed once it has been shown (the other mode is made ready in the background
+ * a moment after start), in its own theme and context. The mode on screen is on top and takes taps and back; the other
+ * stays laid out but fully transparent, its loads wait until it shows again ([LocalPageActive]) and its endless
+ * animations rest. Switching fades the one in over the other, in the draw phase only.
+ */
+@Composable
+private fun ModePages(navigator: Navigator, twoPane: Boolean, pages: PageContexts, modifier: Modifier) {
+    val mode = navigator.state.mode
+    var shown by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(setOf(mode.id)) }
+    if (mode.id !in shown) shown = shown + mode.id
+    LaunchedEffect(Unit) {
+        kotlinx.coroutines.delay(PREPARE_OTHER_MODE_MS)
+        shown = Mode.entries.map { it.id }.toSet()
+    }
+    androidx.compose.foundation.layout.Box(modifier) {
+        Mode.entries.forEach { m ->
+            if (m.id in shown) androidx.compose.runtime.key(m) { ModePage(navigator, m, m == mode, twoPane, pages) }
+        }
+    }
+}
+
+/** How long after start the mode not on screen is composed, so the first switch is as quick as the rest. */
+private const val PREPARE_OTHER_MODE_MS = 2_500L
+
+/** How long after a page comes on screen its live things start: once the fade is done. */
+private const val ACTIVATE_AFTER_MS = 220L
+
+@Composable
+private fun ModePage(navigator: Navigator, m: Mode, active: Boolean, twoPane: Boolean, pages: PageContexts) {
+    val app = LocalApp.current
+    val settings by app.settings.collectAsState()
+    val reduce = rememberReducedMotion()
+    // Leaving turns the page's live things off at once; coming back turns them on after the fade, so the switch's own
+    // frames don't also restart every breathing dot and shimmer on the page.
+    val activeState = remember { mutableStateOf(active) }
+    androidx.compose.runtime.SideEffect { if (!active) activeState.value = false }
+    LaunchedEffect(active) {
+        if (active) {
+            if (!reduce) kotlinx.coroutines.delay(ACTIVATE_AFTER_MS)
+            activeState.value = true
+        }
+    }
+    val fade = remember { androidx.compose.animation.core.Animatable(if (active) 1f else 0f) }
+    LaunchedEffect(active) {
+        val to = if (active) 1f else 0f
+        if (reduce) fade.snapTo(to)
+        else fade.animateTo(to, tween(if (active) 180 else 120, easing = androidx.compose.animation.core.LinearOutSlowInEasing))
+    }
+    val parentBack = androidx.navigationevent.compose.LocalNavigationEventDispatcherOwner.current
+    val back = remember(parentBack) {
+        object : androidx.navigationevent.NavigationEventDispatcherOwner {
+            override val navigationEventDispatcher = parentBack?.let { androidx.navigationevent.NavigationEventDispatcher(it.navigationEventDispatcher) }
+                ?: androidx.navigationevent.NavigationEventDispatcher()
+        }
+    }
+    androidx.compose.runtime.DisposableEffect(back) { onDispose { back.navigationEventDispatcher.dispose() } }
+    androidx.compose.runtime.SideEffect { back.navigationEventDispatcher.isEnabled = active }
+    val phone = remember(pages.phone, m) { pages.phone.copy(mode = m) }
+    val ctx = NavContext(m, pages.structure.sections(m), pages.kb, pages.width)
+    // Both stay placed where they are: unplacing a screen throws away what was laid out and drawn, and placing it again
+    // costs a whole frame. The one on screen is on top and takes every touch; the other is fully transparent, which
+    // the renderer skips, and hidden from TalkBack.
+    androidx.compose.foundation.layout.Box(
+        Modifier.fillMaxSize()
+            .zIndex(if (active) 1f else 0f)
+            .graphicsLayer {
+                val a = fade.value
+                alpha = a
+                val s = 0.985f + 0.015f * a
+                scaleX = s
+                scaleY = s
+            }
+            .let { if (active) it.pointerInput(Unit) { awaitPointerEventScope { while (true) awaitPointerEvent() } } else it.semantics { hideFromAccessibility() } },
+    ) {
+        ModeTheme(m, settings.wallpaperColours) {
+            CompositionLocalProvider(
+                LocalNavContext provides ctx,
+                LocalPhone provides phone,
+                LocalScrollToTop provides pages.scrollTop.getValue(m),
+                LocalPageActive provides activeState,
+                androidx.navigationevent.compose.LocalNavigationEventDispatcherOwner provides back,
+            ) {
+                MindWheelNavDisplay(navigator, m, twoPane, Modifier.fillMaxSize()) { n, s -> ScreenContent(n, s) }
+            }
+        }
     }
 }
 
@@ -289,27 +424,38 @@ fun ModeSwitch(mode: Mode, otherNeedsYou: Int, modifier: Modifier = Modifier, on
     val haptics = LocalHapticFeedback.current
     val dark = androidx.compose.foundation.isSystemInDarkTheme()
     val reduce = rememberReducedMotion()
-    val at by androidx.compose.animation.core.animateFloatAsState(
+    val at = androidx.compose.animation.core.animateFloatAsState(
         if (mode == Mode.PLAN) 0f else 1f,
         if (reduce) androidx.compose.animation.core.snap() else androidx.compose.animation.core.spring(dampingRatio = 0.78f, stiffness = 420f),
         label = "modeSwitch",
     )
-    val plan = ModeAccent.scheme(MaterialTheme.colorScheme, Mode.PLAN, dark, false).primary
-    val build = ModeAccent.scheme(MaterialTheme.colorScheme, Mode.BUILD, dark, false).primary
-    val accent = androidx.compose.ui.graphics.lerp(plan, build, at)
+    val brand = if (dark) Brand.Dark else Brand.Light
+    val plan = ModeAccent.scheme(brand, Mode.PLAN, dark, false).primary
+    val build = ModeAccent.scheme(brand, Mode.BUILD, dark, false).primary
     val shape = androidx.compose.foundation.shape.CircleShape
-    // Both halves keep one fixed size, whatever is selected or waiting, so tapping never resizes the bar.
+    val fillAlpha = if (dark) 0.22f else 0.14f
+    // Both halves keep one fixed size, whatever is selected or waiting, so tapping never resizes the bar. The
+    // indicator's place and colour are read while laying out and drawing only: its glide recomposes nothing.
     androidx.compose.foundation.layout.Box(modifier.height(46.dp).glass(shape).padding(3.dp)) {
         androidx.compose.ui.layout.Layout(
             content = {
                 androidx.compose.foundation.layout.Box(
                     Modifier.drawBehind {
+                        val accent = androidx.compose.ui.graphics.lerp(plan, build, at.value)
+                        val r = androidx.compose.ui.geometry.CornerRadius(size.height / 2)
                         drawRoundRect(
                             androidx.compose.ui.graphics.Brush.radialGradient(listOf(accent.copy(alpha = 0.35f), Color.Transparent), radius = size.width * 0.8f),
-                            cornerRadius = androidx.compose.ui.geometry.CornerRadius(size.height / 2),
+                            cornerRadius = r,
                         )
-                    }.background(accent.copy(alpha = if (dark) 0.22f else 0.14f), shape)
-                        .border(1.dp, accent.copy(alpha = 0.55f), shape),
+                        drawRoundRect(accent.copy(alpha = fillAlpha), cornerRadius = r)
+                        val stroke = 1.dp.toPx()
+                        drawRoundRect(
+                            accent.copy(alpha = 0.55f), topLeft = androidx.compose.ui.geometry.Offset(stroke / 2, stroke / 2),
+                            size = androidx.compose.ui.geometry.Size(size.width - stroke, size.height - stroke),
+                            cornerRadius = androidx.compose.ui.geometry.CornerRadius(size.height / 2 - stroke / 2),
+                            style = androidx.compose.ui.graphics.drawscope.Stroke(stroke),
+                        )
+                    },
                 )
                 Mode.entries.forEach { m ->
                     val badge = if (m != mode) otherNeedsYou else 0
@@ -339,7 +485,7 @@ fun ModeSwitch(mode: Mode, otherNeedsYou: Int, modifier: Modifier = Modifier, on
             val segs = ms.drop(1).map { it.measure(androidx.compose.ui.unit.Constraints.fixed(w, c.maxHeight)) }
             val ind = ms[0].measure(androidx.compose.ui.unit.Constraints.fixed(w, c.maxHeight))
             layout(w * segs.size, c.maxHeight) {
-                ind.place((w * at).toInt(), 0)
+                ind.place((w * at.value).toInt(), 0)
                 segs.forEachIndexed { i, p -> p.place(i * w + (w - p.width) / 2, 0) }
             }
         }
@@ -437,34 +583,72 @@ private fun tabDescription(p: Place, badge: Int) = p.title + if (badge > 0) ", $
  * The mode's tabs at the bottom: a translucent bar with a hairline on top; the selected tab gets an accent pill with a
  * faint glow and its filled icon, the others outlined icons. The set cross-fades when the mode changes.
  */
+/**
+ * The tab bar's backdrop and hairline in the mode's chrome colours, under the bars. The bars stay outside the chrome
+ * theme: each has its own mode's colours, so a switch doesn't recolour (and recompose) them.
+ */
+@Composable
+private fun TabBarFrame(content: @Composable () -> Unit) {
+    Box(Modifier.fillMaxWidth()) {
+        ChromeTheme {
+            val dark = androidx.compose.foundation.isSystemInDarkTheme()
+            val bar = MaterialTheme.colorScheme.background.copy(alpha = if (dark) 0.82f else 0.86f)
+            val line = MaterialTheme.colorScheme.outlineVariant
+            Box(Modifier.matchParentSize().drawBehind {
+                drawRect(bar)
+                drawRect(line, size = androidx.compose.ui.geometry.Size(size.width, 0.5.dp.toPx()))
+            })
+        }
+        Box(Modifier.padding(top = 0.5.dp)) { content() }
+    }
+}
+
+/**
+ * Both modes' versions of a piece of chrome, kept composed in their own colours; switching mode only fades one in and
+ * the other out, so a switch builds nothing. The hidden one takes no touches and is left out for screen readers.
+ */
+@Composable
+private fun KeptPerMode(mode: Mode, wallpaper: Boolean, modifier: Modifier = Modifier, content: @Composable (Mode) -> Unit) {
+    val reduced = rememberReducedMotion()
+    Box(modifier) {
+        Mode.entries.forEach { m ->
+            key(m) {
+                val active = m == mode
+                val fade = androidx.compose.animation.core.animateFloatAsState(
+                    if (active) 1f else 0f, if (reduced) androidx.compose.animation.core.snap() else tween(if (active) 180 else 120), label = "chrome",
+                )
+                Box(
+                    Modifier.zIndex(if (active) 1f else 0f).graphicsLayer { alpha = fade.value }.let {
+                        if (active) it.pointerInput(Unit) { awaitPointerEventScope { while (true) awaitPointerEvent() } }
+                        else it.semantics { hideFromAccessibility() }
+                    },
+                ) { ModeTheme(m, wallpaper) { content(m) } }
+            }
+        }
+    }
+}
+
 @Composable
 private fun TabBar(mode: Mode, tabs: TabSet, root: Screen, badge: (Mode, Place) -> Int, onTab: (Place) -> Unit) {
     val dark = androidx.compose.foundation.isSystemInDarkTheme()
-    val bar = MaterialTheme.colorScheme.background.copy(alpha = if (dark) 0.82f else 0.86f)
-    Column(Modifier.fillMaxWidth().background(bar)) {
-        androidx.compose.material3.HorizontalDivider(thickness = 0.5.dp, color = MaterialTheme.colorScheme.outlineVariant)
-        AnimatedContent(mode to tabs, transitionSpec = { fadeIn(tween(200)) togetherWith fadeOut(tween(120)) },
-            contentKey = { it.first to it.second.ids }, label = "tabs") { (m, set) ->
-            NavigationBar(containerColor = Color.Transparent, tonalElevation = 0.dp) {
-                set.tabs.forEach { p ->
-                    val n = badge(m, p)
-                    val on = root == p.screen
-                    NavigationBarItem(
-                        selected = on,
-                        onClick = { onTab(p) },
-                        icon = { TabIcon(p, n, on) },
-                        label = { TabLabel(p.title) },
-                        colors = NavigationBarItemDefaults.colors(
-                            indicatorColor = MaterialTheme.colorScheme.primary.copy(alpha = if (dark) 0.20f else 0.13f),
-                            selectedIconColor = MaterialTheme.colorScheme.primary,
-                            selectedTextColor = MaterialTheme.colorScheme.onSurface,
-                            unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                            unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                        ),
-                        modifier = Modifier.semantics { contentDescription = tabDescription(p, n) },
-                    )
-                }
-            }
+    NavigationBar(containerColor = Color.Transparent, tonalElevation = 0.dp) {
+        tabs.tabs.forEach { p ->
+            val n = badge(mode, p)
+            val on = root == p.screen
+            NavigationBarItem(
+                selected = on,
+                onClick = { onTab(p) },
+                icon = { TabIcon(p, n, on) },
+                label = { TabLabel(p.title) },
+                colors = NavigationBarItemDefaults.colors(
+                    indicatorColor = MaterialTheme.colorScheme.primary.copy(alpha = if (dark) 0.20f else 0.13f),
+                    selectedIconColor = MaterialTheme.colorScheme.primary,
+                    selectedTextColor = MaterialTheme.colorScheme.onSurface,
+                    unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                    unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                ),
+                modifier = Modifier.semantics { contentDescription = tabDescription(p, n) },
+            )
         }
     }
 }
@@ -472,27 +656,24 @@ private fun TabBar(mode: Mode, tabs: TabSet, root: Screen, badge: (Mode, Place) 
 /** The mode's tabs as a rail at the side of a wide window. */
 @Composable
 private fun TabRail(mode: Mode, tabs: TabSet, root: Screen, badge: (Mode, Place) -> Int, onTab: (Place) -> Unit) {
-    AnimatedContent(mode to tabs, transitionSpec = { fadeIn(tween(200)) togetherWith fadeOut(tween(120)) },
-        contentKey = { it.first to it.second.ids }, label = "rail") { (m, set) ->
-        NavigationRail(
-            containerColor = Color.Transparent, windowInsets = WindowInsets(0),
-            header = { BrandMark(Modifier.padding(vertical = 12.dp).size(28.dp)) },
-        ) {
-            set.tabs.forEach { p ->
-                val n = badge(m, p)
-                NavigationRailItem(
-                    selected = root == p.screen,
-                    onClick = { onTab(p) },
-                    icon = { TabIcon(p, n, root == p.screen) },
-                    label = { TabLabel(p.title) },
-                    colors = NavigationRailItemDefaults.colors(
-                        indicatorColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.18f),
-                        selectedIconColor = MaterialTheme.colorScheme.primary,
-                        selectedTextColor = MaterialTheme.colorScheme.onSurface,
-                    ),
-                    modifier = Modifier.semantics { contentDescription = tabDescription(p, n) },
-                )
-            }
+    NavigationRail(
+        containerColor = Color.Transparent, windowInsets = WindowInsets(0),
+        header = { BrandMark(Modifier.padding(vertical = 12.dp).size(28.dp)) },
+    ) {
+        tabs.tabs.forEach { p ->
+            val n = badge(mode, p)
+            NavigationRailItem(
+                selected = root == p.screen,
+                onClick = { onTab(p) },
+                icon = { TabIcon(p, n, root == p.screen) },
+                label = { TabLabel(p.title) },
+                colors = NavigationRailItemDefaults.colors(
+                    indicatorColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.18f),
+                    selectedIconColor = MaterialTheme.colorScheme.primary,
+                    selectedTextColor = MaterialTheme.colorScheme.onSurface,
+                ),
+                modifier = Modifier.semantics { contentDescription = tabDescription(p, n) },
+            )
         }
     }
 }

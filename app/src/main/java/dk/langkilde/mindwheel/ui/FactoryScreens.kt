@@ -176,7 +176,9 @@ fun FactoryBoardScreen(nav: Nav, id: String) {
                 }
                 val open: (FactoryBoard.Card) -> Unit = { c -> nav.go(Screen.FactoryItem(board.id, c.workItem, c.title)) }
                 val actions = CardActions(board.id, nav, { reload(false) }, finish = finish, finishing = { it.workItem in finishing })
-                if (settings.factoryBoardList) BoardList(board, queue, actions, open) else BoardLanes(board, open, queue, actions)
+                BoardMotion {
+                    if (settings.factoryBoardList) BoardList(board, queue, actions, open) else BoardLanes(board, open, queue, actions)
+                }
             }
         }
     }
@@ -236,12 +238,15 @@ internal class CardActions(
     val finishing: (FactoryBoard.Card) -> Boolean = { false },
 )
 
-/** Move to Done, for a card that waits in In review or Needs you with nothing left to do; a spinner while it goes. */
+/**
+ * Move to Done, quietly among an item's own actions: merged work moves to Done by itself on the Mac, and a factory
+ * that asks first does so with a question, whose buttons show instead. A spinner while it goes.
+ */
 @Composable
 internal fun MoveToDoneButton(c: FactoryBoard.Card, finishing: Boolean, onFinish: () -> Unit, modifier: Modifier = Modifier) {
     if (!c.canFinish || (c.lane != FactoryBoard.REVIEW && c.lane != FactoryBoard.NEEDS_YOU)) return
     if (finishing) Loading(modifier, text = "Moving to Done…")
-    else OutlinedButton(onClick = onFinish, modifier = modifier) {
+    else TextButton(onClick = onFinish, modifier = modifier) {
         Icon(Icons.Default.DoneAll, contentDescription = null, modifier = Modifier.size(18.dp))
         Text("Move to Done", modifier = Modifier.padding(start = 6.dp))
     }
@@ -351,8 +356,8 @@ private fun LaneBody(lane: FactoryBoard.Lane, open: (FactoryBoard.Card) -> Unit,
         Text(lane.empty, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(vertical = 4.dp))
     }
-    lane.cards.forEach { c ->
-        key(c.workItem) { BoardCard(c, onClick = { open(c) }, queue = queue?.takeIf { c.inUpNext }, actions = actions) }
+    AnimatedItems(lane.cards, { it.workItem }) { c ->
+        BoardCard(c, onClick = { open(c) }, queue = queue?.takeIf { c.inUpNext }, actions = actions, modifier = Modifier.movingCard(c.workItem, this))
     }
     if (lane.more > 0) {
         Text("and ${lane.more} more", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -360,8 +365,36 @@ private fun LaneBody(lane: FactoryBoard.Lane, open: (FactoryBoard.Card) -> Unit,
     }
 }
 
+/**
+ * The board's cards move between lanes as one: a card that leaves one lane and arrives in another in the same update
+ * flies across ([movingCard]), while the lanes make and close room for it. New cards slide in, done ones fold away.
+ */
+@OptIn(androidx.compose.animation.ExperimentalSharedTransitionApi::class)
 @Composable
-private fun BoardCard(c: FactoryBoard.Card, onClick: () -> Unit, queue: QueueActions? = null, actions: CardActions? = null) {
+private fun BoardMotion(content: @Composable () -> Unit) {
+    if (rememberReducedMotion()) return content()
+    androidx.compose.animation.SharedTransitionLayout {
+        androidx.compose.runtime.CompositionLocalProvider(LocalBoardMotion provides this) { Column(Modifier.fillMaxWidth()) { content() } }
+    }
+}
+
+@OptIn(androidx.compose.animation.ExperimentalSharedTransitionApi::class)
+private val LocalBoardMotion = androidx.compose.runtime.staticCompositionLocalOf<androidx.compose.animation.SharedTransitionScope?> { null }
+
+@OptIn(androidx.compose.animation.ExperimentalSharedTransitionApi::class)
+@Composable
+private fun Modifier.movingCard(workItem: Int, scope: androidx.compose.animation.AnimatedVisibilityScope): Modifier {
+    val shared = LocalBoardMotion.current ?: return this
+    return with(shared) {
+        this@movingCard.sharedElement(
+            rememberSharedContentState("card-$workItem"), scope,
+            boundsTransform = { _, _ -> calmSpring(androidx.compose.ui.geometry.Rect(0.5f, 0.5f, 0.5f, 0.5f)) },
+        )
+    }
+}
+
+@Composable
+private fun BoardCard(c: FactoryBoard.Card, onClick: () -> Unit, queue: QueueActions? = null, actions: CardActions? = null, modifier: Modifier = Modifier) {
     val w = c.waits
     val needs = w != null
     val reviews = rememberFactoryReview()
@@ -369,7 +402,7 @@ private fun BoardCard(c: FactoryBoard.Card, onClick: () -> Unit, queue: QueueAct
         shape = RoundedCornerShape(12.dp),
         color = MaterialTheme.colorScheme.surface,
         border = BorderStroke(if (needs) 2.dp else 1.dp, if (needs) extras.needsYou.dot else MaterialTheme.colorScheme.outlineVariant),
-        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp).clickable(onClick = onClick)
+        modifier = modifier.fillMaxWidth().padding(vertical = 4.dp).clickable(onClick = onClick)
             .semantics { contentDescription = "#${c.workItem} ${c.title}" + if (needs) ", needs you" else "" },
     ) {
         Column(Modifier.padding(10.dp)) {
@@ -378,18 +411,14 @@ private fun BoardCard(c: FactoryBoard.Card, onClick: () -> Unit, queue: QueueAct
                     tint = if (c.bug) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary, modifier = Modifier.size(16.dp))
                 Text("#${c.workItem}", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(start = 4.dp).weight(1f))
-                if (c.busy) {
-                    Box(Modifier.size(8.dp).background(extras.running.dot, CircleShape))
-                    Text("Working", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(start = 4.dp))
-                }
+                CardState(c)
             }
             Text(c.title, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium, maxLines = 4,
                 modifier = Modifier.padding(top = 4.dp))
             if (actions != null) w?.previews?.let { p ->
                 ReviewOptionsButton(p, Modifier.padding(top = 6.dp)) { actions.nav.go(previewScreen(p)) }
             }
-            val line = w?.line ?: c.now
+            val line = w?.line ?: c.now ?: "Its session isn't running right now.".takeIf { FactoryBoard.CardState.of(c) == FactoryBoard.CardState.WAITING }
             if (!line.isNullOrBlank()) {
                 Text(line, style = MaterialTheme.typography.bodySmall, maxLines = 3,
                     color = if (needs) extras.needsYou.content else MaterialTheme.colorScheme.onSurfaceVariant,
@@ -398,7 +427,6 @@ private fun BoardCard(c: FactoryBoard.Card, onClick: () -> Unit, queue: QueueAct
             if (actions != null && w != null && w.isReview && reviews) {
                 ReviewActions(actions.factory, c, w, actions.nav, actions.reload, Modifier.padding(top = 6.dp))
             }
-            actions?.finish?.let { f -> MoveToDoneButton(c, actions.finishing(c), { f(c) }, Modifier.padding(top = 6.dp)) }
             val queued = queue?.queued?.invoke(c) ?: c.queued
             ChipFlow(Modifier.padding(top = 6.dp)) {
                 if (queued) StatusChip("Queued", Status.RUNNING)
@@ -416,7 +444,22 @@ private fun BoardCard(c: FactoryBoard.Card, onClick: () -> Unit, queue: QueueAct
     }
 }
 
-/** Where an item's or a session's code is: in main green, a pull request blue, only on a branch amber, else grey. */
+/**
+ * What a task does now, beside its number: a green dot that breathes while its session runs ("Working"), else in the
+ * Working lane a still dot and "Waiting" (the card's line says what for). Nothing for cards that aren't tasks.
+ */
+@Composable
+private fun CardState(c: FactoryBoard.Card) {
+    val state = FactoryBoard.CardState.of(c) ?: return
+    when (state) {
+        FactoryBoard.CardState.WORKING -> PulsingDot(extras.running.dot, size = 7.dp)
+        FactoryBoard.CardState.WAITING -> GlowDot(extras.idle.dot, size = 7.dp)
+    }
+    Text(state.title, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.padding(start = 2.dp))
+}
+
+/** Where an item's or a session's code is: in main green, a pull request blue, only on a branch slate, else grey. */
 @Composable
 fun LandingChip(l: FactoryBoard.Landing, modifier: Modifier = Modifier) {
     val cs = MaterialTheme.colorScheme
@@ -562,8 +605,6 @@ fun FactoryItemScreen(nav: Nav, factory: String, workItem: Int) {
         }
         lane?.let { Text(it.caption, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp)) }
         if (busy) LinearProgressIndicator(Modifier.fillMaxWidth().padding(vertical = 6.dp))
-        MoveToDoneButton(card, card.workItem in finishing, { finish(card) }, Modifier.padding(top = 8.dp))
-
         card.waits?.let { w -> WaitsCard(w, card, busy, lock.takeIf { w.kind != "question" }, onAnswer = { answer ->
             if (w.kind == "question" && w.question != null) run("factory.answer", jsonOf("question" to w.question, "answer" to answer))
             else card.session?.let { send(it, answer) }
@@ -603,6 +644,7 @@ fun FactoryItemScreen(nav: Nav, factory: String, workItem: Int) {
         }
 
         ChipFlow(Modifier.padding(top = 8.dp)) {
+            if (card.canFinish && card.waits == null) MoveToDoneButton(card, card.workItem in finishing, { finish(card) })
             if (card.isTask) {
                 TextButton(onClick = { run("factory.item.requeue", jsonOf("factory" to factory, "work_items" to listOf(workItem.toString()))) }, enabled = !busy) {
                     Text("Back to Up next")
@@ -707,10 +749,15 @@ private fun WaitsCard(
             onOpenSession?.let { TextButton(onClick = it, modifier = Modifier.padding(top = 4.dp)) { Text("Open the session") } }
             return@NeedsYouCard
         }
-        if (w.options.isNotEmpty()) {
+        val options = dk.langkilde.mindwheel.remote.Answers.options(w.text, w.options)
+        if (options.isNotEmpty()) {
             Column(Modifier.padding(top = 8.dp)) {
-                w.options.forEach { o ->
-                    OutlinedButton(onClick = { onAnswer(o) }, enabled = !busy && lock == null, modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp)) { Text(o) }
+                val parsed = options.map(dk.langkilde.mindwheel.remote.ReplyParts::option)
+                val lead = parsed.indexOfFirst { it.recommended }.takeIf { it >= 0 } ?: 0
+                parsed.forEachIndexed { i, o ->
+                    val m = Modifier.fillMaxWidth().padding(vertical = 2.dp)
+                    if (i == lead) Button(onClick = { onAnswer(options[i]) }, enabled = !busy && lock == null, modifier = m) { Text(o.label) }
+                    else OutlinedButton(onClick = { onAnswer(options[i]) }, enabled = !busy && lock == null, modifier = m) { Text(o.label) }
                 }
             }
         }

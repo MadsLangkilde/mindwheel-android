@@ -395,7 +395,7 @@ fun GuestFactoryScreen(nav: Nav, mindwheel: String, factoryId: String) {
                     q.workItem?.let { Text("#$it", style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(top = 8.dp)) }
                     Text(q.text, modifier = Modifier.padding(vertical = 6.dp))
                     if (f.may(FactoryPermission.ANSWER)) ChipFlow(Modifier.padding(bottom = 8.dp)) {
-                        q.options.forEach { o ->
+                        dk.langkilde.mindwheel.remote.Answers.options(q.text, q.options).forEach { o ->
                             OutlinedButton(onClick = { run("factory.answer", jsonOf("question" to q.id, "answer" to o)) }) { Text(o.removeSuffix(" (Recommended)")) }
                         }
                         TextButton(onClick = { run("factory.question.skip", jsonOf("question" to q.id)) }) { Text("Let it decide") }

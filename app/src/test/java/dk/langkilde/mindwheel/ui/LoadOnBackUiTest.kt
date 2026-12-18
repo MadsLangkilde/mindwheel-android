@@ -62,7 +62,7 @@ class LoadOnBackUiTest {
         rule.setContent {
             ProvideApp(app) {
                 MindWheelTheme {
-                    MindWheelNavDisplay(navigator, false) { _, screen ->
+                    MindWheelNavDisplay(navigator, navigator.state.mode, false) { _, screen ->
                         if (screen is Screen.Home) TwoLoads() else Text("screen " + screen.title())
                     }
                 }

@@ -15,6 +15,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.ReadOnlyComposable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Brush
@@ -27,9 +28,10 @@ import androidx.compose.ui.unit.sp
 
 /**
  * MindWheel's palette: calm and precise, with a little light. Dark first: deep ink with graphite glass; light: a soft
- * off-white. Plan's accent is the brand teal (brightened on dark so it reads), Build's a warm amber ([ModeAccent]).
- * Coral is the spark for the one most urgent thing on a screen; sea green marks what runs, green what's done, amber
- * what is held up but not by you (a usage limit, code not in main yet).
+ * off-white. Plan's accent is the brand teal (brightened on dark so it reads), Build's a violet ([ModeAccent]).
+ * What needs you takes the mode's accent; sea green marks what runs, green what's done, a quiet slate what is held up
+ * but not by you (a usage limit, code not in main yet). Coral is only the small count badge, the brand's one spark.
+ * No amber or orange anywhere.
  */
 object Brand {
     val Teal = Color(0xFF0B4F5C)
@@ -101,7 +103,7 @@ data class MindWheelExtras(
     val done: StatusColors,
     val failed: StatusColors,
     val idle: StatusColors,
-    /** Amber: held up, but not by you. A usage limit, or code that isn't in main yet. */
+    /** A quiet slate: held up, but not by you. A usage limit, or code that isn't in main yet. */
     val waiting: StatusColors,
     /** The Ask MindWheel card, a teal gradient; white text on it reads at 7:1 or better from end to end. */
     val brand: Brush,
@@ -113,23 +115,23 @@ internal val AskCardLight = listOf(Color(0xFF083F4A), Color(0xFF0F5E6D))
 internal val AskCardDark = listOf(Color(0xFF062F37), Brand.Teal)
 
 internal val LightExtras = MindWheelExtras(
-    needsYou = StatusColors(Color(0xFFFDE4DC), Color(0xFF5C1A08), Brand.Coral),
+    needsYou = StatusColors(Color(0xFFD3EEF1), Color(0xFF032A31), Brand.Teal),
     running = StatusColors(Color(0xFFC6ECDD), Color(0xFF0A3A2E), Color(0xFF2F8A70)),
     done = StatusColors(Color(0xFFD3EDBE), Color(0xFF163A05), Color(0xFF4C8A2B)),
     failed = StatusColors(Color(0xFFFFDAD6), Color(0xFF410002), Color(0xFFBA1A1A)),
     idle = StatusColors(Color(0xFFE6EAED), Color(0xFF39444C), Color(0xFF8A959D)),
-    waiting = StatusColors(Color(0xFFFFE8C2), Color(0xFF4A2800), Color(0xFFA86200)),
+    waiting = StatusColors(Color(0xFFE3E8EE), Color(0xFF2E3A44), Color(0xFF5B6B78)),
     brand = Brush.linearGradient(AskCardLight),
     onBrand = Color.White,
 )
 
 internal val DarkExtras = MindWheelExtras(
-    needsYou = StatusColors(Color(0xFF4A1F14), Color(0xFFFFDAD0), Brand.CoralTint),
+    needsYou = StatusColors(Color(0xFF0E3A42), Color(0xFFBDEFF5), Brand.TealTint),
     running = StatusColors(Color(0xFF123A31), Color(0xFFC6ECDD), Color(0xFF5FE0B8)),
     done = StatusColors(Color(0xFF1F3A14), Color(0xFFD3EDBE), Color(0xFF9BD57A)),
     failed = StatusColors(Color(0xFF5C1712), Color(0xFFFFDAD6), Color(0xFFFFB4AB)),
     idle = StatusColors(Color(0xFF1E262D), Color(0xFFD9E0E5), Color(0xFF7D8A93)),
-    waiting = StatusColors(Color(0xFF45300A), Color(0xFFFFDDB0), Color(0xFFFFB74D)),
+    waiting = StatusColors(Color(0xFF232E38), Color(0xFFDCE4EA), Color(0xFFA3B3C0)),
     brand = Brush.linearGradient(AskCardDark),
     onBrand = Color.White,
 )
@@ -186,12 +188,13 @@ fun MindWheelTheme(wallpaperColours: Boolean = false, content: @Composable () ->
 }
 
 /**
- * Each mode's accent: Plan keeps the brand teal, Build takes a warm amber that sits beside it. It colours the mode
- * switch, the selected tab, primary buttons and the tab bar's indicator; the rest of the palette stays the same.
+ * Each mode's accent: Plan keeps the brand teal, Build takes a violet that sits beside it on the graphite. It colours
+ * the mode switch, the selected tab, primary buttons, the tab bar's indicator and what needs you; the rest of the
+ * palette stays the same.
  */
 object ModeAccent {
-    val BuildLight = AccentRoles(Color(0xFFB45309), Color.White, Color(0xFFFDE8CC), Color(0xFF3A1C00))
-    val BuildDark = AccentRoles(Color(0xFFF59E0B), Color(0xFF2A1700), Color(0xFF3D2A08), Color(0xFFFFE2B8))
+    val BuildLight = AccentRoles(Color(0xFF6D28D9), Color.White, Color(0xFFEDE5FF), Color(0xFF2A0A63))
+    val BuildDark = AccentRoles(Color(0xFFA78BFA), Color(0xFF1E0F45), Color(0xFF2C2350), Color(0xFFE9E1FF))
 
     /** [base] with [mode]'s accent; with the wallpaper's colours, Build takes the scheme's tertiary roles instead. */
     fun scheme(base: ColorScheme, mode: Mode, dark: Boolean, wallpaper: Boolean): ColorScheme {
@@ -208,18 +211,32 @@ object ModeAccent {
 @Immutable
 data class AccentRoles(val primary: Color, val onPrimary: Color, val container: Color, val onContainer: Color)
 
-/** The app inside, in [mode]'s accent; switching mode moves the accent colours over in about 200 ms. */
+/**
+ * The app inside, in [mode]'s accent. The scheme is kept for as long as the mode, the base and the look stay the same:
+ * a new one would redraw everything under it. Each mode's screens have a theme of their own that never changes, so
+ * switching mode recolours only the bars around them.
+ */
 @Composable
 fun ModeTheme(mode: Mode, wallpaper: Boolean, content: @Composable () -> Unit) {
     val base = MaterialTheme.colorScheme
-    val target = ModeAccent.scheme(base, mode, isSystemInDarkTheme(), wallpaper)
-    val spec = androidx.compose.animation.core.tween<Color>(200)
-    val primary by androidx.compose.animation.animateColorAsState(target.primary, spec, label = "primary")
-    val onPrimary by androidx.compose.animation.animateColorAsState(target.onPrimary, spec, label = "onPrimary")
-    val container by androidx.compose.animation.animateColorAsState(target.primaryContainer, spec, label = "container")
-    val onContainer by androidx.compose.animation.animateColorAsState(target.onPrimaryContainer, spec, label = "onContainer")
-    MaterialTheme(
-        colorScheme = target.copy(primary = primary, onPrimary = onPrimary, primaryContainer = container, onPrimaryContainer = onContainer),
-        typography = MaterialTheme.typography, shapes = MaterialTheme.shapes, content = content,
-    )
+    val dark = isSystemInDarkTheme()
+    val scheme = androidx.compose.runtime.remember(base, mode, dark, wallpaper) { ModeAccent.scheme(base, mode, dark, wallpaper) }
+    val extras = LocalExtras.current
+    val withAccent = androidx.compose.runtime.remember(extras, scheme) {
+        extras.copy(needsYou = StatusColors(scheme.primaryContainer, scheme.onPrimaryContainer, scheme.primary))
+    }
+    CompositionLocalProvider(LocalExtras provides withAccent) {
+        MaterialTheme(colorScheme = scheme, typography = MaterialTheme.typography, shapes = MaterialTheme.shapes, content = content)
+    }
+}
+
+/** The mode the bars around the screens are in: the top bar, the tabs and what covers the app. */
+val LocalChromeMode = androidx.compose.runtime.compositionLocalOf { Mode.PLAN }
+
+/** [content] in the accent of the mode the user is in now ([LocalChromeMode]). */
+@Composable
+fun ChromeTheme(content: @Composable () -> Unit) {
+    val app = LocalApp.current
+    val settings by app.settings.collectAsState()
+    ModeTheme(LocalChromeMode.current, settings.wallpaperColours, content)
 }
