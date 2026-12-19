@@ -8,14 +8,9 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Archive
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
-import androidx.compose.material.icons.filled.Unarchive
-import androidx.compose.material.icons.filled.VisibilityOff
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -329,7 +324,7 @@ private fun SessionRowView(s: SessionInfo, indent: Int, nav: Nav, onOpen: () -> 
                 modifier = Modifier.fillMaxSize()) {
                 Row(Modifier.fillMaxSize().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = if (swipe.dismissDirection == SwipeToDismissBoxValue.StartToEnd) Arrangement.Start else Arrangement.End) {
-                    Icon(if (s.archived) Icons.Default.Unarchive else Icons.Default.Archive, contentDescription = null)
+                    Icon(if (s.archived) MwIcons.Archive else MwIcons.Archive, contentDescription = null)
                     Text(action, style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(start = 8.dp))
                 }
             }
@@ -388,7 +383,7 @@ private fun SessionRowView(s: SessionInfo, indent: Int, nav: Nav, onOpen: () -> 
                     }
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
                 }
-                DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                GlassDropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                     DropdownMenuItem(text = { Text("Open") }, onClick = { menu = false; onOpen() })
                     DropdownMenuItem(text = { Text(action) }, onClick = { menu = false; onToggle(s) })
                     originScreen(s.origin)?.let { o ->
@@ -416,7 +411,7 @@ private fun SessionChips(s: SessionInfo, modifier: Modifier = Modifier) {
 /** Marks an incognito session, of which nothing is kept. */
 @Composable
 fun IncognitoMark(modifier: Modifier = Modifier) {
-    Icon(Icons.Default.VisibilityOff, contentDescription = "Incognito", tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = modifier)
+    Icon(MwIcons.EyeOff, contentDescription = "Incognito", tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = modifier)
 }
 
 @Composable

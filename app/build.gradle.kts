@@ -67,6 +67,8 @@ dependencies {
     implementation(libs.androidx.webkit)
     implementation(libs.navigation3.runtime)
     implementation(libs.navigation3.ui)
+    implementation(libs.haze)
+    implementation(libs.haze.blur)
 
     testImplementation(libs.junit)
     testImplementation(libs.kotlinx.coroutines.test)

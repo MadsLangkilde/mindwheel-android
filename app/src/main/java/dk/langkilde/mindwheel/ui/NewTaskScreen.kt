@@ -110,7 +110,7 @@ fun NewTaskScreen(nav: Nav, factory: String? = null, factoryName: String? = null
         }
     }
 
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = 24.dp)) {
+    Column(Modifier.fillMaxSize().scrollUnderBars().padding(bottom = 24.dp)) {
         Text(
             "Each line is a task. They go straight into the project's tracker, assigned to you, without starting a session.",
             style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,

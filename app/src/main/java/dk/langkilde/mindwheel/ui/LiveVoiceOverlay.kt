@@ -30,10 +30,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.Send
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -110,7 +106,7 @@ fun LiveVoiceOverlay(state: LiveOverlay, level: Float, actions: LiveOverlayActio
                     }
                 }
                 IconButton(onClick = actions.end, modifier = Modifier.semantics { contentDescription = "End voice" }) {
-                    Icon(Icons.Default.Close, contentDescription = null)
+                    Icon(MwIcons.Close, contentDescription = null)
                 }
             }
             state.notice?.let { NoticeBar(it, Modifier.padding(top = 8.dp, end = 8.dp), error = true, onDismiss = actions.dismissNotice) }
@@ -126,14 +122,14 @@ fun LiveVoiceOverlay(state: LiveOverlay, level: Float, actions: LiveOverlayActio
             ChipFlow(Modifier.padding(top = 10.dp)) {
                 if (state.canSend) {
                     Button(onClick = actions.sendNow) {
-                        Icon(Icons.AutoMirrored.Filled.Send, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Icon(MwIcons.Send, contentDescription = null, modifier = Modifier.size(18.dp))
                         Text("Send now", modifier = Modifier.padding(start = 8.dp))
                     }
                 }
                 if (state.canDiscard) OutlinedButton(onClick = actions.discard) { Text("Cancel") }
                 when (state.state) {
                     LiveOverlay.State.SPEAKING -> OutlinedButton(onClick = actions.stopSpeaking) {
-                        Icon(Icons.Default.Stop, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Icon(MwIcons.Stop, contentDescription = null, modifier = Modifier.size(18.dp))
                         Text("Stop speaking", modifier = Modifier.padding(start = 6.dp))
                     }
                     LiveOverlay.State.PAUSED -> OutlinedButton(onClick = actions.resume) { Text("Resume") }

@@ -50,21 +50,12 @@ import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.OpenInNew
-import androidx.compose.material.icons.filled.ChevronLeft
-import androidx.compose.material.icons.filled.ChevronRight
-import androidx.compose.material.icons.filled.Computer
-import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.Image
-import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.Movie
-import androidx.compose.material.icons.filled.MoreVert
-import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Slideshow
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.FilledTonalButton
@@ -220,7 +211,7 @@ private fun OpenWhereDialog(url: String, browserName: String, onDismiss: () -> U
 fun linkKindIcon(kind: LinkKind): ImageVector = when (kind) {
     LinkKind.IMAGE -> Icons.Default.Image
     LinkKind.VIDEO -> Icons.Default.Movie
-    LinkKind.PAGE -> Icons.Default.Language
+    LinkKind.PAGE -> MwIcons.Research
 }
 
 /**
@@ -257,7 +248,7 @@ fun LinkPreviewsCard(links: List<ReplyLink>, files: List<MacFile>, onOpen: (Int)
             }
             files.forEach { f ->
                 Row(Modifier.fillMaxWidth().heightIn(min = 32.dp).padding(horizontal = 4.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Default.Computer, contentDescription = null, tint = cs.onSurfaceVariant, modifier = Modifier.size(16.dp))
+                    Icon(MwIcons.Desktop, contentDescription = null, tint = cs.onSurfaceVariant, modifier = Modifier.size(16.dp))
                     Text(
                         (f.title?.takeIf { it != f.name }?.let { "$it · " } ?: "") + "On the Mac: ${f.name}",
                         style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant, modifier = Modifier.weight(1f).padding(start = 8.dp),
@@ -399,18 +390,18 @@ private fun SlideBar(link: ReplyLink, page: Int, count: Int, onPrevious: () -> U
                     }
                 }
             }
-            IconButton(onClick = onOpen) { Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = "Open in $browserName", tint = cs.primary) }
+            IconButton(onClick = onOpen) { Icon(MwIcons.OpenExternal, contentDescription = "Open in $browserName", tint = cs.primary) }
             Box {
-                IconButton(onClick = { menu = true }) { Icon(Icons.Default.MoreVert, contentDescription = "More") }
-                DropdownMenu(menu, onDismissRequest = { menu = false }) {
+                IconButton(onClick = { menu = true }) { Icon(MwIcons.Ellipsis, contentDescription = "More") }
+                GlassDropdownMenu(menu, onDismissRequest = { menu = false }) {
                     DropdownMenuItem(
                         text = { Text("Open in $browserName") },
-                        leadingIcon = { Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = null) },
+                        leadingIcon = { Icon(MwIcons.OpenExternal, contentDescription = null) },
                         onClick = { menu = false; onOpen() },
                     )
                     DropdownMenuItem(
                         text = { Text("Copy link") },
-                        leadingIcon = { Icon(Icons.Default.ContentCopy, contentDescription = null) },
+                        leadingIcon = { Icon(MwIcons.Copy, contentDescription = null) },
                         onClick = {
                             menu = false
                             context.getSystemService(ClipboardManager::class.java)?.setPrimaryClip(ClipData.newPlainText(link.title, link.url))
@@ -421,9 +412,9 @@ private fun SlideBar(link: ReplyLink, page: Int, count: Int, onPrevious: () -> U
         }
         if (count > 1) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = onPrevious, enabled = page > 0) { Icon(Icons.Default.ChevronLeft, contentDescription = "Previous") }
+                IconButton(onClick = onPrevious, enabled = page > 0) { Icon(MwIcons.ChevronLeft, contentDescription = "Previous") }
                 Text("${page + 1}/$count", style = MaterialTheme.typography.labelLarge, color = cs.onSurfaceVariant, modifier = Modifier.padding(horizontal = 8.dp))
-                IconButton(onClick = onNext, enabled = page < count - 1) { Icon(Icons.Default.ChevronRight, contentDescription = "Next") }
+                IconButton(onClick = onNext, enabled = page < count - 1) { Icon(MwIcons.ChevronRight, contentDescription = "Next") }
             }
         }
     }
@@ -719,7 +710,7 @@ private fun SlideProblem(title: String, why: String, onOpen: () -> Unit, onRetry
     val cs = MaterialTheme.colorScheme
     Column(Modifier.fillMaxWidth().padding(vertical = 16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Icon(Icons.Default.ErrorOutline, contentDescription = null, tint = cs.error, modifier = Modifier.size(20.dp))
+            Icon(MwIcons.Failed, contentDescription = null, tint = cs.error, modifier = Modifier.size(20.dp))
             Text(title, style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(start = 8.dp))
         }
         Text(why, style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
@@ -796,14 +787,14 @@ fun CaptureScreen(nav: Nav, session: String, url: String) {
     Column(Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxWidth().padding(bottom = 6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Default.Language, contentDescription = null, tint = cs.primary, modifier = Modifier.size(20.dp))
+                Icon(MwIcons.Research, contentDescription = null, tint = cs.primary, modifier = Modifier.size(20.dp))
                 Column(Modifier.weight(1f).padding(start = 8.dp)) {
                     Text(title.ifBlank { siteOf(at) ?: at }, style = MaterialTheme.typography.titleSmall)
                     Text(at, style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant, maxLines = 1,
                         overflow = androidx.compose.ui.text.style.TextOverflow.MiddleEllipsis)
                 }
                 IconButton(onClick = { openOutside(at) }) {
-                    Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = "Open in $browserName", tint = cs.primary)
+                    Icon(MwIcons.OpenExternal, contentDescription = "Open in $browserName", tint = cs.primary)
                 }
             }
             Text("Sign in if the page asks. Share it once it shows what you want MindWheel to read.",

@@ -8,7 +8,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.AssistChipDefaults
@@ -71,7 +70,7 @@ fun NeedsYouCard(
                 if (dismiss != null) {
                     if (dismissing) CircularProgressIndicator(Modifier.padding(12.dp).size(20.dp), strokeWidth = 2.dp)
                     else IconButton(onClick = onDismiss, modifier = Modifier.semantics { contentDescription = dismiss.label }) {
-                        Icon(Icons.Default.Close, contentDescription = null)
+                        Icon(MwIcons.Close, contentDescription = null)
                     }
                 } else Text("", Modifier.padding(vertical = 12.dp))
             }

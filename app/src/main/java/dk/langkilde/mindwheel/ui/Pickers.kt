@@ -10,16 +10,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.ExpandMore
-import androidx.compose.material.icons.filled.Folder
-import androidx.compose.material.icons.filled.LaptopMac
-import androidx.compose.material.icons.filled.Layers
-import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.Checkbox
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -70,7 +61,7 @@ private fun PickerRow(icon: ImageVector, heading: String, value: String, detail:
             Row(Modifier.padding(start = 12.dp, end = 8.dp, top = 6.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                 Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(18.dp))
                 Text(value, style = MaterialTheme.typography.labelLarge, maxLines = 2, modifier = Modifier.padding(start = 6.dp).widthIn(max = 200.dp))
-                Icon(Icons.Default.ExpandMore, contentDescription = null, modifier = Modifier.size(18.dp))
+                Icon(MwIcons.ChevronDown, contentDescription = null, modifier = Modifier.size(18.dp))
             }
         }
         return
@@ -86,7 +77,7 @@ private fun PickerRow(icon: ImageVector, heading: String, value: String, detail:
                 Text(value, style = MaterialTheme.typography.labelLarge)
                 detail?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
             }
-            Icon(Icons.Default.ExpandMore, contentDescription = null, modifier = Modifier.size(20.dp))
+            Icon(MwIcons.ChevronDown, contentDescription = null, modifier = Modifier.size(20.dp))
         }
     }
 }
@@ -101,7 +92,7 @@ private fun MenuHeading(text: String) {
 
 @Composable
 private fun Selected(on: Boolean) {
-    if (on) Icon(Icons.Default.Check, contentDescription = "Current") else Spacer(Modifier.size(24.dp))
+    if (on) Icon(MwIcons.Check, contentDescription = "Current") else Spacer(Modifier.size(24.dp))
 }
 
 /**
@@ -122,8 +113,8 @@ fun ScopePicker(compact: Boolean = false, go: (Screen) -> Unit) {
     val chosen = scopes.firstOrNull { it.id == current }
     val label = chosen?.let(Scopes::label) ?: current ?: "Pick a project"
     Box {
-        PickerRow(Icons.Default.Folder, "Project", label, null, "Project: $label. Change project", compact) { open = true }
-        DropdownMenu(expanded = open, onDismissRequest = { open = false }, modifier = Modifier.widthIn(max = 320.dp)) {
+        PickerRow(MwIcons.Projects, "Project", label, null, "Project: $label. Change project", compact) { open = true }
+        GlassDropdownMenu(expanded = open, onDismissRequest = { open = false }, modifier = Modifier.widthIn(max = 320.dp)) {
             if (scopes.isEmpty()) {
                 Text(
                     "The projects show once the Mac is connected.", style = MaterialTheme.typography.bodyMedium,
@@ -167,7 +158,7 @@ fun ScopePicker(compact: Boolean = false, go: (Screen) -> Unit) {
             if (current != null && hello != null && current != hello?.scope) {
                 DropdownMenuItem(
                     text = { Text("Make ${chosen?.title ?: "it"} current on the Mac") },
-                    leadingIcon = { Icon(Icons.Default.LaptopMac, contentDescription = null) },
+                    leadingIcon = { Icon(MwIcons.Mac, contentDescription = null) },
                     onClick = {
                         open = false
                         ui.launch {
@@ -178,7 +169,7 @@ fun ScopePicker(compact: Boolean = false, go: (Screen) -> Unit) {
                 )
             }
             DropdownMenuItem(
-                text = { Text("Manage projects…") }, leadingIcon = { Icon(Icons.Default.Settings, contentDescription = null) },
+                text = { Text("Manage projects…") }, leadingIcon = { Icon(MwIcons.Settings, contentDescription = null) },
                 onClick = { open = false; go(Screen.Projects) },
             )
             instance?.let { i ->
@@ -189,7 +180,7 @@ fun ScopePicker(compact: Boolean = false, go: (Screen) -> Unit) {
                             Text("Open: ${i.name}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                     },
-                    leadingIcon = { Icon(Icons.Default.Layers, contentDescription = null) },
+                    leadingIcon = { Icon(MwIcons.Instances, contentDescription = null) },
                     onClick = { open = false; go(Screen.Instances) },
                 )
             }

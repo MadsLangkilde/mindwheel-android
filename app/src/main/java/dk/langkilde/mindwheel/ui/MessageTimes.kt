@@ -1,8 +1,5 @@
 package dk.langkilde.mindwheel.ui
 
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.DesktopWindows
-import androidx.compose.material.icons.filled.Terminal
 import androidx.compose.ui.graphics.vector.ImageVector
 import dk.langkilde.mindwheel.remote.ChatItem
 
@@ -16,6 +13,6 @@ object MessageTimes {
 
     fun outsideIcon(name: String): ImageVector {
         val n = name.lowercase()
-        return if ("terminal" in n || "iterm" in n || "warp" in n || "command line" in n) Icons.Default.Terminal else Icons.Default.DesktopWindows
+        return if ("terminal" in n || "iterm" in n || "warp" in n || "command line" in n) MwIcons.OutsideSessions else MwIcons.Desktop
     }
 }

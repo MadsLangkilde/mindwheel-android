@@ -21,25 +21,6 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.Chat
-import androidx.compose.material.icons.filled.VisibilityOff
-import androidx.compose.material.icons.filled.AutoAwesome
-import androidx.compose.material.icons.filled.Bolt
-import androidx.compose.material.icons.filled.Checklist
-import androidx.compose.material.icons.filled.Groups
-import androidx.compose.material.icons.filled.HourglassTop
-import androidx.compose.material.icons.filled.Lightbulb
-import androidx.compose.material.icons.filled.Mic
-import androidx.compose.material.icons.filled.PrecisionManufacturing
-import androidx.compose.material.icons.filled.QuestionAnswer
-import androidx.compose.material.icons.filled.RecordVoiceOver
-import androidx.compose.material.icons.filled.Science
-import androidx.compose.material.icons.filled.Videocam
-import androidx.compose.material.icons.automirrored.filled.List
-import androidx.compose.material.icons.automirrored.filled.MergeType
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.AddTask
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilledTonalButton
@@ -117,11 +98,11 @@ fun MyWorkScreen(nav: Nav, embedded: Boolean = false) {
         item(key = "quick") {
             QuickActions(
                 listOf(
-                    QuickAction("New session", Icons.Default.Add) { nav.go(Screen.NewSession(Mode.BUILD.id, ask = false)) },
-                    QuickAction("New task", Icons.Default.AddTask) { nav.go(Screen.NewTask()) }.takeIf { quickWork },
-                    QuickAction("Factories", Icons.Default.PrecisionManufacturing) { nav.go(Screen.Factories) }.takeIf { !embedded },
-                    QuickAction("Test", Icons.Default.Science) { nav.go(Screen.Test) }.takeIf { !embedded },
-                    QuickAction("Pull requests", Icons.AutoMirrored.Filled.MergeType) { nav.go(Screen.PullRequests) }.takeIf { !embedded },
+                    QuickAction("New session", MwIcons.Add) { nav.go(Screen.NewSession(Mode.BUILD.id, ask = false)) },
+                    QuickAction("New task", MwIcons.Task) { nav.go(Screen.NewTask()) }.takeIf { quickWork },
+                    QuickAction("Factories", MwIcons.Factory) { nav.go(Screen.Factories) }.takeIf { !embedded },
+                    QuickAction("Test", MwIcons.Test) { nav.go(Screen.Test) }.takeIf { !embedded },
+                    QuickAction("Pull requests", MwIcons.PullRequest) { nav.go(Screen.PullRequests) }.takeIf { !embedded },
                 ).filterNotNull(),
             )
         }
@@ -129,13 +110,13 @@ fun MyWorkScreen(nav: Nav, embedded: Boolean = false) {
             if (sessions.value != null) {
                 StatGrid(
                     listOfNotNull(
-                        Stat("Need you", waiting.size, Icons.AutoMirrored.Filled.Chat, if (waiting.isEmpty()) Status.IDLE else Status.NEEDS_YOU,
+                        Stat("Need you", waiting.size, MwIcons.Sessions, if (waiting.isEmpty()) Status.IDLE else Status.NEEDS_YOU,
                             Screen.Sessions(Mode.BUILD.id, SessionFilter.NEEDS_YOU.id)),
                         factsToApprove(toApprove).takeIf { toApprove > 0 },
-                        Stat("Working now", running.size, Icons.Default.PrecisionManufacturing, if (running.isEmpty()) Status.IDLE else Status.RUNNING,
+                        Stat("Working now", running.size, MwIcons.Factory, if (running.isEmpty()) Status.IDLE else Status.RUNNING,
                             Screen.Sessions(Mode.BUILD.id, SessionFilter.WORKING.id)),
-                        Stat("Your work items", work.value?.size ?: 0, Icons.AutoMirrored.Filled.List, Status.IDLE, Screen.Backlog),
-                        Stat("To review", reviews.value?.size ?: 0, Icons.AutoMirrored.Filled.MergeType,
+                        Stat("Your work items", work.value?.size ?: 0, MwIcons.Backlog, Status.IDLE, Screen.Backlog),
+                        Stat("To review", reviews.value?.size ?: 0, MwIcons.PullRequest,
                             if (reviews.value.isNullOrEmpty()) Status.IDLE else Status.NEEDS_YOU, Screen.PullRequests),
                     ),
                     Modifier.padding(top = 12.dp),
@@ -167,7 +148,7 @@ fun MyWorkScreen(nav: Nav, embedded: Boolean = false) {
     }
 }
 
-private fun factsToApprove(n: Int) = Stat("Facts to approve", n, Icons.Default.Lightbulb, Status.NEEDS_YOU, Screen.FactsToApprove)
+private fun factsToApprove(n: Int) = Stat("Facts to approve", n, MwIcons.Facts, Status.NEEDS_YOU, Screen.FactsToApprove)
 
 /** Every session, reloaded when one changes. */
 @Composable
@@ -193,7 +174,7 @@ private fun SessionLine(s: SessionInfo, status: Status, nav: Nav) {
         onClick = { nav.go(Screen.SessionChat(s.id, s.title)) },
         leading = {
             val c = statusColors(status)
-            IconBadge(if (s.incognito) Icons.Default.VisibilityOff else Icons.AutoMirrored.Filled.Chat, c.container, c.content, size = 36.dp)
+            IconBadge(if (s.incognito) MwIcons.EyeOff else MwIcons.Sessions, c.container, c.content, size = 36.dp)
         },
         trailing = if (status == Status.NEEDS_YOU && s.state != "blocked") ({
             DismissQuestionButton {

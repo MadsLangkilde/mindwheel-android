@@ -177,7 +177,7 @@ class ChatLog(private val clock: () -> Long = System::currentTimeMillis) {
      * [delivered]: the Mac took it. [echo]: what live voice through the Mac heard, which the Mac writes itself.
      */
     private data class Pending(
-        val key: Long, val text: String, val spoken: Boolean, val failed: Boolean = false, val display: String? = null,
+        val key: Long, val text: String, val spoken: Boolean, val failed: Boolean = false,
         val base: Int = 0, val at: Long = 0, val delivered: Boolean = false, val echo: Boolean = false,
     )
 
@@ -201,7 +201,7 @@ class ChatLog(private val clock: () -> Long = System::currentTimeMillis) {
                 if (i < confirmed.size) out += confirmed[i]
             }
             pending.forEach { p ->
-                out += ChatItem("user", p.display ?: p.text, pending = true, spoken = p.spoken, failed = p.failed,
+                out += ChatItem("user", p.text, pending = true, spoken = p.spoken, failed = p.failed,
                     key = p.key.takeIf { !p.echo }, at = p.at, delivered = p.delivered)
                 notes.filter { it.after == p.key }.forEach { out += note(it) }
             }
@@ -274,7 +274,7 @@ class ChatLog(private val clock: () -> Long = System::currentTimeMillis) {
             val at = kept.size + k
             val i = left.indexOfFirst { p ->
                 at >= (if (size < p.base) 0 else p.base) &&
-                    (PendingMatch.matches(p.text, item.body) || p.display?.let { PendingMatch.matches(it, item.body) } == true)
+                    PendingMatch.matches(p.text, item.body)
             }
             if (i < 0) return@forEachIndexed
             val p = left.removeAt(i)
@@ -307,12 +307,11 @@ class ChatLog(private val clock: () -> Long = System::currentTimeMillis) {
     fun isBehind(count: Int?): Boolean = count == null || count != confirmed.size
 
     /**
-     * A message on its way, shown at once (as [display] when the conversation shows something else than [text]); the
-     * key it is known by until the Mac's copy arrives.
+     * A message on its way, shown at once; the key it is known by until the Mac's copy arrives.
      */
-    fun addPending(text: String, spoken: Boolean = false, display: String? = null): Long {
+    fun addPending(text: String, spoken: Boolean = false): Long {
         val key = ++keys
-        pending = pending + Pending(key, text, spoken, display = display, base = confirmed.size, at = clock())
+        pending = pending + Pending(key, text, spoken, base = confirmed.size, at = clock())
         return key
     }
 
@@ -352,9 +351,6 @@ class ChatLog(private val clock: () -> Long = System::currentTimeMillis) {
         pending = pending.map { if (it.key == key) it.copy(failed = false, delivered = false) else it }
         return p.text to p.spoken
     }
-
-    /** What the conversation shows for the pending message [key] instead of its text, if anything. */
-    fun pendingDisplay(key: Long): String? = pending.firstOrNull { it.key == key }?.display
 
     /** Something the phone said or noticed, shown after everything there now. */
     fun note(text: String) {
@@ -449,16 +445,15 @@ class SessionChat(
     }
 
     /** Shows [text] as on its way at once; [deliver] sends it. */
-    fun queue(text: String, spoken: Boolean = false, display: String? = null): Long = log.addPending(text, spoken, display).also { changed() }
+    fun queue(text: String, spoken: Boolean = false): Long = log.addPending(text, spoken).also { changed() }
 
     /**
      * Sends the queued message [key] with `session.send` and fetches what follows. It stays in the chat until the
-     * Mac's transcript has it; when sending fails it stays marked, to send again or remove. [display] is what the
-     * conversation shows instead of [text]. Throws what went wrong.
+     * Mac's transcript has it; when sending fails it stays marked, to send again or remove. Throws what went wrong.
      */
-    suspend fun deliver(key: Long, text: String, spoken: Boolean, display: String? = null) {
+    suspend fun deliver(key: Long, text: String, spoken: Boolean) {
         try {
-            call("session.send", jsonOf("id" to id, "text" to text, "spoken" to (if (spoken) true else null), "display" to display))
+            call("session.send", jsonOf("id" to id, "text" to text, "spoken" to (if (spoken) true else null)))
         } catch (e: Exception) {
             if (e is RemoteException && e.code == ErrorCodes.OFFLINE && !e.unsent) {
                 // The socket took it but closed before the answer: it may well have arrived. Never send it twice; look.
@@ -481,15 +476,13 @@ class SessionChat(
         if (log.addEcho(text) != null) changed()
     }
 
-    suspend fun send(text: String, spoken: Boolean = false, display: String? = null) =
-        deliver(queue(text, spoken, display), text, spoken, display = display)
+    suspend fun send(text: String, spoken: Boolean = false) = deliver(queue(text, spoken), text, spoken)
 
     /** Sends a message that failed again. */
     suspend fun resend(key: Long) {
-        val display = log.pendingDisplay(key)
         val (text, spoken) = log.retryPending(key) ?: return
         changed()
-        deliver(key, text, spoken, display = display)
+        deliver(key, text, spoken)
     }
 
     /** Takes a message that failed out of the chat. */

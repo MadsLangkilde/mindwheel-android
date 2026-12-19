@@ -61,6 +61,7 @@ fun <K : Any> TileGrid(
     gap: Dp = 12.dp,
     frozen: Boolean = false,
     rowRatio: Float = 1f,
+    onMenu: ((K) -> Unit)? = null,
     background: @Composable (key: K, lifted: Boolean) -> Unit,
     content: @Composable (key: K) -> Unit,
 ) {
@@ -73,6 +74,7 @@ fun <K : Any> TileGrid(
     val latestTiles by rememberUpdatedState(tiles)
     val latestMoved by rememberUpdatedState(onMoved)
     val latestLift by rememberUpdatedState(onLift)
+    val latestMenu by rememberUpdatedState(onMenu)
     val isFrozen by rememberUpdatedState(frozen)
     val gapPx = with(LocalDensity.current) { gap.roundToPx() }
     val fontScale = LocalDensity.current.fontScale
@@ -94,18 +96,33 @@ fun <K : Any> TileGrid(
             if (isFrozen) return@awaitEachGesture
             val at = long.position.round()
             val hit = rects.entries.firstOrNull { it.value.contains(at) }?.key ?: return@awaitEachGesture
-            latestLift()
+            // With a menu, a long press that lets go without moving opens it; edit mode starts only once it moves.
+            val menu = latestMenu
+            if (menu == null) latestLift()
             haptics.performHapticFeedback(HapticFeedbackType.LongPress)
             order = latestTiles
             lifted = hit
             dragAt = rects.getValue(hit).topLeft
             var lastTarget: K? = null
+            var moved = 0f
+            var editing = menu == null
             while (lifted == hit) {
                 val event = awaitPointerEvent(PointerEventPass.Initial)
                 val change = event.changes.firstOrNull { it.id == long.id } ?: break
                 if (!change.pressed) {
                     change.consume()
+                    if (!editing && menu != null) {
+                        lifted = null
+                        order = null
+                        menu(hit)
+                        return@awaitEachGesture
+                    }
                     break
+                }
+                moved += change.positionChange().getDistance()
+                if (!editing && moved > viewConfiguration.touchSlop) {
+                    editing = true
+                    latestLift()
                 }
                 dragAt += change.positionChange().round()
                 change.consume()

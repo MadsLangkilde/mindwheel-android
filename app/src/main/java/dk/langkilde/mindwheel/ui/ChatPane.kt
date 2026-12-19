@@ -1,5 +1,11 @@
 package dk.langkilde.mindwheel.ui
 
+import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.input.TransformedText
+import androidx.compose.ui.text.input.OffsetMapping
+import androidx.compose.ui.draw.clip
+import androidx.compose.foundation.border
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.unit.IntSize
 
 import android.Manifest
@@ -32,30 +38,10 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.Send
-import androidx.compose.material.icons.filled.Build
-import androidx.compose.material.icons.filled.CreateNewFolder
 import androidx.compose.material.icons.filled.CheckBox
 import androidx.compose.material.icons.filled.CheckBoxOutlineBlank
-import androidx.compose.material.icons.filled.Dashboard
-import androidx.compose.material.icons.filled.ExpandLess
-import androidx.compose.material.icons.filled.ExpandMore
-import androidx.compose.material.icons.filled.Forum
-import androidx.compose.material.icons.filled.GraphicEq
-import androidx.compose.material.icons.filled.HourglassTop
-import androidx.compose.material.icons.filled.Language
-import androidx.compose.material.icons.filled.Mic
-import androidx.compose.material.icons.filled.Notifications
-import androidx.compose.material.icons.filled.PanTool
-import androidx.compose.material.icons.filled.Person
-import androidx.compose.material.icons.filled.PhoneAndroid
-import androidx.compose.material.icons.filled.PrecisionManufacturing
-import androidx.compose.material.icons.filled.QuestionAnswer
 import androidx.compose.material.icons.filled.RadioButtonUnchecked
-import androidx.compose.material.icons.filled.RecordVoiceOver
 import androidx.compose.material.icons.filled.Slideshow
-import androidx.compose.material.icons.filled.Stop
-import androidx.compose.material.icons.filled.Terminal
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -92,8 +78,6 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.material3.IconButton
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material3.AlertDialog
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.material3.LinearProgressIndicator
@@ -267,13 +251,12 @@ private fun rememberSlashSkills(source: SlashSource?, wanted: Boolean): List<Ski
  * read aloud); with text, it sends. While live chat runs here the button ends it. Typing `/` lists the skills of
  * [slash] above it, in the layout; picking one puts its command in the box. While a usage limit is reached nothing
  * can be sent: what is typed stays, and a line above the box says until when. [giveBack] is a message that wasn't
- * sent, put back in the box (then [onGivenBack]). A long paste doesn't fill the box: it shows above it as a chip and
- * goes after what was typed ([PastedText]); [onSend] gets the message and, with pastes, what the conversation shows
- * instead (`display`), else null.
+ * sent, put back in the box (then [onGivenBack]). A long paste doesn't fill the box: it becomes a token where it went
+ * in (`[Pasted text #1 · 23 lines]`), kept whole, and is sent in its place as a pasted block ([PastedText]).
  */
 @Composable
 fun Composer(
-    onSend: (text: String, display: String?) -> Unit,
+    onSend: (text: String) -> Unit,
     liveHere: Boolean,
     onLive: () -> Unit,
     onEndLive: () -> Unit,
@@ -286,9 +269,11 @@ fun Composer(
     canLive: Boolean = true,
 ) {
     var draft by rememberSaveable(draftKey, stateSaver = TextFieldValue.Saver) { mutableStateOf(TextFieldValue("")) }
+    // Paste n of this message is pastes[n - 1]; a deleted token leaves its paste unsent.
     var pastes by rememberSaveable(draftKey) { mutableStateOf(listOf<String>()) }
     LaunchedEffect(giveBack) {
-        val back = giveBack ?: return@LaunchedEffect
+        val (back, backPastes) = PastedText.tokenize(giveBack ?: return@LaunchedEffect, pastes.size + 1)
+        pastes = pastes + backPastes
         val text = if (draft.text.isBlank()) back else back + "\n" + draft.text
         draft = TextFieldValue(text, TextRange(text.length))
         onGivenBack()
@@ -305,66 +290,48 @@ fun Composer(
             }
         }
         lock?.let { LimitLine(it, Modifier.padding(top = 4.dp)) }
-        if (pastes.isNotEmpty()) PastedChips(pastes) { i -> pastes = pastes.filterIndexed { k, _ -> k != i } }
         ComposerRow(
             draft,
             setDraft = { v ->
-                val taken = PastedText.takeLongInsert(draft.text, v.text)
-                if (taken != null) pastes = pastes + taken.second else draft = v
+                val pasted = PastedText.insertToken(draft.text, v.text, pastes.size + 1, cursor = v.selection.end)
+                val whole = if (pasted == null) PastedText.keepTokensWhole(draft.text, v.text) else null
+                draft = when {
+                    pasted != null -> { pastes = pastes + pasted.third; TextFieldValue(pasted.first, TextRange(pasted.second)) }
+                    whole != null -> TextFieldValue(whole.first, TextRange(whole.second))
+                    else -> v
+                }
             },
             placeholder,
-            canSend = draft.text.isNotBlank() || pastes.isNotEmpty(),
+            canSend = draft.text.isNotBlank(),
             onSend = {
-                val message = PastedText.message(draft.text, pastes)
-                val display = if (pastes.isEmpty()) null else PastedText.display(draft.text, pastes)
+                val message = PastedText.message(draft.text, pastes.withIndex().associate { (i, t) -> i + 1 to t })
                 draft = TextFieldValue("")
                 pastes = emptyList()
-                if (message.isNotEmpty()) onSend(message, display)
+                if (message.isNotEmpty()) onSend(message)
             },
             liveHere, onLive, onEndLive, locked = lock != null, canLive = canLive,
         )
     }
 }
 
-/** The long texts pasted into the message box, one chip each, wrapping whole: a tap shows the text, the cross removes it. */
+/** Pasted-text tokens in the message box drawn as quiet chips in the accent. */
 @Composable
-private fun PastedChips(pastes: List<String>, onRemove: (Int) -> Unit) {
-    var shown by remember { mutableStateOf<Int?>(null) }
-    val cs = MaterialTheme.colorScheme
-    ChipFlow(Modifier.padding(top = 6.dp)) {
-        pastes.forEachIndexed { i, text ->
-            val label = PastedText.label(text)
-            Surface(shape = RoundedCornerShape(10.dp), color = cs.surfaceContainerHigh) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Row(
-                        Modifier.clickable(onClickLabel = "Show the pasted text") { shown = i }
-                            .heightIn(min = 40.dp).padding(start = 10.dp, end = 2.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Icon(Icons.Default.ContentPaste, contentDescription = null, tint = cs.primary, modifier = Modifier.size(16.dp))
-                        Text(label, style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(start = 6.dp))
+private fun rememberPasteTokens(): VisualTransformation {
+    val accent = MaterialTheme.colorScheme.primary
+    return remember(accent) {
+        VisualTransformation { text ->
+            val ranges = PastedText.tokenRanges(text.text)
+            if (ranges.isEmpty()) TransformedText(text, OffsetMapping.Identity)
+            else TransformedText(
+                buildAnnotatedString {
+                    append(text)
+                    ranges.forEach {
+                        addStyle(SpanStyle(color = accent, background = accent.copy(alpha = 0.12f), fontWeight = FontWeight.Medium), it.first, it.last + 1)
                     }
-                    IconButton(onClick = { if (shown == i) shown = null; onRemove(i) }) {
-                        Icon(Icons.Default.Close, contentDescription = "Remove $label", modifier = Modifier.size(18.dp))
-                    }
-                }
-            }
+                },
+                OffsetMapping.Identity,
+            )
         }
-    }
-    shown?.let { i ->
-        val text = pastes.getOrNull(i) ?: return@let
-        AlertDialog(
-            onDismissRequest = { shown = null },
-            title = { Text(PastedText.label(text)) },
-            text = {
-                SelectionContainer {
-                    Text(text, style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace,
-                        modifier = Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState()))
-                }
-            },
-            confirmButton = { TextButton(onClick = { shown = null }) { Text("Close") } },
-            dismissButton = { TextButton(onClick = { shown = null; onRemove(i) }) { Text("Remove") } },
-        )
     }
 }
 
@@ -385,6 +352,7 @@ private fun ComposerRow(
         OutlinedTextField(
             draft, setDraft, placeholder = { Text(placeholder) },
             modifier = Modifier.weight(1f), maxLines = 6, shape = RoundedCornerShape(20.dp),
+            visualTransformation = rememberPasteTokens(),
         )
         val button = when {
             canSend || !canLive -> 0
@@ -393,14 +361,14 @@ private fun ComposerRow(
         }
         Crossfade(button, Modifier.padding(start = 6.dp), animationSpec = tween(180), label = "composer") { b ->
             when (b) {
-                0 -> FilledIconButton(enabled = !locked && canSend, onClick = onSend) { Icon(Icons.AutoMirrored.Filled.Send, contentDescription = "Send") }
+                0 -> FilledIconButton(enabled = !locked && canSend, onClick = onSend) { Icon(MwIcons.Send, contentDescription = "Send") }
                 1 -> FilledIconButton(
                     onClick = onEndLive,
                     colors = IconButtonDefaults.filledIconButtonColors(
                         containerColor = MaterialTheme.colorScheme.error, contentColor = MaterialTheme.colorScheme.onError,
                     ),
-                ) { Icon(Icons.Default.Stop, contentDescription = "End live chat") }
-                else -> FilledTonalIconButton(enabled = !locked, onClick = onLive) { Icon(Icons.Default.GraphicEq, contentDescription = "Talk live") }
+                ) { Icon(MwIcons.Stop, contentDescription = "End live chat") }
+                else -> FilledTonalIconButton(enabled = !locked, onClick = onLive) { Icon(MwIcons.Voice, contentDescription = "Talk live") }
             }
         }
     }
@@ -471,12 +439,12 @@ fun ChatPane(
     val openOutside = rememberBrowserOpener()
     val openLink = rememberLinkOpener()
 
-    fun send(text: String, display: String? = null) {
+    fun send(text: String) {
         val asked = log.session?.let(SessionInfo::parse)?.asks
         if (asked != null) answered = asked
         scope.launch {
             try {
-                chat.send(text, display = display)
+                chat.send(text)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -798,7 +766,7 @@ fun ChatPane(
         AnimatedVisibility(!liveHere, enter = CalmEnter, exit = CalmExit) {
             Composer(
                 placeholder = placeholder, draftKey = id, slash = SlashSource(id, null),
-                onSend = { text, display -> send(text, display) },
+                onSend = { text -> send(text) },
                 liveHere = liveHere,
                 onLive = { startLive { app.startLive(id) } },
                 onEndLive = { app.endLive() },
@@ -850,7 +818,7 @@ private fun BackgroundSessionCard(session: String, state: String, prompt: Backgr
         Column(Modifier.padding(12.dp)) {
             if (shownPrompt != null) {
                 Row(verticalAlignment = Alignment.Top) {
-                    Icon(Icons.Default.Terminal, contentDescription = null, modifier = Modifier.padding(top = 1.dp).size(16.dp))
+                    Icon(MwIcons.OutsideSessions, contentDescription = null, modifier = Modifier.padding(top = 1.dp).size(16.dp))
                     Text(if (shownPrompt.permission) "It asks for your permission" else "It asks you",
                         style = MaterialTheme.typography.labelMedium,
                         fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(start = 6.dp).weight(1f))
@@ -883,7 +851,7 @@ private fun BackgroundSessionCard(session: String, state: String, prompt: Backgr
                 }
             } else {
                 Row(verticalAlignment = Alignment.Top) {
-                    Icon(Icons.Default.Terminal, contentDescription = null, modifier = Modifier.padding(top = 2.dp).size(18.dp))
+                    Icon(MwIcons.OutsideSessions, contentDescription = null, modifier = Modifier.padding(top = 2.dp).size(18.dp))
                     Column(Modifier.padding(start = 8.dp).weight(1f)) {
                         if (blocked) Text("It finished and waits for a reply. Write it below.",
                             style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
@@ -1007,7 +975,7 @@ private fun PermissionCard(session: String, denials: List<String>, onDone: (dism
     ) {
         Column(Modifier.padding(12.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Default.PanTool, contentDescription = null, modifier = Modifier.size(18.dp))
+                Icon(MwIcons.Refusal, contentDescription = null, modifier = Modifier.size(18.dp))
                 Text(
                     if (denials.isEmpty()) "$brain needs your permission to go on." else "$brain wasn't allowed to run:",
                     style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(start = 8.dp),
@@ -1055,7 +1023,7 @@ private fun StepsRow(steps: ChatRow.Steps, running: Boolean) {
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 if (running) CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
-                else Icon(Icons.Default.Build, contentDescription = null, tint = cs.onSurfaceVariant, modifier = Modifier.size(16.dp))
+                else Icon(MwIcons.AllActions, contentDescription = null, tint = cs.onSurfaceVariant, modifier = Modifier.size(16.dp))
                 Column(Modifier.weight(1f).padding(start = 10.dp)) {
                     Text(if (running) "Working… · $count" else count, style = MaterialTheme.typography.labelMedium, color = cs.onSurfaceVariant)
                     if (!open) Text(steps.latest, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -1094,7 +1062,7 @@ private fun QuietLine(text: String) {
 private fun PhoneNote(text: String) {
     val cs = MaterialTheme.colorScheme
     Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-        Icon(Icons.Default.PhoneAndroid, contentDescription = "Said by the phone", tint = cs.onSurfaceVariant, modifier = Modifier.size(14.dp))
+        Icon(MwIcons.Phone, contentDescription = "Said by the phone", tint = cs.onSurfaceVariant, modifier = Modifier.size(14.dp))
         Text(text, style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant, modifier = Modifier.weight(1f).padding(start = 6.dp))
     }
 }
@@ -1104,7 +1072,7 @@ private fun PhoneNote(text: String) {
 private fun QueuedLine(count: Int) {
     val cs = MaterialTheme.colorScheme
     Row(Modifier.fillMaxWidth().padding(top = 4.dp, start = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-        Icon(Icons.Default.HourglassTop, contentDescription = null, tint = cs.onSurfaceVariant, modifier = Modifier.size(16.dp))
+        Icon(MwIcons.Thinking, contentDescription = null, tint = cs.onSurfaceVariant, modifier = Modifier.size(16.dp))
         Text(
             if (count == 1) "1 waiting: it gets to it when it's done" else "$count waiting: it gets to them when it's done",
             style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant, modifier = Modifier.weight(1f).padding(start = 6.dp),
@@ -1125,9 +1093,24 @@ private fun UserMessage(item: ChatItem, time: String?, onResend: (Long) -> Unit,
         Box(Modifier.fillMaxWidth(MessageTimes.MINE_WIDTH), contentAlignment = BiasAlignment(1f, 0f)) {
             Surface(color = if (item.failed) cs.errorContainer else cs.primaryContainer, shape = RoundedCornerShape(14.dp)) {
                 Column(Modifier.padding(start = 12.dp, end = 12.dp, top = 8.dp, bottom = if (item.failed) 2.dp else 8.dp)) {
-                    SelectionContainer {
-                        Text(withCommand(item.body, cs.primary), style = MaterialTheme.typography.bodyMedium,
-                            color = if (waiting && !item.delivered) cs.onSurfaceVariant else Color.Unspecified)
+                    val tone = if (waiting && !item.delivered) cs.onSurfaceVariant else Color.Unspecified
+                    val parts = remember(item.body) { if (PastedText.hasPastes(item.body)) PastedText.segments(item.body) else null }
+                    if (parts == null) {
+                        SelectionContainer {
+                            Text(withCommand(item.body, cs.primary), style = MaterialTheme.typography.bodyMedium, color = tone)
+                        }
+                    } else {
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            parts.forEachIndexed { i, part ->
+                                when (part) {
+                                    is PastedText.Segment.Typed -> SelectionContainer {
+                                        Text(if (i == 0) withCommand(part.text, cs.primary) else markdownish(part.text),
+                                            style = MaterialTheme.typography.bodyMedium, color = tone)
+                                    }
+                                    is PastedText.Segment.Pasted -> PastedBlock(part)
+                                }
+                            }
+                        }
                     }
                     val conn by LocalApp.current.connection.state.collectAsState()
                     val status = when {
@@ -1139,7 +1122,7 @@ private fun UserMessage(item: ChatItem, time: String?, onResend: (Long) -> Unit,
                     }
                     if (item.spoken || status != null) {
                         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 2.dp)) {
-                            if (item.spoken) Icon(Icons.Default.Mic, contentDescription = "Said out loud", modifier = Modifier.size(14.dp))
+                            if (item.spoken) Icon(MwIcons.Mic, contentDescription = "Said out loud", modifier = Modifier.size(14.dp))
                             status?.let {
                                 Text(it, style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(start = if (item.spoken) 4.dp else 0.dp))
                             }
@@ -1164,6 +1147,58 @@ private fun UserMessage(item: ChatItem, time: String?, onResend: (Long) -> Unit,
             }
         }
         MessageTime(time, end = true)
+    }
+}
+
+/**
+ * A text pasted into a message, where it was pasted: collapsed, a pill with the paste icon, "Pasted text · n lines"
+ * and its first line faded; tapped, the whole text in a quiet inset block that wraps (its own scroll past about 20
+ * lines) with Collapse and Copy.
+ */
+@Composable
+private fun PastedBlock(part: PastedText.Segment.Pasted) {
+    val cs = MaterialTheme.colorScheme
+    var open by rememberSaveable(part.text) { mutableStateOf(false) }
+    val label = PastedText.label(part.lines)
+    val shape = RoundedCornerShape(12.dp)
+    val inset = cs.onPrimaryContainer.copy(alpha = 0.07f)
+    val edge = cs.onPrimaryContainer.copy(alpha = 0.12f)
+    Column(Modifier.fillMaxWidth().clip(shape).background(inset).border(1.dp, edge, shape).animateContentSize(tween(220))) {
+        Row(
+            Modifier.fillMaxWidth().clickable(onClickLabel = if (open) "Collapse the pasted text" else "Show the pasted text") { open = !open }
+                .heightIn(min = 44.dp).padding(horizontal = 10.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(MwIcons.Copy, contentDescription = null, tint = cs.primary, modifier = Modifier.size(18.dp))
+            Column(Modifier.weight(1f).padding(start = 8.dp)) {
+                Text(label, style = MaterialTheme.typography.labelLarge, color = cs.onPrimaryContainer, maxLines = 1)
+                if (!open) {
+                    val first = part.text.lineSequence().firstOrNull { it.isNotBlank() }?.trim().orEmpty()
+                    if (first.isNotEmpty()) Text(first, style = MaterialTheme.typography.bodySmall, color = cs.onPrimaryContainer.copy(alpha = 0.6f),
+                        maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+            }
+            Icon(if (open) MwIcons.ChevronUp else MwIcons.ChevronDown, contentDescription = null, tint = cs.onPrimaryContainer.copy(alpha = 0.7f),
+                modifier = Modifier.size(18.dp))
+        }
+        if (open) {
+            val clipboard = LocalClipboardManager.current
+            HorizontalDivider(color = edge)
+            SelectionContainer(Modifier.fillMaxWidth().heightIn(max = 420.dp).verticalScroll(rememberScrollState())) {
+                Text(part.text, style = MaterialTheme.typography.bodyMedium, color = cs.onPrimaryContainer,
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp))
+            }
+            Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), horizontalArrangement = Arrangement.End) {
+                TextButton(onClick = { clipboard.setText(AnnotatedString(part.text)) }) {
+                    Icon(MwIcons.Copy, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Text("Copy", modifier = Modifier.padding(start = 6.dp))
+                }
+                TextButton(onClick = { open = false }) {
+                    Icon(MwIcons.ChevronUp, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Text("Collapse", modifier = Modifier.padding(start = 6.dp))
+                }
+            }
+        }
     }
 }
 
@@ -1199,13 +1234,13 @@ fun rememberChatTime(): ChatTime {
 }
 
 private fun senderIcon(kind: String): ImageVector = when (kind) {
-    "overview" -> Icons.Default.Dashboard
-    "app" -> Icons.Default.Notifications
-    "factory" -> Icons.Default.PrecisionManufacturing
-    "voice" -> Icons.Default.RecordVoiceOver
-    "cli" -> Icons.Default.Terminal
-    "person" -> Icons.Default.Person
-    else -> Icons.Default.Forum
+    "overview" -> MwIcons.Work
+    "app" -> MwIcons.Reminders
+    "factory" -> MwIcons.Factory
+    "voice" -> MwIcons.Voice
+    "cli" -> MwIcons.OutsideSessions
+    "person" -> MwIcons.Person
+    else -> MwIcons.Sessions
 }
 
 /**
@@ -1240,7 +1275,7 @@ private fun SenderMessage(item: ChatItem, time: String? = null) {
                         modifier = Modifier.weight(1f, fill = false).padding(start = 6.dp),
                     )
                     if (item.spoken) {
-                        Icon(Icons.Default.Mic, contentDescription = "Said out loud", modifier = Modifier.padding(start = 6.dp).size(14.dp))
+                        Icon(MwIcons.Mic, contentDescription = "Said out loud", modifier = Modifier.padding(start = 6.dp).size(14.dp))
                     }
                 }
                 if (body.isNotEmpty()) {
@@ -1332,7 +1367,7 @@ private fun MetersCard(meters: List<Meter>) {
 @Composable
 private fun CaptureButton(url: String, onOpen: () -> Unit) {
     OutlinedButton(onClick = onOpen, modifier = Modifier.fillMaxWidth()) {
-        Icon(Icons.Default.Language, contentDescription = null, modifier = Modifier.size(18.dp))
+        Icon(MwIcons.Research, contentDescription = null, modifier = Modifier.size(18.dp))
         Column(Modifier.weight(1f).padding(start = 8.dp)) {
             Text("Open and share with MindWheel")
             Text(url, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -1412,7 +1447,7 @@ private fun ForeignFolderCard(session: String, folder: String, onDone: () -> Uni
         modifier = Modifier.fillMaxWidth().padding(top = 6.dp)) {
         Column(Modifier.padding(12.dp)) {
             Row(verticalAlignment = Alignment.Top) {
-                Icon(Icons.Default.CreateNewFolder, contentDescription = null, modifier = Modifier.padding(top = 1.dp).size(18.dp))
+                Icon(MwIcons.Projects, contentDescription = null, modifier = Modifier.padding(top = 1.dp).size(18.dp))
                 Text(
                     "This session works in ${TrustAsk.tilde(folder)}, which isn't a project in MindWheel.",
                     style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(start = 8.dp),

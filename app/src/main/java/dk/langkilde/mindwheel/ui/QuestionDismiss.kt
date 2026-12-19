@@ -1,7 +1,5 @@
 package dk.langkilde.mindwheel.ui
 
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.runtime.Composable
@@ -27,6 +25,6 @@ suspend fun MindWheelApp.dismissQuestion(session: String) {
 @Composable
 fun DismissQuestionButton(enabled: Boolean = true, modifier: Modifier = Modifier, onDismiss: () -> Unit) {
     IconButton(enabled = enabled, onClick = onDismiss, modifier = modifier.semantics { contentDescription = "Dismiss question" }) {
-        Icon(Icons.Default.Close, contentDescription = null)
+        Icon(MwIcons.Close, contentDescription = null)
     }
 }

@@ -32,6 +32,8 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.addOutline
+import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
@@ -54,42 +56,94 @@ val SpaceGrotesk: FontFamily = FontFamily(
     },
 )
 
-/** The two looks of a glass card: its fill and the hairline along its edge. */
+/**
+ * The glass of cards and tiles: a translucent fill that is a little brighter at the top, a 1 px highlight along the top
+ * edge that fades down the sides, and a soft shadow outside it only. Frosted white on light, smoky graphite on dark.
+ */
 object Glass {
     @Composable
     fun fill(lifted: Boolean = false): Color {
         val dark = MaterialTheme.colorScheme.background.luminance() < 0.5f
         return when {
-            dark && lifted -> Color.White.copy(alpha = 0.09f)
-            dark -> Color.White.copy(alpha = 0.045f)
+            dark && lifted -> Color.White.copy(alpha = 0.10f)
+            dark -> Color.White.copy(alpha = 0.055f)
             lifted -> Color.White
-            else -> Color.White.copy(alpha = 0.78f)
+            else -> Color.White.copy(alpha = 0.74f)
         }
     }
 
-    /** The accent at about 35% at the top left, fading out across the card; a faint neutral line keeps the rest. */
+    /** The fill as a soft vertical gradient: [top] at the top, a little less towards the foot. */
+    fun fillBrush(dark: Boolean, lifted: Boolean, tint: Color? = null): Brush {
+        val (a, b) = when {
+            dark && lifted -> 0.12f to 0.07f
+            dark -> 0.075f to 0.035f
+            lifted -> 0.98f to 0.88f
+            else -> 0.80f to 0.62f
+        }
+        val base = Color.White
+        if (tint == null) return Brush.verticalGradient(listOf(base.copy(alpha = a), base.copy(alpha = b)))
+        // Tinted glass: still see-through, washed lightly in the tile's colour.
+        return if (dark) Brush.verticalGradient(listOf(tint.copy(alpha = a + 0.10f), tint.copy(alpha = b + 0.07f)))
+        else Brush.verticalGradient(listOf(androidx.compose.ui.graphics.lerp(base, tint, 0.10f).copy(alpha = a), androidx.compose.ui.graphics.lerp(base, tint, 0.13f).copy(alpha = b)))
+    }
+
+    /** The edge: a highlight along the top that fades out, and a faint line round the rest. */
     @Composable
     fun edge(): Brush {
-        val accent = MaterialTheme.colorScheme.primary
-        val neutral = if (MaterialTheme.colorScheme.background.luminance() < 0.5f) Color.White.copy(alpha = 0.07f) else Color.Black.copy(alpha = 0.06f)
-        return Brush.linearGradient(listOf(accent.copy(alpha = 0.35f), neutral, neutral))
+        val dark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+        return edgeBrush(dark)
     }
+
+    fun edgeBrush(dark: Boolean): Brush {
+        val top = if (dark) Color.White.copy(alpha = 0.15f) else Color.White
+        val rest = if (dark) Color.White.copy(alpha = 0.045f) else Color.Black.copy(alpha = 0.055f)
+        return Brush.verticalGradient(0f to top, 0.35f to rest, 1f to rest)
+    }
+
+    /** A solid card in [color]: deep on dark, soft on light; text on it keeps its normal colours. */
+    fun solid(color: Color, dark: Boolean): Color =
+        if (dark) androidx.compose.ui.graphics.lerp(Brand.Ink, color, 0.26f) else androidx.compose.ui.graphics.lerp(Color.White, color, 0.20f)
 }
 
+/** How a card is filled: frosted glass, glass washed with a colour, or a solid colour. */
+enum class GlassLook { GLASS, TINTED, SOLID }
+
 /**
- * A frosted card: a translucent lifted fill, a 1 px hairline edge that starts in the accent and fades out, no heavy
- * shadow. [glow] adds a faint accent glow around it (a tile being dragged).
+ * A frosted card: a translucent fill, a 1 px highlight along its top edge, a soft shadow outside it, no heavy borders.
+ * [glow] adds a faint accent glow around it (a tile being dragged). [look] and [tint]: washed with a colour, or solid.
  */
-fun Modifier.glass(shape: Shape, lifted: Boolean = false, glow: Boolean = false): Modifier = composed {
-    val fill = Glass.fill(lifted)
-    val edge = Glass.edge()
+fun Modifier.glass(shape: Shape, lifted: Boolean = false, glow: Boolean = false, look: GlassLook = GlassLook.GLASS, tint: Color? = null): Modifier = composed {
+    val dark = MaterialTheme.colorScheme.background.luminance() < 0.5f
     val accent = MaterialTheme.colorScheme.primary
     val glowAlpha by animateFloatAsState(if (glow) 0.22f else 0f, label = "glow")
+    val fill = remember(dark, lifted, look, tint) {
+        when (look) {
+            GlassLook.GLASS -> Glass.fillBrush(dark, lifted)
+            GlassLook.TINTED -> Glass.fillBrush(dark, lifted, tint ?: accent)
+            GlassLook.SOLID -> androidx.compose.ui.graphics.SolidColor(Glass.solid(tint ?: accent, dark))
+        }
+    }
+    val edge = remember(dark) { Glass.edgeBrush(dark) }
+    val shadow = if (dark) 0.08f else 0.026f
     this
         .drawBehind {
+            val outline = shape.createOutline(size, layoutDirection, this)
+            val corner = (outline as? androidx.compose.ui.graphics.Outline.Rounded)?.roundRect?.topLeftCornerRadius?.x ?: 0f
+            // A soft shadow, just outside and a little below; never under the glass itself.
+            val inside = androidx.compose.ui.graphics.Path().apply { addOutline(outline) }
+            clipPath(inside, androidx.compose.ui.graphics.ClipOp.Difference) {
+                for (i in 1..8) {
+                    val grow = i * 1.4.dp.toPx()
+                    drawRoundRect(
+                        Color.Black.copy(alpha = shadow * 0.42f * (1f - i / 9f)),
+                        topLeft = Offset(-grow * 0.5f, -grow * 0.25f + 1.dp.toPx()),
+                        size = androidx.compose.ui.geometry.Size(size.width + grow, size.height + grow),
+                        cornerRadius = androidx.compose.ui.geometry.CornerRadius(corner + grow),
+                    )
+                }
+            }
             if (glowAlpha > 0f) {
                 val step = 3.dp.toPx()
-                val corner = 22.dp.toPx()
                 for (i in 1..7) {
                     val grow = i * step
                     drawRoundRect(
@@ -120,6 +174,15 @@ fun Modifier.backdrop(tint: Color? = null): Modifier = composed {
                 listOf(accent.copy(alpha = alpha), accent.copy(alpha = alpha * 0.35f), Color.Transparent),
                 center = Offset(w * 0.5f - at.x, -w * 0.15f - at.y),
                 radius = w * 1.05f,
+            ),
+        )
+        // A second, fainter light low on the other side, so glass over it has something to catch.
+        val h = view.height.toFloat().takeIf { it > 0f } ?: size.height
+        drawRect(
+            Brush.radialGradient(
+                listOf(accent.copy(alpha = alpha * 0.55f), Color.Transparent),
+                center = Offset(w * 0.05f - at.x, h * 0.78f - at.y),
+                radius = w * 0.9f,
             ),
         )
     }

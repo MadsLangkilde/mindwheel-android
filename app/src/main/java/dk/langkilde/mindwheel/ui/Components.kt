@@ -18,10 +18,6 @@ import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material.icons.filled.ErrorOutline
-import androidx.compose.material.icons.filled.Inbox
-import androidx.compose.material.icons.filled.Info
-import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
@@ -49,7 +45,6 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material3.Card
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.OutlinedButton
@@ -74,8 +69,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
@@ -161,7 +154,7 @@ fun NoticeBar(
     Surface(color = bg, contentColor = fg, shape = MaterialTheme.shapes.medium, modifier = modifier.fillMaxWidth()) {
         Row(Modifier.padding(start = 14.dp, top = 6.dp, bottom = 6.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             Icon(
-                if (error) Icons.Default.ErrorOutline else Icons.Default.Info, contentDescription = null,
+                if (error) MwIcons.Failed else MwIcons.Info, contentDescription = null,
                 modifier = Modifier.padding(end = 10.dp).size(20.dp),
             )
             Column(Modifier.weight(1f).padding(vertical = 4.dp)) {
@@ -171,7 +164,7 @@ fun NoticeBar(
                 }
             }
             if (onDismiss != null) {
-                IconButton(onClick = onDismiss) { Icon(Icons.Default.Close, contentDescription = "Dismiss") }
+                IconButton(onClick = onDismiss) { Icon(MwIcons.Close, contentDescription = "Dismiss") }
             }
         }
     }
@@ -286,9 +279,9 @@ fun SearchField(query: String, onChange: (String) -> Unit, label: String, modifi
         placeholder = { Text(label) },
         singleLine = true,
         shape = CircleShape,
-        leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
+        leadingIcon = { Icon(MwIcons.Search, contentDescription = null) },
         trailingIcon = if (query.isNotEmpty()) {
-            { IconButton(onClick = { onChange("") }) { Icon(Icons.Default.Close, contentDescription = "Clear search") } }
+            { IconButton(onClick = { onChange("") }) { Icon(MwIcons.Close, contentDescription = "Clear search") } }
         } else null,
         colors = OutlinedTextFieldDefaults.colors(
             unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
@@ -320,7 +313,7 @@ fun MoreOptions(label: String = "More options", content: @Composable () -> Unit)
 @Composable
 fun FoldChevron(open: Boolean, modifier: Modifier = Modifier, tint: Color = LocalContentColor.current) {
     val turn by animateFloatAsState(if (open) 180f else 0f, label = "chevron")
-    Icon(Icons.Default.ExpandMore, contentDescription = null, tint = tint, modifier = modifier.rotate(turn))
+    Icon(MwIcons.ChevronDown, contentDescription = null, tint = tint, modifier = modifier.rotate(turn))
 }
 
 /** A whole header that folds and unfolds what's under it when tapped anywhere, saying so to TalkBack. */
@@ -581,7 +574,7 @@ fun ErrorState(message: String, onRetry: (() -> Unit)?, compact: Boolean = false
         modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp),
     ) {
         Row(Modifier.padding(start = 14.dp, end = 8.dp, top = if (compact) 8.dp else 12.dp, bottom = 4.dp)) {
-            Icon(Icons.Default.ErrorOutline, contentDescription = null, modifier = Modifier.padding(top = 2.dp, end = 10.dp).size(20.dp))
+            Icon(MwIcons.Failed, contentDescription = null, modifier = Modifier.padding(top = 2.dp, end = 10.dp).size(20.dp))
             Column(Modifier.weight(1f)) {
                 if (!compact) Text("Couldn't load this", style = MaterialTheme.typography.titleSmall)
                 Text(message, style = MaterialTheme.typography.bodyMedium)
@@ -603,7 +596,7 @@ fun EmptyState(text: String, actionLabel: String? = null, onAction: (() -> Unit)
         modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp).glass(MaterialTheme.shapes.large),
     ) {
         Row(Modifier.padding(16.dp)) {
-            IconBadge(icon ?: Icons.Default.Inbox, size = 36.dp)
+            IconBadge(icon ?: MwIcons.Inbox, size = 36.dp)
             Column(Modifier.weight(1f).padding(start = 14.dp)) {
                 Text(text, style = MaterialTheme.typography.bodyLarge)
                 if (detail != null) {
@@ -650,8 +643,23 @@ fun RefreshList(
     content: LazyListScope.() -> Unit,
 ) {
     ScrollToTopEffect { state.animateScrollToItem(0) }
-    PullToRefreshBox(isRefreshing = refreshing, onRefresh = onRefresh, modifier = modifier.fillMaxSize()) {
-        LazyColumn(Modifier.fillMaxSize().fadingEdges(state), state = state, contentPadding = PaddingValues(bottom = 16.dp), content = content)
+    val bars = claimBars()
+    ReportScrolledUnder(state)
+    val pull = androidx.compose.material3.pulltorefresh.rememberPullToRefreshState()
+    PullToRefreshBox(
+        isRefreshing = refreshing, onRefresh = onRefresh, modifier = modifier.fillMaxSize(), state = pull,
+        indicator = {
+            androidx.compose.material3.pulltorefresh.PullToRefreshDefaults.Indicator(
+                state = pull, isRefreshing = refreshing, modifier = Modifier.align(Alignment.TopCenter).padding(top = bars.calculateTopPadding()),
+            )
+        },
+    ) {
+        LazyColumn(
+            Modifier.fillMaxSize().let { if (bars.calculateTopPadding() > 0.dp) it.fadingEdges(state, length = 12.dp) else it.fadingEdges(state) },
+            state = state,
+            contentPadding = PaddingValues(top = bars.calculateTopPadding(), bottom = bars.calculateBottomPadding() + 16.dp),
+            content = content,
+        )
     }
 }
 
@@ -740,7 +748,7 @@ fun ChoiceField(label: String, value: String, options: List<Pair<String, String>
                 Icon(Icons.Default.ArrowDropDown, contentDescription = null)
             }
         }
-        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+        GlassDropdownMenu(expanded = open, onDismissRequest = { open = false }) {
             options.forEach { (id, title) ->
                 DropdownMenuItem(text = { Text(title) }, onClick = { open = false; onPick(id) })
             }

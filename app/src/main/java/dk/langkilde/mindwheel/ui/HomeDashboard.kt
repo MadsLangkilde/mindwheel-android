@@ -3,28 +3,11 @@ package dk.langkilde.mindwheel.ui
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.filled.Mic
-import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
-import androidx.compose.material.icons.outlined.Autorenew
-import androidx.compose.material.icons.outlined.NotificationsActive
-import androidx.compose.material.icons.outlined.Wifi
-import androidx.compose.material.icons.outlined.Block
-import androidx.compose.material.icons.outlined.Insights
-import androidx.compose.material.icons.outlined.Bookmark
-import androidx.compose.material.icons.outlined.BugReport
-import androidx.compose.material.icons.outlined.Cancel
-import androidx.compose.material.icons.outlined.CheckCircle
-import androidx.compose.material.icons.outlined.Factory
-import androidx.compose.material.icons.outlined.Flag
-import androidx.compose.material.icons.outlined.QuestionAnswer
-import androidx.compose.material.icons.outlined.RateReview
-import androidx.compose.material.icons.outlined.Schedule
-import androidx.compose.material.icons.outlined.Star
-import androidx.compose.material.icons.outlined.TaskAlt
-import androidx.compose.material.icons.outlined.ViewKanban
-import androidx.compose.material.icons.filled.Settings
 import dk.langkilde.mindwheel.remote.int
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.foundation.border
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.layout.Placeable
 import androidx.compose.ui.layout.SubcomposeLayout
 import androidx.compose.ui.text.SpanStyle
@@ -59,16 +42,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.Chat
-import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AspectRatio
-import androidx.compose.material.icons.filled.Autorenew
-import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material.icons.filled.NotificationsActive
-import androidx.compose.material.icons.filled.RemoveCircle
-import androidx.compose.material.icons.filled.Tune
-import androidx.compose.material.icons.filled.Videocam
-import androidx.compose.material.icons.filled.Wifi
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
@@ -100,6 +74,7 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -158,6 +133,7 @@ fun HomeScreen(nav: Nav, mode: Mode) {
     val data = rememberHomeData(mode, layout)
     var adding by rememberSaveable { mutableStateOf(false) }
     var optionsFor by rememberSaveable { mutableStateOf<String?>(null) }
+    var menuFor by remember { mutableStateOf<String?>(null) }
     val columns = Grid.columns(LocalNavContext.current.width)
     val list = rememberLazyListState()
     ScrollToTopEffect { list.animateScrollToItem(0) }
@@ -180,39 +156,56 @@ fun HomeScreen(nav: Nav, mode: Mode) {
                 columns = columns,
                 frozen = LocalOffline.current,
                 onLift = { phone?.setEditingHome(mode) },
+                onMenu = if (editing) null else ({ k -> menuFor = k.id }),
                 onMoved = { keys -> save(layout.copy(tiles = keys.mapNotNull { k -> layout.tiles.firstOrNull { it.kind == k } })) },
                 background = { kind, lifted ->
                     val i = layout.indexOf(kind)
-                    TileBackground(
-                        lifted, editing,
-                        onClick = {
-                            if (kind == TileKind.STATISTICS) optionsFor = kind.id
-                            else tileScreen(kind, mode)?.let { phone?.open?.invoke(nav, it) ?: nav.go(it) }
-                        },
-                        actions = tileActions(layout, kind, i, ::save),
-                        label = kind.title,
-                    )
+                    val o = layout.tiles.getOrNull(i)?.let(TileOptions::of) ?: TileOptions()
+                    TileLook(o) {
+                        TileBackground(
+                            lifted, editing,
+                            onClick = {
+                                if (kind == TileKind.STATISTICS) optionsFor = kind.id
+                                else tileScreen(kind, mode)?.let { phone?.open?.invoke(nav, it) ?: nav.go(it) }
+                            },
+                            actions = tileActions(layout, kind, i, ::save) + CustomAccessibilityAction("Customise") { optionsFor = kind.id; true },
+                            label = kind.title,
+                            style = o.style,
+                        )
+                    }
                 },
             ) { kind ->
                 val tile = layout.tiles.firstOrNull { it.kind == kind } ?: return@TileGrid
-                TileView(
-                    tile, rememberTileModel(tile, data, nav), editing,
-                    onRemove = { save(layout.hide(kind)) },
-                    onSize = { save(layout.cycleSize(kind)) },
-                    onOpen = { tileScreen(kind, mode)?.let { phone?.open?.invoke(nav, it) ?: nav.go(it) } },
-                    onOptions = if (kind.hasOptions) ({ optionsFor = kind.id }) else null,
-                )
+                val o = TileOptions.of(tile)
+                TileLook(o) {
+                    Box(Modifier.fillMaxSize()) {
+                        TileView(
+                            tile, rememberTileModel(tile, data, nav), o, editing,
+                            onRemove = { save(layout.hide(kind)) },
+                            onSize = { save(layout.cycleSize(kind)) },
+                            onOpen = { tileScreen(kind, mode)?.let { phone?.open?.invoke(nav, it) ?: nav.go(it) } },
+                            onOptions = { optionsFor = kind.id },
+                        )
+                        TileMenu(
+                            open = menuFor == kind.id, tile = tile, onDismiss = { menuFor = null },
+                            onCustomise = { menuFor = null; optionsFor = kind.id },
+                            onEdit = { menuFor = null; phone?.setEditingHome(mode) },
+                            onSize = { menuFor = null; save(layout.cycleSize(kind)) },
+                            onRemove = { menuFor = null; save(layout.hide(kind)) },
+                        )
+                    }
+                }
             }
         }
         if (editing) {
             item(key = "edit") {
                 ChipFlow(Modifier.padding(top = 16.dp)) {
                     Button(onClick = { adding = true }) {
-                        Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Icon(MwIcons.Add, contentDescription = null, modifier = Modifier.size(18.dp))
                         Text("Add tile", modifier = Modifier.padding(start = 8.dp))
                     }
                     OutlinedButton(onClick = { nav.go(Screen.Customise) }) {
-                        Icon(Icons.Default.Tune, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Icon(MwIcons.Filter, contentDescription = null, modifier = Modifier.size(18.dp))
                         Text("Customise tabs…", modifier = Modifier.padding(start = 8.dp))
                     }
                 }
@@ -226,7 +219,7 @@ fun HomeScreen(nav: Nav, mode: Mode) {
         item(key = "nearby") { NearbyMindWheels(nav) }
     }
     optionsFor?.let { id -> layout.tiles.firstOrNull { it.kind.id == id } }?.let { tile ->
-        TileOptionsSheet(tile, data, onSave = { o -> save(layout.withOptions(tile.kind, o)) }, onDismiss = { optionsFor = null })
+        TileOptionsSheet(tile, data, nav, onSave = { o -> save(layout.withOptions(tile.kind, o)) }, onDismiss = { optionsFor = null })
     }
     if (adding) {
         AddTileSheet(
@@ -294,8 +287,8 @@ private fun tileActions(layout: DashboardLayout, kind: TileKind, i: Int, save: (
 }
 
 /**
- * A tile's card at its full cell: frosted glass with the hairline edge; while editing, a little more lift; while being
- * dragged, a faint glow in the accent.
+ * A tile's card at its full cell: glass, glass washed in the tile's colour, or solid ([style]); while editing, a little
+ * more lift; while being dragged, a faint glow in the accent.
  */
 @Composable
 fun TileBackground(
@@ -304,10 +297,16 @@ fun TileBackground(
     onClick: () -> Unit,
     actions: List<CustomAccessibilityAction> = emptyList(),
     label: String = "",
+    style: TileStyle = TileStyle.GLASS,
 ) {
-    val shape = MaterialTheme.shapes.large
+    val shape = MaterialTheme.shapes.extraLarge
+    val look = when (style) {
+        TileStyle.GLASS -> GlassLook.GLASS
+        TileStyle.TINTED -> GlassLook.TINTED
+        TileStyle.SOLID -> GlassLook.SOLID
+    }
     Box(
-        Modifier.fillMaxSize().glass(shape, lifted = lifted || editing, glow = lifted)
+        Modifier.fillMaxSize().glass(shape, lifted = lifted || editing, glow = lifted, look = look, tint = MaterialTheme.colorScheme.primary)
             .clickable(enabled = !editing, onClick = onClick)
             .semantics {
                 if (actions.isNotEmpty()) customActions = actions
@@ -316,15 +315,23 @@ fun TileBackground(
     )
 }
 
-private fun tileIcon(kind: TileKind): ImageVector = when (kind) {
-    TileKind.NEEDS_YOU -> Icons.Outlined.NotificationsActive
-    TileKind.WORKING -> Icons.Outlined.Autorenew
-    TileKind.CONNECTION -> Icons.Outlined.Wifi
-    TileKind.RECENT_PLAN -> sectionIconOutlined("sessions")
-    TileKind.MY_WORK -> sectionIconOutlined("work")
-    TileKind.LATEST_BUILD -> sectionIconOutlined("testing")
-    TileKind.STATISTICS -> Icons.Outlined.Insights
-    else -> sectionIconOutlined(kind.id)
+private fun tileIcon(kind: TileKind, filled: Boolean = false): ImageVector {
+    val name = when (kind) {
+        TileKind.NEEDS_YOU -> "needs-you"
+        TileKind.WORKING -> "working"
+        TileKind.CONNECTION -> "connection"
+        TileKind.RECENT_PLAN -> "sessions"
+        TileKind.MY_WORK -> "my-work"
+        TileKind.LATEST_BUILD -> "test"
+        TileKind.STATISTICS -> "statistics"
+        TileKind.PULL_REQUESTS -> "pull-request"
+        TileKind.MEETING_NOTES -> "meeting-notes"
+        TileKind.OUTSIDE -> "outside-sessions"
+        TileKind.FOLLOWUPS -> "follow-ups"
+        TileKind.FACTORIES -> "factory"
+        else -> sectionIconName(kind.id)
+    }
+    return (if (filled) MwIcons.named("$name-fill") else null) ?: MwIcons.named(name) ?: MwIcons.Note
 }
 
 /**
@@ -356,8 +363,9 @@ private enum class VizShape { NONE, RING, BAR, STRIP, SPARK, GAUGE, TIMELINE }
 /**
  * What a tile shows, the same data drawn three ways: [number] and [label] on a small tile (and the number beside the
  * title on the others), [rows] on wide and large ones. [loaded] false: never loaded yet, so a skeleton in the tile's
- * shape. [body] replaces the rows for tiles that are not lists (Ask MindWheel). Small tiles add one mini visual:
- * [corner] beside the icon, or [strip] across, above the number. Wide and large ones draw [visual] above their rows.
+ * shape. [body] replaces the rows for tiles that are not lists (Ask MindWheel). The tile's own look, for the visuals in
+ * [own] (its default one unless it says more): small tiles add [corner] beside the icon or [strip] across, above the
+ * number; wide and large ones draw [visual] above their rows. Any other visual the user picks is drawn from [viz].
  */
 private class TileModel(
     val number: String?,
@@ -381,48 +389,66 @@ private class TileModel(
     val visualWhenEmpty: Boolean = true,
     /** The visual is the whole tile: it gets all the room under the title and fits itself to it (no rows). */
     val fills: Boolean = false,
+    /** The numbers behind the tile, for whichever visual the user picks. */
+    val viz: VizData = VizData(),
+    /** The visuals [corner], [strip] and [visual] draw; null: the tile's default one. */
+    val own: Set<TileVisual>? = null,
 )
 
-/** A tile's inside at its fixed size: small, wide and large each drawn their own way; in edit mode, remove and size first. */
+/**
+ * A tile's inside at its fixed size: small, wide and large each drawn their own way, in the visual its options pick
+ * ([TileOptions.visualFor]); in edit mode, remove, options and size first.
+ */
 @Composable
-private fun TileView(tile: Tile, m: TileModel, editing: Boolean, onRemove: () -> Unit, onSize: () -> Unit, onOpen: () -> Unit, onOptions: (() -> Unit)? = null) {
-    Column(Modifier.fillMaxSize().padding(horizontal = 14.dp, vertical = 12.dp)) {
+private fun TileView(tile: Tile, m: TileModel, o: TileOptions, editing: Boolean, onRemove: () -> Unit, onSize: () -> Unit, onOpen: () -> Unit, onOptions: (() -> Unit)? = null) {
+    val visual = o.visualFor(tile.kind)
+    val own = visual == null || visual in (m.own ?: setOfNotNull(TileVisuals.default(tile.kind)))
+    val compact = o.density == TileDensity.COMPACT
+    Column(Modifier.fillMaxSize().padding(horizontal = if (compact) 12.dp else 16.dp, vertical = if (compact) 10.dp else 14.dp)) {
         if (editing) EditBar(tile, onRemove, onSize, onOptions)
         when (tile.size) {
-            TileSize.SMALL -> SmallBody(tile.kind, m, editing)
+            TileSize.SMALL -> SmallBody(tile.kind, m, editing, visual, own, o)
             TileSize.WIDE, TileSize.LARGE -> {
-                if (!editing) TitleRow(tile.kind, m)
+                val numberIsVisual = !own && (visual == TileVisual.NUMBER || visual == TileVisual.SPARK || visual == TileVisual.GAUGE || visual == TileVisual.RING)
+                if (!editing) TitleRow(tile.kind, m, o, showNumber = !numberIsVisual)
                 val body = m.body
-                val filling = m.visual?.takeIf { m.fills && m.loaded && m.error == null && m.body == null }
-                if (filling != null) Box(Modifier.weight(1f).fillMaxWidth().padding(top = 6.dp)) { filling(tile.size) }
-                else Column(Modifier.weight(1f).fillMaxWidth().padding(top = 6.dp)) {
-                    val visual = m.visual
-                    when {
-                        body != null -> {}
-                        !m.loaded && m.shape != VizShape.NONE -> VizSkeleton(m.shape, tile.size)
-                        m.loaded && visual != null && (m.visualWhenEmpty || m.rows.isNotEmpty()) && m.error == null -> visual(tile.size)
-                    }
-                    Box(Modifier.weight(1f).fillMaxWidth()) {
+                val generic = visual?.takeIf { !own && body == null && m.loaded && m.error == null }
+                val filling = if (own) m.visual?.takeIf { m.fills && m.loaded && m.error == null && m.body == null } else null
+                val rowsMax = o.rows ?: minOf(TileVisuals.defaultRows(tile.size), m.maxRows ?: Int.MAX_VALUE)
+                when {
+                    filling != null -> Box(Modifier.weight(1f).fillMaxWidth().padding(top = 8.dp)) { filling(tile.size) }
+                    generic != null && generic != TileVisual.LIST && (!generic.band || m.rows.isEmpty()) ->
+                        Box(Modifier.weight(1f).fillMaxWidth().padding(top = 8.dp)) { GenericVisual(generic, m.viz, tile.size, m.number, m.label, fill = generic.band) }
+                    else -> Column(Modifier.weight(1f).fillMaxWidth().padding(top = 8.dp)) {
+                        val ownVisual = m.visual
                         when {
-                            body != null -> body(tile.size)
-                            !m.loaded -> SkeletonLines(if (m.shape == VizShape.NONE) TileMetrics.lines(tile.size) else 1, twoLine = tile.size == TileSize.LARGE)
-                            m.error != null && m.rows.isEmpty() -> TileProblem(m.error, m.retry)
-                            m.rows.isEmpty() -> if (m.empty.isNotBlank()) CalmLine(m.empty, m.calm)
-                            else -> FitRows(
-                                if (editing) m.rows.map { it.withoutActions() } else m.rows,
-                                minOf(TileMetrics.lines(tile.size), m.maxRows ?: Int.MAX_VALUE), m.total,
-                                compact = tile.size == TileSize.WIDE,
-                                alwaysFooter = tile.size == TileSize.LARGE,
-                            ) { hidden ->
-                                if (tile.size == TileSize.LARGE) {
-                                    Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
-                                        TextButton(onClick = onOpen, enabled = !editing, contentPadding = PaddingValues(start = 8.dp, end = 0.dp)) {
-                                            Text("See all", style = MaterialTheme.typography.labelLarge)
-                                            Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, modifier = Modifier.size(18.dp))
+                            body != null -> {}
+                            !m.loaded && m.shape != VizShape.NONE -> VizSkeleton(m.shape, tile.size)
+                            generic != null && generic.band -> GenericVisual(generic, m.viz, tile.size, m.number, m.label)
+                            own && m.loaded && ownVisual != null && (m.visualWhenEmpty || m.rows.isNotEmpty()) && m.error == null -> ownVisual(tile.size)
+                        }
+                        Box(Modifier.weight(1f).fillMaxWidth()) {
+                            when {
+                                body != null -> body(tile.size)
+                                !m.loaded -> SkeletonLines(if (m.shape == VizShape.NONE) TileMetrics.lines(tile.size) else 1, twoLine = tile.size == TileSize.LARGE)
+                                m.error != null && m.rows.isEmpty() -> TileProblem(m.error, m.retry)
+                                m.rows.isEmpty() -> if (m.empty.isNotBlank()) CalmLine(m.empty, m.calm)
+                                else -> FitRows(
+                                    if (editing) m.rows.map { it.withoutActions() } else m.rows,
+                                    rowsMax, m.total,
+                                    compact = tile.size == TileSize.WIDE || compact,
+                                    alwaysFooter = tile.size == TileSize.LARGE,
+                                ) { hidden ->
+                                    if (tile.size == TileSize.LARGE) {
+                                        Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
+                                            TextButton(onClick = onOpen, enabled = !editing, contentPadding = PaddingValues(start = 8.dp, end = 0.dp)) {
+                                                Text("See all", style = MaterialTheme.typography.labelLarge)
+                                                Icon(MwIcons.ChevronRight, contentDescription = null, modifier = Modifier.size(16.dp))
+                                            }
                                         }
+                                    } else if (hidden > 0) {
+                                        Text("+$hidden more", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                     }
-                                } else if (hidden > 0) {
-                                    Text("+$hidden more", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 }
                             }
                         }
@@ -450,19 +476,19 @@ private fun VizSkeleton(shape: VizShape, size: TileSize) {
     }
 }
 
-/** Remove (–), the tile's options (a gear, for tiles that have them) and the size control, which cycles small → wide → large. */
+/** Remove, the tile's options (a gear) and the size control, which cycles small → wide → large. */
 @Composable
 private fun EditBar(tile: Tile, onRemove: () -> Unit, onSize: () -> Unit, onOptions: (() -> Unit)?) {
     Row(Modifier.fillMaxWidth().height(32.dp), verticalAlignment = Alignment.CenterVertically) {
         IconButton(onClick = onRemove, modifier = Modifier.size(32.dp).offset(x = (-6).dp)) {
-            Icon(Icons.Default.RemoveCircle, contentDescription = "Remove ${tile.kind.title}", tint = MaterialTheme.colorScheme.error)
+            Icon(MwIcons.CloseFill, contentDescription = "Remove ${tile.kind.title}", tint = MaterialTheme.colorScheme.error)
         }
         if (tile.size == TileSize.SMALL) Spacer(Modifier.weight(1f))
         else Text(tile.kind.title, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f).padding(end = 6.dp))
         if (onOptions != null) {
             IconButton(onClick = onOptions, modifier = Modifier.size(32.dp)) {
-                Icon(Icons.Default.Settings, contentDescription = "${tile.kind.title} options", tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
+                Icon(MwIcons.Settings, contentDescription = "Customise ${tile.kind.title}", tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
             }
         }
         Row(
@@ -470,7 +496,7 @@ private fun EditBar(tile: Tile, onRemove: () -> Unit, onSize: () -> Unit, onOpti
                 .semantics { contentDescription = "Size: ${tile.size.title}. Change to ${tile.kind.nextSize(tile.size).title.lowercase()}" },
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Icon(Icons.Default.AspectRatio, contentDescription = null, modifier = Modifier.size(14.dp), tint = MaterialTheme.colorScheme.primary)
+            Icon(MwIcons.DragHandle, contentDescription = null, modifier = Modifier.size(14.dp), tint = MaterialTheme.colorScheme.primary)
             if (tile.size != TileSize.SMALL || onOptions == null) {
                 Text(tile.size.title, style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(start = 4.dp), maxLines = 1)
             }
@@ -479,22 +505,23 @@ private fun EditBar(tile: Tile, onRemove: () -> Unit, onSize: () -> Unit, onOpti
 }
 
 private val NumberStyle: TextStyle
-    @Composable get() = MaterialTheme.typography.displayMedium.copy(
-        fontFamily = SpaceGrotesk, fontWeight = FontWeight.Light, fontSize = 40.sp, lineHeight = 44.sp, fontFeatureSettings = "tnum",
-    )
+    @Composable get() = TileNumberStyle
 
-/** A tile's icon in the accent, on a small tinted square. */
+/** A tile's icon in its colour, on a soft tinted square. */
 @Composable
 private fun TileIcon(kind: TileKind) {
     val accent = MaterialTheme.colorScheme.primary
-    Box(Modifier.size(30.dp).background(accent.copy(alpha = 0.12f), RoundedCornerShape(9.dp)), contentAlignment = Alignment.Center) {
-        Icon(tileIcon(kind), contentDescription = null, tint = accent, modifier = Modifier.size(18.dp))
+    Box(Modifier.size(30.dp).background(accent.copy(alpha = 0.13f), RoundedCornerShape(10.dp)), contentAlignment = Alignment.Center) {
+        Icon(tileIcon(kind, filled = true), contentDescription = null, tint = accent, modifier = Modifier.size(18.dp))
     }
 }
 
 /** Small: the icon top left (its mini visual beside it, or across above the number), one big number, a one-line label. */
 @Composable
-private fun ColumnScope.SmallBody(kind: TileKind, m: TileModel, editing: Boolean) {
+private fun ColumnScope.SmallBody(kind: TileKind, m: TileModel, editing: Boolean, visual: TileVisual?, own: Boolean, o: TileOptions) {
+    val mini = if (own || visual == null) null else GenericMini(visual, m.viz)
+    val corner = if (own) m.corner else mini?.takeIf { visual?.inCorner() == true }
+    val strip = if (own) m.strip else mini?.takeIf { visual?.inCorner() != true }
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
         if (editing) Text(kind.title, style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f).padding(top = 6.dp))
@@ -502,7 +529,7 @@ private fun ColumnScope.SmallBody(kind: TileKind, m: TileModel, editing: Boolean
             TileIcon(kind)
             Spacer(Modifier.weight(1f))
         }
-        if (m.loaded && !editing) m.corner?.let { Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) { it() } }
+        if (m.loaded && !editing) corner?.let { Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) { it() } }
     }
     Spacer(Modifier.weight(1f))
     if (!m.loaded) {
@@ -513,24 +540,43 @@ private fun ColumnScope.SmallBody(kind: TileKind, m: TileModel, editing: Boolean
         ShimmerBox(Modifier.padding(top = 8.dp).size(width = 88.dp, height = 10.dp))
         return
     }
-    m.strip?.let { Box(Modifier.fillMaxWidth().height(22.dp).padding(bottom = 6.dp)) { it() } }
+    strip?.let { Box(Modifier.fillMaxWidth().height(22.dp).padding(bottom = 6.dp)) { it() } }
     Column(Modifier.clearAndSetSemantics { contentDescription = "${kind.title}: ${m.number ?: ""} ${m.label}" }) {
         RollingNumber(m.number ?: "–", NumberStyle, m.tone ?: MaterialTheme.colorScheme.onSurface)
-        FitText(m.label, MaterialTheme.typography.bodySmall, MaterialTheme.colorScheme.onSurfaceVariant)
+        if (o.subtitle) FitText(m.label, MaterialTheme.typography.bodySmall, MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 
-/** Wide and large: the icon and title, with the number on the right. */
+/** Wide and large: the icon and title (its subtitle under it), with the number on the right. */
 @Composable
-private fun TitleRow(kind: TileKind, m: TileModel) {
+private fun TitleRow(kind: TileKind, m: TileModel, o: TileOptions, showNumber: Boolean) {
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         TileIcon(kind)
-        Text(kind.title, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f).padding(start = 10.dp).semantics { heading() })
-        if (m.loaded && m.number != null && m.body == null) {
-            RollingNumber(m.number, MaterialTheme.typography.titleLarge.copy(fontFamily = SpaceGrotesk, fontWeight = FontWeight.Medium, fontFeatureSettings = "tnum"),
+        Column(Modifier.weight(1f).padding(start = 10.dp)) {
+            Text(kind.title, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.semantics { heading() })
+            if (o.subtitle && m.loaded && m.label.isNotBlank() && m.body == null) {
+                Text(m.label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+        }
+        if (showNumber && m.loaded && m.number != null && m.body == null) {
+            RollingNumber(m.number, MaterialTheme.typography.headlineSmall.copy(fontFamily = SpaceGrotesk, fontWeight = FontWeight.Normal, fontFeatureSettings = "tnum"),
                 m.tone ?: MaterialTheme.colorScheme.onSurface, Modifier.padding(start = 8.dp), fit = false)
         }
+    }
+}
+
+/** Long press on a tile: customise it, resize or remove it, or edit the whole Home. */
+@Composable
+private fun TileMenu(open: Boolean, tile: Tile, onDismiss: () -> Unit, onCustomise: () -> Unit, onEdit: () -> Unit, onSize: () -> Unit, onRemove: () -> Unit) {
+    GlassDropdownMenu(expanded = open, onDismissRequest = onDismiss) {
+        androidx.compose.material3.DropdownMenuItem(text = { Text("Customise…") }, leadingIcon = { Icon(MwIcons.Settings, null, Modifier.size(20.dp)) }, onClick = onCustomise)
+        androidx.compose.material3.DropdownMenuItem(text = { Text("Make ${tile.kind.nextSize(tile.size).title.lowercase()}") }, leadingIcon = { Icon(MwIcons.DragHandle, null, Modifier.size(20.dp)) }, onClick = onSize)
+        androidx.compose.material3.DropdownMenuItem(text = { Text("Edit Home") }, leadingIcon = { Icon(MwIcons.Edit, null, Modifier.size(20.dp)) }, onClick = onEdit)
+        androidx.compose.material3.DropdownMenuItem(
+            text = { Text("Remove from Home", color = MaterialTheme.colorScheme.error) },
+            leadingIcon = { Icon(MwIcons.Trash, null, Modifier.size(20.dp), tint = MaterialTheme.colorScheme.error) }, onClick = onRemove,
+        )
     }
 }
 
@@ -549,7 +595,7 @@ private fun SkeletonLines(n: Int, twoLine: Boolean) {
 @Composable
 private fun CalmLine(text: String, calm: Boolean) {
     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 2.dp)) {
-        if (calm) Icon(Icons.Default.CheckCircle, contentDescription = null, tint = extras.done.dot, modifier = Modifier.padding(end = 8.dp).size(16.dp))
+        if (calm) Icon(MwIcons.SuccessFill, contentDescription = null, tint = extras.done.dot, modifier = Modifier.padding(end = 8.dp).size(16.dp))
         Text(text, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
@@ -760,10 +806,10 @@ private fun Caption(text: String, modifier: Modifier = Modifier) {
 }
 
 private fun waitIcon(k: WaitKinds.Kind): ImageVector = when (k) {
-    WaitKinds.Kind.QUESTION -> Icons.Outlined.QuestionAnswer
-    WaitKinds.Kind.REFUSAL -> Icons.Outlined.Block
-    WaitKinds.Kind.WORK_ITEM -> Icons.Outlined.ViewKanban
-    WaitKinds.Kind.FACTORY -> Icons.Outlined.Factory
+    WaitKinds.Kind.QUESTION -> MwIcons.Question
+    WaitKinds.Kind.REFUSAL -> MwIcons.Refusal
+    WaitKinds.Kind.WORK_ITEM -> MwIcons.WorkItem
+    WaitKinds.Kind.FACTORY -> MwIcons.Factory
 }
 
 /**
@@ -781,6 +827,11 @@ private fun needsYouModel(data: HomeData, nav: Nav): TileModel {
     val kinds = counts.map { (k, c) -> waitIcon(k) to c }
     val oldest = WaitKinds.oldest(waits)?.let { "oldest ${TileSummary.age(it, now)}" }
     val said = counts.joinToString(", ") { (k, c) -> "$c ${k.title}" + if (c == 1) "" else "s" }
+    val waitColors = paletteOf(listOf(accent, MaterialTheme.colorScheme.error, extras.waiting.dot, extras.running.dot))
+    val viz = VizData(
+        count = n, said = said.ifBlank { "Nothing waits for you" },
+        parts = WaitKinds.Kind.entries.mapIndexed { i, k -> VizPart(k.title.replaceFirstChar { it.uppercase() } + "s", waits.count { it.kind == k }, waitColors[i]) },
+    )
     val rows = data.waiting.map { s ->
         TileRow(
             "s-${s.id}", s.title,
@@ -798,7 +849,7 @@ private fun needsYouModel(data: HomeData, nav: Nav): TileModel {
     return TileModel(
         number = if (n == 0) "✓" else "$n", label = if (n == 0) "nothing waits" else oldest ?: if (n == 1) "waits for you" else "wait for you",
         tone = if (n > 0) accent else extras.done.dot, rows = rows, loaded = data.sessions.value != null,
-        empty = "Nothing waits for you", calm = true, error = data.sessions.problem(), retry = data.retrySessions,
+        empty = "Nothing waits for you", calm = true, error = data.sessions.problem(), retry = data.retrySessions, viz = viz,
         corner = if (kinds.isEmpty()) null else ({
             Box(Modifier.clearAndSetSemantics { contentDescription = said }) { KindStack(kinds.take(3), accent, size = 22.dp) }
         }),
@@ -942,7 +993,7 @@ private fun AskComposer(onType: () -> Unit, onTalk: () -> Unit) {
             modifier = Modifier.padding(start = 8.dp).size(44.dp).background(MaterialTheme.colorScheme.primary, CircleShape)
                 .semantics { contentDescription = "Ask MindWheel by voice" },
         ) {
-            Icon(Icons.Default.Mic, contentDescription = null, tint = MaterialTheme.colorScheme.onPrimary)
+            Icon(MwIcons.Mic, contentDescription = null, tint = MaterialTheme.colorScheme.onPrimary)
         }
     }
 }
@@ -961,6 +1012,8 @@ private fun usageModel(): TileModel {
     return TileModel(
         number = top?.percent?.let { "$it%" } ?: "–", label = top?.title ?: "not reported yet",
         tone = if (top?.nearlyFull == true) held else null,
+        viz = VizData(count = top?.percent, limit = top?.percent?.div(100f), limitLabel = top?.title.orEmpty(),
+            said = top?.let { "${it.title}: ${it.percent}% used" }.orEmpty()),
         rows = emptyList(), loaded = true, empty = if (windows.isEmpty()) "Not reported yet." else "",
         corner = top?.let { w -> { Gauge((w.percent ?: 0) / 100f, colorOf(w), Modifier.size(44.dp), "${w.title}: ${w.percent}% used") } },
         visual = if (windows.isEmpty()) null else ({ size ->
@@ -1027,10 +1080,14 @@ private fun recentPlanModel(data: HomeData, nav: Nav): TileModel {
     val accent = MaterialTheme.colorScheme.primary
     val week = remember(plan) { lastWeek(plan.map { it.updated }, LocalDate.now(), java.time.ZoneId.systemDefault()) }
     val said = "Plan sessions active each day this week: ${week.joinToString(", ")}."
+    val days = LocalTileOptions.current.days
+    val series = remember(plan, days) { Stats.bucket(plan.map { it.updated }, days, LocalDate.now(), java.time.ZoneId.systemDefault()) }
     return TileModel(
         number = "$today", label = "active today",
         rows = recent.map { s -> TileRow(s.id, s.title, sessionDetail(s), dot = if (s.needsYou) extras.needsYou.dot else outline, onClick = { nav.go(Screen.SessionChat(s.id, s.title)) }) },
         total = plan.size, loaded = data.sessions.value != null, empty = "No Plan sessions yet. Ask MindWheel to start one.",
+        viz = VizData(count = today, series = listOf(VizSeries("Plan sessions", series, accent)), from = LocalDate.now().minusDays(days - 1L),
+            said = "Plan sessions active each day, last $days days: ${series.sum()}."),
         error = data.sessions.problem(), retry = data.retrySessions,
         strip = if (week.sum() == 0) null else ({ Spark(week, accent, Modifier.fillMaxSize(), SparkStyle.BARS, description = said) }),
         visual = if (week.sum() == 0) null else ({ size ->
@@ -1056,6 +1113,7 @@ private fun factsModel(nav: Nav): TileModel {
     val p = pending.value
     val list = p?.takeIf { it.supported }?.entries.orEmpty()
     val changes = list.count { it.isChange }
+    val factColors = paletteOf(listOf(MaterialTheme.colorScheme.primary, extras.waiting.dot))
     return TileModel(
         number = if (p != null && !p.supported) "–" else "${list.size}", label = list.firstOrNull()?.title ?: "to approve",
         rows = list.map { f -> TileRow(f.id, f.title, if (f.isChange) "A change to a fact" else f.scope.ifBlank { null }, dot = MaterialTheme.colorScheme.primary,
@@ -1064,11 +1122,13 @@ private fun factsModel(nav: Nav): TileModel {
         empty = if (p != null && !p.supported) "Update MindWheel on the Mac to approve facts here." else "No facts wait for your yes or no.",
         error = pending.problem(), retry = retry,
         visual = if (list.isEmpty()) null else ({ _ ->
-            SegmentBar(listOf(list.size - changes, changes), listOf(MaterialTheme.colorScheme.primary, extras.waiting.dot),
+            SegmentBar(listOf(list.size - changes, changes), factColors,
                 Modifier.fillMaxWidth().height(8.dp), "${list.size - changes} new facts, $changes changes")
-            Legend(listOf(Triple(MaterialTheme.colorScheme.primary, "New", list.size - changes), Triple(extras.waiting.dot, "Changes", changes)),
+            if (LocalTileOptions.current.legend) Legend(listOf(Triple(factColors[0], "New", list.size - changes), Triple(factColors[1], "Changes", changes)),
                 Modifier.padding(top = 4.dp, bottom = 4.dp))
         }),
+        viz = VizData(count = list.size, parts = listOf(VizPart("New", list.size - changes, factColors[0]), VizPart("Changes", changes, factColors[1])),
+            said = "${list.size - changes} new facts, $changes changes"),
         shape = VizShape.BAR,
     )
 }
@@ -1126,6 +1186,7 @@ private fun todayModel(nav: Nav): TileModel {
         loaded = state.value != null || !state.loading, empty = "Nothing more on your calendar today.",
         error = state.problem(), retry = retry,
         strip = { DayLineView(blocks, at, accent, Modifier.fillMaxSize(), said) },
+        viz = VizData(count = events.size, said = said),
         visual = { size ->
             Column(Modifier.fillMaxWidth().padding(bottom = 6.dp)) {
                 DayLineView(blocks, at, accent, Modifier.fillMaxWidth().height(if (size == TileSize.LARGE) 26.dp else 20.dp), said)
@@ -1151,10 +1212,14 @@ private fun followupsModel(): TileModel {
     val week = remember(list) { lastWeek(list.mapNotNull { dateSeconds(it.date) }, LocalDate.now(), java.time.ZoneId.systemDefault()) }
     val accent = MaterialTheme.colorScheme.primary
     val newest = list.maxByOrNull { it.date }
+    val days = LocalTileOptions.current.days
+    val series = remember(list, days) { Stats.bucket(list.mapNotNull { dateSeconds(it.date) }, days, LocalDate.now(), java.time.ZoneId.systemDefault()) }
     return TileModel(
         number = "${list.size}", label = newest?.title ?: if (list.size == 1) "follow-up" else "follow-ups",
         rows = list.map { e -> TileRow(e.id, e.title, e.summary.ifBlank { null }, dot = accent) },
         loaded = state.value != null, empty = "No open follow-ups of yours.", error = state.problem(), retry = retry,
+        viz = VizData(count = list.size, series = listOf(VizSeries("New follow-ups", series, accent)), from = LocalDate.now().minusDays(days - 1L),
+            said = "New follow-ups, last $days days: ${series.sum()}."),
         strip = newThisWeek(week, accent),
         visual = newThisWeekRow(week, accent),
     )
@@ -1191,6 +1256,9 @@ private fun remindersModel(nav: Nav): TileModel {
     val accent = MaterialTheme.colorScheme.primary
     val due = list.count(::overdue)
     val week = remember(list) { lastWeek(list.mapNotNull { dateSeconds(it.string("created")) }, LocalDate.now(), java.time.ZoneId.systemDefault()) }
+    val days = LocalTileOptions.current.days
+    val series = remember(list, days) { Stats.bucket(list.mapNotNull { dateSeconds(it.string("created")) }, days, LocalDate.now(), java.time.ZoneId.systemDefault()) }
+    val remColors = paletteOf(listOf(held, accent))
     return TileModel(
         number = "${list.size}", label = if (due > 0) "$due due by today" else list.firstOrNull()?.string("title") ?: "open", tone = if (due > 0) held else null,
         rows = list.mapIndexed { i, r ->
@@ -1198,8 +1266,11 @@ private fun remindersModel(nav: Nav): TileModel {
                 dot = if (overdue(r)) held else outline, onClick = { nav.go(REMINDERS) })
         },
         loaded = state.value != null, empty = "No open reminders.", error = state.problem(), retry = retry,
+        viz = VizData(count = list.size, parts = listOf(VizPart("Due", due, remColors[0]), VizPart("Later", list.size - due, remColors[1])),
+            series = listOf(VizSeries("New reminders", series, accent)), from = LocalDate.now().minusDays(days - 1L),
+            said = "$due of ${list.size} due by today"),
         corner = if (list.isEmpty()) null else ({
-            RingChart(listOf(due, list.size - due), listOf(held, accent), Modifier.size(40.dp), thickness = 5.dp,
+            RingChart(listOf(due, list.size - due), remColors, Modifier.size(40.dp), thickness = 5.dp,
                 description = "$due of ${list.size} due by today")
         }),
         visual = newThisWeekRow(week, accent),
@@ -1224,6 +1295,8 @@ private fun goalsModel(nav: Nav): TileModel {
                 dot = accent, onClick = { nav.go(GOALS) }, progress = g.text("progress")?.toFloatOrNull()?.div(100f))
         },
         loaded = state.value != null, empty = "No goals yet.", error = state.problem(), retry = retry,
+        viz = VizData(count = list.size, limit = avg?.let { (it / 100).toFloat() }, limitLabel = "on average",
+            said = avg?.let { "Goals ${it.toInt()}% done on average" } ?: "${list.size} goals"),
         corner = avg?.let { a -> { Gauge((a / 100).toFloat(), accent, Modifier.size(44.dp), "Goals ${a.toInt()}% done on average") } },
     )
 }
@@ -1241,6 +1314,7 @@ private fun meetingNotesModel(nav: Nav): TileModel {
         number = "${entries.size}", label = entries.firstOrNull()?.title ?: "notes today",
         rows = entries.map { e -> TileRow(e.id, e.title, e.summary.ifBlank { null }, dot = outline, onClick = { nav.go(Screen.Entry(e.id)) }) },
         loaded = state.value != null || !state.loading, empty = "No meeting notes from today.", error = state.problem(), retry = retry,
+        viz = VizData(count = entries.size, said = "${entries.size} meeting notes today"),
         corner = if (entries.isEmpty()) null else ({ RingChart(List(entries.size) { 1 }, listOf(accent), Modifier.size(40.dp), thickness = 5.dp, gap = 12f) }),
     )
 }
@@ -1280,6 +1354,7 @@ private fun workingModel(data: HomeData, nav: Nav): TileModel {
             )
         },
         loaded = data.sessions.value != null, empty = "No Build session is working right now.",
+        viz = VizData(count = list.size, parts = listOf(VizPart("Working", list.size, running)), said = "${list.size} sessions working"),
         error = data.sessions.problem(), retry = data.retrySessions,
         corner = {
             RingChart(List(list.size) { 1 }, listOf(running), Modifier.size(44.dp), thickness = 5.dp, gap = if (list.size > 1) 14f else 0f,
@@ -1301,22 +1376,43 @@ private fun laneColors(): List<Color> =
 @Composable
 private fun factoriesModel(tile: Tile, data: HomeData, nav: Nav): TileModel {
     val all = data.factories.value.orEmpty()
-    val chosen = tile.option("factory")
+    val o = LocalTileOptions.current
+    val chosen = o.factory
     val list = chosen?.let { id -> all.filter { it.id == id }.ifEmpty { null } } ?: all
-    val colors = laneColors()
+    val colors = paletteOf(laneColors())
     val lanes = list.map { f -> f to Lanes.of(f.lanes, f.questions.size) }
     val total = Lanes.sum(lanes.map { it.second })
-    val stats = rememberStats(14, data).value
-    val done = stats?.takeIf { it.fromMac }?.series(StatMetric.FACTORY_DONE)
+    val metric = o.metricsFor(TileKind.FACTORIES).first()
+    val stats = rememberStats(o.days, data).value
+    val done = stats?.takeIf { it.fromMac }?.series(metric)
     val doneColor = extras.done.dot
     val runningDot = extras.running.dot
     val needs = extras.needsYou.dot
     val outline = MaterialTheme.colorScheme.outline
     return TileModel(
         number = "${list.count { it.status == "running" }}", label = if (list.size == 1) factoryStatusTitle(list[0].status).lowercase() else "running",
-        rows = emptyList(),
+        rows = list.map { f ->
+            TileRow(
+                f.id, f.name, factorySummary(f),
+                dot = when {
+                    f.questions.isNotEmpty() || (f.lanes["needsYou"] ?: 0) > 0 -> needs
+                    f.status == "running" -> runningDot
+                    else -> outline
+                },
+                live = f.status == "running",
+                onClick = { nav.go(Screen.FactoryBoard(f.id, f.name)) },
+            )
+        },
         loaded = data.factories.value != null, empty = if (list.isEmpty()) "No factories in this project." else "",
         error = data.factories.problem(), retry = data.retryFactories,
+        viz = VizData(
+            count = list.count { it.status == "running" },
+            parts = total.mapIndexed { i, (id, n) -> VizPart(Lanes.titles[id] ?: id, n, colors[i]) },
+            groups = lanes.map { (f, l) -> VizGroup(f.name, l.map { it.second }) },
+            series = done?.let { listOf(VizSeries(metric.perDay, it, doneColor)) }.orEmpty(),
+            from = stats?.days?.firstOrNull()?.date,
+            said = Lanes.spoken(total),
+        ),
         corner = if (list.isEmpty()) null else ({ RingChart(total.map { it.second }, colors, Modifier.size(44.dp), thickness = 6.dp, gap = 6f, description = Lanes.spoken(total)) }),
         visual = if (list.isEmpty()) null else ({ size ->
             val large = size == TileSize.LARGE
@@ -1341,15 +1437,15 @@ private fun factoriesModel(tile: Tile, data: HomeData, nav: Nav): TileModel {
             }
             val spark: List<@Composable () -> Unit> = if (done == null) emptyList() else listOf {
                 Row(verticalAlignment = Alignment.Bottom) {
-                    Caption("Done per day · ${done.sum()}", Modifier.padding(end = 10.dp))
+                    Caption("${if (metric == StatMetric.FACTORY_DONE) "Done" else "Merged"} per day · ${done.sum()}", Modifier.padding(end = 10.dp))
                     Spark(done, doneColor, Modifier.weight(1f).height(if (large) 40.dp else 18.dp), SparkStyle.BARS,
-                        description = TileSummary.stats(stats, StatMetric.FACTORY_DONE))
+                        description = TileSummary.stats(stats, metric))
                 }
             }
             FitColumn(bars + spark, gap = if (large) 8.dp else 5.dp) { hidden ->
                 Column {
                     val factoriesHidden = (hidden - spark.size).coerceAtLeast(0)
-                    Legend(total.filter { large || it.second > 0 }.map { (id, n) -> Triple(colors[Lanes.order.indexOf(id)], Lanes.titles[id] ?: id, n) })
+                    if (o.legend) Legend(total.filter { large || it.second > 0 }.map { (id, n) -> Triple(colors[Lanes.order.indexOf(id)], Lanes.titles[id] ?: id, n) })
                     if (factoriesHidden > 0) Caption("+$factoriesHidden more", Modifier.padding(top = 2.dp))
                 }
             }
@@ -1386,16 +1482,16 @@ private fun pullRequestsModel(nav: Nav): TileModel {
     val votes = mine.map { pr -> pr.objects("reviewers").mapNotNull { it.int("vote") } }
     val counts = PrStates.counts(reviews.size, votes)
     val accent = MaterialTheme.colorScheme.primary
-    val colors = listOf(accent, extras.waiting.dot, extras.done.dot, MaterialTheme.colorScheme.error)
+    val colors = paletteOf(listOf(accent, extras.waiting.dot, extras.done.dot, MaterialTheme.colorScheme.error))
     val icons = mapOf(
-        PrStates.Kind.WAITING to Icons.Outlined.Schedule, PrStates.Kind.APPROVED to Icons.Outlined.CheckCircle,
-        PrStates.Kind.CHANGES to Icons.Outlined.Cancel,
+        PrStates.Kind.WAITING to MwIcons.Thinking, PrStates.Kind.APPROVED to MwIcons.SuccessFill,
+        PrStates.Kind.CHANGES to MwIcons.Failed,
     )
     val said = counts.joinToString(", ") { (k, n) -> "${k.title} $n" }
     val rows = reviews.mapIndexed { i, r ->
         TileRow(r.text("id") ?: "p$i", "!${r.text("id").orEmpty()} ${r.string("title").orEmpty()}",
             listOfNotNull("To review", r.string("author")?.takeIf { it.isNotBlank() }?.let { "by $it" }, r.string("repo")).joinToString(" · "),
-            dot = accent, icon = Icons.Outlined.RateReview, onClick = { nav.go(Screen.PullRequests) })
+            dot = accent, icon = MwIcons.PullRequest, onClick = { nav.go(Screen.PullRequests) })
     } + mine.mapIndexed { i, pr ->
         val kind = PrStates.kindOf(votes[i])
         val color = colors[PrStates.Kind.entries.indexOf(kind)]
@@ -1407,6 +1503,7 @@ private fun pullRequestsModel(nav: Nav): TileModel {
         number = "${reviews.size}", label = "to review",
         rows = rows,
         loaded = state.value != null, empty = "No pull request waits for your review.", error = state.problem(), retry = retry,
+        viz = VizData(count = reviews.size, parts = counts.mapIndexed { i, (k, n) -> VizPart(k.title, n, colors[i]) }, said = said),
         corner = { RingChart(values, colors, Modifier.size(44.dp), thickness = 6.dp, description = said) },
         visual = { size ->
             val large = size == TileSize.LARGE
@@ -1414,7 +1511,7 @@ private fun pullRequestsModel(nav: Nav): TileModel {
                 RingChart(values, colors, Modifier.size(if (large) 84.dp else 50.dp), thickness = if (large) 9.dp else 6.dp, description = said) {
                     Text("${values.sum()}", style = if (large) MaterialTheme.typography.titleLarge else MaterialTheme.typography.labelLarge, fontFamily = SpaceGrotesk)
                 }
-                Legend(counts.mapIndexed { i, (k, n) -> Triple(colors[i], k.title, n) }, Modifier.weight(1f).padding(start = 12.dp))
+                if (LocalTileOptions.current.legend) Legend(counts.mapIndexed { i, (k, n) -> Triple(colors[i], k.title, n) }, Modifier.weight(1f).padding(start = 12.dp))
             }
         },
         visualWhenEmpty = true,
@@ -1423,11 +1520,11 @@ private fun pullRequestsModel(nav: Nav): TileModel {
 }
 
 private fun typeIcon(type: String): ImageVector = when {
-    type.contains("bug", ignoreCase = true) -> Icons.Outlined.BugReport
-    type.contains("task", ignoreCase = true) -> Icons.Outlined.TaskAlt
-    type.contains("epic", ignoreCase = true) -> Icons.Outlined.Flag
-    type.contains("feature", ignoreCase = true) -> Icons.Outlined.Star
-    else -> Icons.Outlined.Bookmark
+    type.contains("bug", ignoreCase = true) -> MwIcons.Bug
+    type.contains("task", ignoreCase = true) -> MwIcons.Task
+    type.contains("epic", ignoreCase = true) -> MwIcons.Epic
+    type.contains("feature", ignoreCase = true) -> MwIcons.Feature
+    else -> MwIcons.Bookmark
 }
 
 /** My work and Backlog: a bar by where the items are (new, active, in review, done), and their types with icons. */
@@ -1440,15 +1537,20 @@ private fun workItemsModel(nav: Nav, mine: Boolean): TileModel {
     }
     val items = state.value.orEmpty()
     val outline = MaterialTheme.colorScheme.outline
-    val colors = listOf(outline, extras.running.dot, extras.waiting.dot, extras.done.dot, MaterialTheme.colorScheme.outlineVariant)
+    val colors = paletteOf(listOf(outline, extras.running.dot, extras.waiting.dot, extras.done.dot, MaterialTheme.colorScheme.outlineVariant))
     val counts = remember(items) { WorkStates.counts(items.map { it.state to it.stage }) }
     val types = remember(items) { WorkStates.types(items.map { it.type }) }
+    val byType = remember(items) {
+        types.map { (t, _) -> VizGroup(t, WorkStates.counts(items.filter { it.type == t }.map { it.state to it.stage }).map { it.second }) }
+    }
     val said = counts.filter { it.second > 0 }.joinToString(", ") { (b, n) -> "${b.title} $n" }
     return TileModel(
         number = "${items.size}", label = if (mine) "assigned to you" else "open items",
         rows = items.map { w -> TileRow("${w.id}", "#${w.id} ${w.title}", listOf(w.type, w.state).filter { it.isNotBlank() }.joinToString(" · "),
             dot = outline, icon = typeIcon(w.type), onClick = { nav.go(Screen.WorkItemDetail(w.raw)) }) },
         loaded = state.value != null, empty = if (mine) "Nothing is assigned to you." else "The backlog is empty.", error = state.problem(), retry = retry,
+        viz = VizData(count = items.size, parts = counts.mapIndexed { i, (b, n) -> VizPart(b.title, n, colors[i]) }, groups = byType, said = said),
+        own = setOf(TileVisual.SEGMENTED),
         strip = if (items.isEmpty()) null else ({
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 SegmentBar(counts.map { it.second }, colors, Modifier.fillMaxWidth().height(10.dp), said)
@@ -1492,7 +1594,8 @@ private fun latestBuildModel(tile: Tile, nav: Nav): TileModel {
             app.deliveries.replaceScope(scopeId, r.objects("deliveries").mapNotNull(dk.langkilde.mindwheel.delivery.Delivery::parse))
         }
     }
-    val target = tile.option("target")
+    val o = LocalTileOptions.current
+    val target = o.target
     val list = deliveries.filter { target == null || it.target == target }
     val sorted = list.sortedByDescending { it.created ?: Double.NEGATIVE_INFINITY }
     val cells = BuildStrip.of(list.map { BuildStrip.Build(it.created, it.state, it.hasFailed, it.isBuilding) })
@@ -1507,6 +1610,22 @@ private fun latestBuildModel(tile: Tile, nav: Nav): TileModel {
     }
     val latest = sorted.firstOrNull()
     val (w, tone) = latest?.let(::words) ?: ("no builds yet" to null)
+    val cellColors = paletteOf(listOf(done, failed, running, extras.idle.dot))
+    val zone = java.time.ZoneId.systemDefault()
+    val okDays = remember(list, o.days) { Stats.bucket(list.filter { !it.hasFailed && !it.isBuilding }.mapNotNull { it.created }, o.days, LocalDate.now(), zone) }
+    val failedDays = remember(list, o.days) { Stats.bucket(list.filter { it.hasFailed }.mapNotNull { it.created }, o.days, LocalDate.now(), zone) }
+    val from = LocalDate.now().minusDays(o.days - 1L)
+    val viz = VizData(
+        count = list.size,
+        parts = listOf(
+            VizPart("Worked", cells.count { it == BuildStrip.Cell.OK }, cellColors[0]), VizPart("Failed", cells.count { it == BuildStrip.Cell.FAILED }, cellColors[1]),
+            VizPart("Building", cells.count { it == BuildStrip.Cell.BUILDING }, cellColors[2]), VizPart("Sent", cells.count { it == BuildStrip.Cell.SENT }, cellColors[3]),
+        ),
+        groups = okDays.indices.map { i -> VizGroup(from.plusDays(i.toLong()).dayOfMonth.toString(), listOf(okDays[i], failedDays[i])) },
+        series = listOf(VizSeries("Worked", okDays, done), VizSeries("Failed", failedDays, failed)), from = from,
+        groupKeys = listOf(VizPart("Worked", okDays.sum(), cellColors[0]), VizPart("Failed", failedDays.sum(), cellColors[1])),
+        said = BuildStrip.spoken(cells),
+    )
     val now = nowSeconds()
     return TileModel(
         number = latest?.let { d -> d.number?.let { "#$it" } ?: w.replaceFirstChar { it.uppercase() } } ?: "–",
@@ -1517,7 +1636,7 @@ private fun latestBuildModel(tile: Tile, nav: Nav): TileModel {
                 onClick = { nav.go(Screen.Test) })
         },
         empty = if (latest == null) "No test builds yet." else "",
-        loaded = state.value != null || deliveries.isNotEmpty(), error = state.problem().takeIf { deliveries.isEmpty() }, retry = retry,
+        loaded = state.value != null || deliveries.isNotEmpty(), error = state.problem().takeIf { deliveries.isEmpty() }, retry = retry, viz = viz,
         strip = { BuildStripView(cells, Modifier.fillMaxSize()) },
         visual = if (latest == null) null else ({ size ->
             val large = size == TileSize.LARGE
@@ -1551,6 +1670,8 @@ private fun outsideModel(nav: Nav): TileModel {
         rows = list.map { o: OutsideSession -> TileRow(o.id, o.title, o.caption(), dot = if (o.activeNow) running else outline, live = o.activeNow,
             onClick = { nav.go(Screen.OutsideSession(o.id, o.title)) }) },
         loaded = state.value != null, empty = "No sessions started outside MindWheel.", error = state.problem(), retry = retry,
+        viz = VizData(count = active, parts = paletteOf(listOf(running, outline)).let { c -> listOf(VizPart("Active", active, c[0]), VizPart("Idle", list.size - active, c[1])) },
+            said = "$active of ${list.size} active now"),
         corner = if (list.isEmpty()) null else ({
             RingChart(listOf(active, list.size - active), listOf(running, outline), Modifier.size(40.dp), thickness = 5.dp, spin = active > 0,
                 description = "$active of ${list.size} active now")
@@ -1619,16 +1740,25 @@ private fun ringPalette(): Map<StatMetric, Color> {
  */
 @Composable
 private fun statisticsModel(tile: Tile, data: HomeData): TileModel {
-    val o = StatOptions.of(tile)
+    val to = LocalTileOptions.current
+    val chart = when (to.visualFor(TileKind.STATISTICS)) {
+        TileVisual.LINE -> StatChart.LINE
+        TileVisual.AREA -> StatChart.AREA
+        TileVisual.RING -> StatChart.RING
+        TileVisual.HEATMAP -> StatChart.HEATMAP
+        else -> StatChart.BARS
+    }
+    val o = StatOptions(chart, to.metricsFor(TileKind.STATISTICS), to.days)
     val loaded = rememberStats(o.days, data)
     val stats = loaded.value
     val metrics = if (stats == null) o.metrics else o.metrics.filter { it in stats.counted }.ifEmpty { listOf(StatMetric.SESSIONS) }
     val missing = stats != null && o.metrics.any { it !in stats.counted }
     val m1 = metrics.first()
     val m2 = metrics.getOrNull(1)
-    val c1 = metricColor(m1, 0)
-    val c2 = m2?.let { metricColor(it, 1) } ?: c1
-    val palette = ringPalette()
+    val pair = paletteOf(listOf(metricColor(m1, 0), m2?.let { metricColor(it, 1) } ?: metricColor(m1, 0)))
+    val c1 = pair[0]
+    val c2 = if (m2 != null) pair[1] else c1
+    val palette = ringPalette().let { p -> val keys = p.keys.toList(); keys.zip(paletteOf(keys.map { p.getValue(it) })).toMap() }
     val said = stats?.let { s -> metrics.joinToString(" ") { TileSummary.stats(s, it) } } ?: ""
     val ringMetrics = stats?.let { s -> StatMetric.entries.filter { it in s.counted && s.total(it) > 0 } }.orEmpty()
 
@@ -1653,6 +1783,16 @@ private fun statisticsModel(tile: Tile, data: HomeData): TileModel {
         number = if (o.chart == StatChart.RING) stats?.let { s -> "${ringMetrics.sumOf(s::total)}" } else total?.let { "$it" },
         label = (if (o.chart == StatChart.RING) "in all" else m1.title.lowercase()) + " · ${o.days} d",
         loaded = stats != null, error = loaded.problem(), empty = "",
+        own = setOf(TileVisual.BARS, TileVisual.LINE, TileVisual.AREA, TileVisual.RING, TileVisual.HEATMAP),
+        viz = VizData(
+            count = total,
+            series = stats?.let { s -> metrics.mapIndexed { i, m -> VizSeries(m.title, s.series(m), if (i == 0) c1 else c2) } }.orEmpty(),
+            from = stats?.days?.firstOrNull()?.date,
+            parts = stats?.let { s -> ringMetrics.map { VizPart(it.title, s.total(it), palette.getValue(it)) } }.orEmpty(),
+            groups = stats?.let { s -> s.days.map { d -> VizGroup(d.date.dayOfMonth.toString(), metrics.map { d[it] }) } }.orEmpty(),
+            groupKeys = stats?.let { s -> metrics.mapIndexed { i, m -> VizPart(m.title, s.total(m), if (i == 0) c1 else c2) } }.orEmpty(),
+            said = said,
+        ),
         corner = if (cornerChart) ({ chart(Modifier.size(46.dp), small = true) }) else null,
         strip = if (!cornerChart) ({ chart(Modifier.fillMaxSize(), small = true) }) else null,
         visual = { size ->
@@ -1696,83 +1836,187 @@ private fun statisticsModel(tile: Tile, data: HomeData): TileModel {
 }
 
 /**
- * A tile's own options, in a sheet: the Statistics tile's chart, what it counts and over how long; which factory the
- * Factories tile follows; which app Latest builds shows. Each choice applies at once.
+ * Customise a tile, in a glass sheet: a live preview of the tile at its size stays at the top while the choices under it
+ * change it at once. Its visual (a row of small previews of those that fit its data), its colour and palette, the
+ * details that apply to it (rows, legend, values, subtitle, range, what it counts, which factory or app, density) and
+ * the card it sits on. Reset to default at the foot. Every choice is segmented pills or chips that wrap, never a menu.
  */
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
-private fun TileOptionsSheet(tile: Tile, data: HomeData, onSave: (Map<String, String>) -> Unit, onDismiss: () -> Unit) {
+private fun TileOptionsSheet(tile: Tile, data: HomeData, nav: Nav, onSave: (Map<String, String>) -> Unit, onDismiss: () -> Unit) {
     val app = LocalApp.current
     val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheet, containerColor = MaterialTheme.colorScheme.surfaceContainer) {
-        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(bottom = 24.dp)) {
-            Text("${tile.kind.title} options", style = MaterialTheme.typography.titleLarge, modifier = Modifier.semantics { heading() })
-            when (tile.kind) {
-                TileKind.STATISTICS -> {
-                    var o by remember { mutableStateOf(StatOptions.of(tile)) }
-                    fun set(n: StatOptions) { o = n; onSave(n.toOptions()) }
-                    val hello by app.connection.lastHello.collectAsState()
-                    val hasStats = "stats" in (hello?.features ?: emptySet())
-                    SectionTitle("Chart")
-                    ChipFlow {
-                        StatChart.entries.forEach { c -> FilterChip(selected = o.chart == c, onClick = { set(o.copy(chart = c)) }, label = { Text(c.title) }) }
-                    }
-                    SectionTitle("What it counts")
-                    ChipFlow {
-                        StatMetric.entries.forEach { m ->
-                            val on = m in o.metrics
-                            FilterChip(selected = on, onClick = {
-                                val next = when {
-                                    on && o.metrics.size > 1 -> o.metrics - m
-                                    on -> o.metrics
-                                    o.metrics.size >= 2 -> listOf(o.metrics.last(), m)
-                                    else -> o.metrics + m
-                                }
-                                set(o.copy(metrics = next))
-                            }, label = { Text(m.title) })
-                        }
-                    }
-                    Text(
-                        "Pick one, or two to compare them" + if (o.chart == StatChart.RING) ". The ring shows every count's share." else ".",
-                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp),
-                    )
-                    if (!hasStats) Text(
-                        "MindWheel on this Mac doesn't count these yet, so the phone counts sessions and builds itself. Update MindWheel on the Mac for the rest.",
-                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp),
-                    )
-                    SectionTitle("Over")
-                    ChipFlow {
-                        StatRanges.forEach { d -> FilterChip(selected = o.days == d, onClick = { set(o.copy(days = d)) }, label = { Text("$d days") }) }
+    var o by remember(tile.kind) { mutableStateOf(TileOptions.of(tile)) }
+    fun set(n: TileOptions) { o = n; onSave(n.toOptions()) }
+    val kind = tile.kind
+    val shapes = TileVisuals.shapes(kind)
+    val visuals = TileVisuals.allowed(kind)
+    val visual = o.visualFor(kind)
+    ModalBottomSheet(
+        onDismissRequest = onDismiss, sheetState = sheet, containerColor = glassSheetColor(),
+        shape = RoundedCornerShape(topStart = Radii.tile, topEnd = Radii.tile), tonalElevation = 0.dp,
+    ) {
+        GlassSheetEffect()
+        Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp)) {
+            Text("Customise ${kind.title}", style = MaterialTheme.typography.titleLarge, modifier = Modifier.semantics { heading() })
+            // The tile as it will look, at its size, kept in view while the choices scroll under it.
+            BoxWithConstraints(Modifier.fillMaxWidth().padding(top = 12.dp, bottom = 8.dp), contentAlignment = Alignment.Center) {
+                val gap = 12.dp
+                val cell = ((maxWidth - gap) / 2) * if (tile.size == TileSize.LARGE) 0.72f else 0.9f
+                val w = if (tile.size == TileSize.SMALL) cell else cell * 2 + gap
+                val h = if (tile.size == TileSize.LARGE) cell * 2 + gap else cell
+                val preview = tile.copy(options = o.toOptions())
+                TileLook(o) {
+                    Box(Modifier.size(w, h).clearAndSetSemantics { contentDescription = "Preview of ${kind.title}" }) {
+                        TileBackground(lifted = false, editing = false, onClick = {}, style = o.style)
+                        TileView(preview, rememberTileModel(preview, data, nav), o, editing = false, onRemove = {}, onSize = {}, onOpen = {})
                     }
                 }
-                TileKind.FACTORIES -> {
-                    var chosen by remember { mutableStateOf(tile.option("factory")) }
-                    SectionTitle("Which factory")
-                    ChipFlow {
-                        FilterChip(selected = chosen == null, onClick = { chosen = null; onSave(emptyMap()) }, label = { Text("All factories") })
-                        data.factories.value.orEmpty().forEach { f ->
-                            FilterChip(selected = chosen == f.id, onClick = { chosen = f.id; onSave(mapOf("factory" to f.id)) }, label = { Text(f.name) })
-                        }
-                    }
-                }
-                TileKind.LATEST_BUILD -> {
-                    val deliveries by app.deliveries.list.collectAsState()
-                    val targets = deliveries.mapNotNull { d -> d.target?.let { it to d.title } }.distinctBy { it.first }
-                    var chosen by remember { mutableStateOf(tile.option("target")) }
-                    SectionTitle("Which app")
-                    ChipFlow {
-                        FilterChip(selected = chosen == null, onClick = { chosen = null; onSave(emptyMap()) }, label = { Text("Every app") })
-                        targets.forEach { (id, title) ->
-                            FilterChip(selected = chosen == id, onClick = { chosen = id; onSave(mapOf("target" to id)) }, label = { Text(title) })
-                        }
-                    }
-                    if (targets.isEmpty()) Text("No builds yet to choose from.", style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp))
-                }
-                else -> {}
             }
-            Box(Modifier.fillMaxWidth().padding(top = 16.dp), contentAlignment = Alignment.CenterEnd) {
+        }
+        Column(Modifier.fillMaxWidth().weight(1f, fill = false).verticalScroll(rememberScrollState()).padding(horizontal = 20.dp).padding(bottom = 28.dp)) {
+            if (visuals.isNotEmpty()) {
+                SectionTitle("Visual")
+                TileLook(o) {
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        visuals.forEach { v -> VisualChoice(v, v == visual) { set(o.copy(visual = v)) } }
+                    }
+                }
+            }
+            SectionTitle("Colour")
+            ColorChoices(o.color) { set(o.copy(color = it)) }
+            if (DataShape.BREAKDOWN in shapes || DataShape.GROUPS in shapes) {
+                SectionTitle("Palette")
+                Pills(TilePalette.entries.map { it to it.title }, o.palette) { set(o.copy(palette = it)) }
+            }
+            SectionTitle("Details")
+            Pills(
+                listOfNotNull("subtitle" to "Subtitle", ("legend" to "Legend").takeIf { TileVisuals.hasLegend(visual) || kind == TileKind.FACTORIES }, "values" to "Values"),
+                null, multi = setOfNotNull("subtitle".takeIf { o.subtitle }, "legend".takeIf { o.legend }, "values".takeIf { o.values }),
+            ) { k ->
+                set(when (k) { "subtitle" -> o.copy(subtitle = !o.subtitle); "legend" -> o.copy(legend = !o.legend); else -> o.copy(values = !o.values) })
+            }
+            if (DataShape.LIST in shapes) {
+                Caption("Rows", Modifier.padding(top = 12.dp, bottom = 4.dp))
+                Pills(listOf<Pair<Int?, String>>(null to "Auto") + (1..8).map { it to "$it" }, o.rows) { set(o.copy(rows = it)) }
+                Caption("Density", Modifier.padding(top = 12.dp, bottom = 4.dp))
+                Pills(TileDensity.entries.map { it to it.title }, o.density) { set(o.copy(density = it)) }
+            }
+            if (TileVisuals.usesRange(kind, visual)) {
+                Caption("Range", Modifier.padding(top = 12.dp, bottom = 4.dp))
+                Pills(StatRanges.map { it to "$it days" }, o.days) { set(o.copy(days = it)) }
+            }
+            val metrics = TileVisuals.metrics(kind)
+            if (metrics.isNotEmpty()) {
+                Caption(if (kind == TileKind.STATISTICS) "What it counts · one, or two to compare" else "What it counts", Modifier.padding(top = 12.dp, bottom = 4.dp))
+                val chosen = o.metricsFor(kind)
+                Pills(metrics.map { it to it.title }, null, multi = chosen.map { it.id }.toSet().let { ids -> metrics.filter { it.id in ids }.toSet() }) { m ->
+                    val next = when {
+                        kind != TileKind.STATISTICS -> listOf(m)
+                        m in chosen && chosen.size > 1 -> chosen - m
+                        m in chosen -> chosen
+                        chosen.size >= 2 -> listOf(chosen.last(), m)
+                        else -> chosen + m
+                    }
+                    set(o.copy(metrics = next))
+                }
+                val hello by app.connection.lastHello.collectAsState()
+                if ("stats" !in (hello?.features ?: emptySet())) Text(
+                    "MindWheel on this Mac doesn't count these yet, so the phone counts sessions and builds itself. Update MindWheel on the Mac for the rest.",
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp),
+                )
+            }
+            if (kind == TileKind.FACTORIES) {
+                Caption("Which factory", Modifier.padding(top = 12.dp, bottom = 4.dp))
+                Pills(listOf<Pair<String?, String>>(null to "All factories") + data.factories.value.orEmpty().map { it.id to it.name }, o.factory) { set(o.copy(factory = it)) }
+            }
+            if (kind == TileKind.LATEST_BUILD) {
+                val deliveries by app.deliveries.list.collectAsState()
+                val targets = deliveries.mapNotNull { d -> d.target?.let { it to d.title } }.distinctBy { it.first }
+                Caption("Which app", Modifier.padding(top = 12.dp, bottom = 4.dp))
+                Pills(listOf<Pair<String?, String>>(null to "Every app") + targets, o.target) { set(o.copy(target = it)) }
+            }
+            SectionTitle("Tile")
+            Pills(TileStyle.entries.map { it to if (it == TileStyle.TINTED) "Tinted" else it.title }, o.style) { set(o.copy(style = it)) }
+            Row(Modifier.fillMaxWidth().padding(top = 20.dp), verticalAlignment = Alignment.CenterVertically) {
+                OutlinedButton(onClick = { set(TileOptions()) }, enabled = o != TileOptions()) { Text("Reset to default") }
+                Spacer(Modifier.weight(1f))
                 Button(onClick = onDismiss) { Text("Done") }
+            }
+        }
+    }
+}
+
+/** One visual to pick: a small preview of it in the tile's colours, with its name under it. */
+@Composable
+private fun VisualChoice(v: TileVisual, selected: Boolean, onClick: () -> Unit) {
+    val accent = MaterialTheme.colorScheme.primary
+    val shape = RoundedCornerShape(Radii.chip)
+    Column(
+        Modifier.width(74.dp).clip(shape)
+            .clickable(role = androidx.compose.ui.semantics.Role.RadioButton, onClick = onClick)
+            .semantics { this.selected = selected; contentDescription = v.title }
+            .padding(vertical = 2.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Box(
+            Modifier.size(width = 70.dp, height = 48.dp).glass(shape, lifted = selected, look = if (selected) GlassLook.TINTED else GlassLook.GLASS, tint = accent)
+                .let { if (selected) it.border(1.5.dp, accent, shape) else it },
+            contentAlignment = Alignment.Center,
+        ) { VisualSample(v, Modifier.fillMaxSize().padding(6.dp)) }
+        Text(v.title, style = MaterialTheme.typography.labelSmall, maxLines = 2, textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+            color = if (selected) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp))
+    }
+}
+
+/** Auto and the curated colours as swatches that wrap; the chosen one ringed, its name above. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun ColorChoices(chosen: TileColor, onPick: (TileColor) -> Unit) {
+    val dark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    val auto = MaterialTheme.colorScheme.primary
+    Text(chosen.title + if (chosen == TileColor.AUTO) " · the mode's colour" else "", style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(bottom = 6.dp))
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        TileColor.entries.forEach { c ->
+            val color = if (c == TileColor.AUTO) auto else c.tone(dark)
+            val on = c == chosen
+            Box(
+                Modifier.size(34.dp).clip(CircleShape)
+                    .clickable(role = androidx.compose.ui.semantics.Role.RadioButton) { onPick(c) }
+                    .semantics { selected = on; contentDescription = c.title }
+                    .drawBehind {
+                        val r = size.minDimension / 2
+                        if (on) drawCircle(color, r, style = androidx.compose.ui.graphics.drawscope.Stroke(2.dp.toPx()))
+                        drawCircle(color, r - if (on) 5.dp.toPx() else 2.dp.toPx())
+                        if (c == TileColor.AUTO) drawCircle(Color.White.copy(alpha = 0.9f), 3.dp.toPx())
+                    },
+            )
+        }
+    }
+}
+
+/**
+ * Choices as pills in a row that wraps whole pills: one chosen ([selected]), or with [multi] any number on and off.
+ * The chosen ones are filled in the accent.
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun <T> Pills(options: List<Pair<T, String>>, selected: T?, multi: Set<T>? = null, onPick: (T) -> Unit) {
+    val cs = MaterialTheme.colorScheme
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        options.forEach { (v, title) ->
+            val on = if (multi != null) v in multi else v == selected
+            val shape = RoundedCornerShape(Radii.chip)
+            Box(
+                Modifier.heightIn(min = 36.dp).clip(shape)
+                    .let { if (on) it.background(cs.primary.copy(alpha = 0.18f), shape).border(1.dp, cs.primary.copy(alpha = 0.55f), shape) else it.glass(shape) }
+                    .clickable(role = if (multi != null) androidx.compose.ui.semantics.Role.Checkbox else androidx.compose.ui.semantics.Role.RadioButton) { onPick(v) }
+                    .semantics { this.selected = on }
+                    .padding(horizontal = 14.dp, vertical = 8.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(title, style = MaterialTheme.typography.labelLarge, color = if (on) cs.onSurface else cs.onSurfaceVariant, maxLines = 1)
             }
         }
     }
@@ -1799,7 +2043,11 @@ private fun AddTileSheet(
         "${layout.mode.title} only" to missing.filter { it.modes.size == 1 },
         "In both modes" to missing.filter { it.modes.size > 1 },
     ).filter { it.second.isNotEmpty() }
-    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheet, containerColor = MaterialTheme.colorScheme.surfaceContainer) {
+    ModalBottomSheet(
+        onDismissRequest = onDismiss, sheetState = sheet, containerColor = glassSheetColor(),
+        shape = RoundedCornerShape(topStart = Radii.tile, topEnd = Radii.tile), tonalElevation = 0.dp,
+    ) {
+        GlassSheetEffect()
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(bottom = 24.dp)) {
             Text("Add a tile", style = MaterialTheme.typography.titleLarge, modifier = Modifier.semantics { heading() })
             if (missing.isEmpty()) ListEmptyState("Every tile is on this Home already.")
@@ -1830,7 +2078,7 @@ private fun AddTileRow(kind: TileKind, data: HomeData, nav: Nav, onAdd: (TileSiz
             val h = if (size == TileSize.LARGE) cell * 2 + gap else cell
             Box(Modifier.size(w, h).clearAndSetSemantics { contentDescription = "Preview of ${kind.title}, ${size.title.lowercase()}" }) {
                 TileBackground(lifted = false, editing = false, onClick = {})
-                TileView(Tile(kind, size), rememberTileModel(Tile(kind, size), data, nav), editing = false, onRemove = {}, onSize = {}, onOpen = {})
+                TileView(Tile(kind, size), rememberTileModel(Tile(kind, size), data, nav), TileOptions(), editing = false, onRemove = {}, onSize = {}, onOpen = {})
             }
         }
     }

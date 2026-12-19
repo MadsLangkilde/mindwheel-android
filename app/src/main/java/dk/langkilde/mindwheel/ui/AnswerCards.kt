@@ -7,9 +7,6 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.size
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.outlined.ViewKanban
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LocalContentColor
@@ -78,12 +75,12 @@ fun TrackerAskCard(session: String, ask: TrackerAsk, modifier: Modifier = Modifi
         modifier = modifier.fillMaxWidth().padding(top = 6.dp)) {
         Column(Modifier.padding(start = 16.dp, end = 4.dp, top = 4.dp, bottom = 12.dp).animateContentSize()) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Outlined.ViewKanban, contentDescription = null, modifier = Modifier.size(18.dp))
+                Icon(MwIcons.WorkItem, contentDescription = null, modifier = Modifier.size(18.dp))
                 Text("Move #${ask.workItem} on the board?", style = MaterialTheme.typography.titleSmall,
                     modifier = Modifier.weight(1f).padding(start = 8.dp).semantics { heading() })
                 IconButton(onClick = { send(TrackerAsk.answer(session, null, false, null, dismiss = true)) }, enabled = !busy,
                     modifier = Modifier.semantics { contentDescription = "Close without moving" }) {
-                    Icon(Icons.Default.Close, contentDescription = null)
+                    Icon(MwIcons.Close, contentDescription = null)
                 }
             }
             Column(Modifier.padding(end = 12.dp).semantics(mergeDescendants = true) { contentDescription = ask.question }) {

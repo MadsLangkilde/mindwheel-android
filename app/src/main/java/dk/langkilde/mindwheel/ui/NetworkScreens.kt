@@ -15,14 +15,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Computer
-import androidx.compose.material.icons.filled.Group
-import androidx.compose.material.icons.filled.Lock
-import androidx.compose.material.icons.filled.Person
-import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.Button
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -117,7 +110,7 @@ fun NearbyMindWheels(nav: Nav) {
                         NearbyMindWheel.Kind.JOINED -> ::open
                         NearbyMindWheel.Kind.NEW -> if (l.takesOthers) ::open else null
                     },
-                    leading = { IconBadge(Icons.Default.Computer, size = 36.dp) },
+                    leading = { IconBadge(MwIcons.Desktop, size = 36.dp) },
                     divider = i < list.lastIndex,
                     trailing = when (n.kind) {
                         NearbyMindWheel.Kind.ACTIVE_MAC -> ({ StatusChip("Yours", Status.RUNNING) })
@@ -266,7 +259,7 @@ fun OtherMindWheelsScreen(nav: Nav, invite: String?) {
                     if (c == null || st == GuestState.Idle) app.guests.connect(l)
                     nav.go(Screen.GuestMindWheel(l.id))
                 },
-                leading = { IconBadge(Icons.Default.Computer, size = 36.dp) },
+                leading = { IconBadge(MwIcons.Desktop, size = 36.dp) },
                 trailing = { StatusChip(if (st == GuestState.Admitted) "Connected" else if (st is GuestState.Pending) "Waiting" else "Off", stateStatus(st)) },
             )
         }
@@ -337,7 +330,7 @@ fun GuestMindWheelScreen(nav: Nav, id: String) {
         }
         if (state == GuestState.Admitted) {
             item { SectionTitle("Shared with you") }
-            if (factories.isEmpty()) item { EmptyState("Nothing shared with you yet.", icon = Icons.Default.Lock) }
+            if (factories.isEmpty()) item { EmptyState("Nothing shared with you yet.", icon = MwIcons.Lock) }
             items(factories, key = { it.id }) { f ->
                 ListRow(f.name, subtitle = "${factoryStatusTitle(f.status)} · you: ${f.role}",
                     onClick = { nav.go(Screen.GuestFactory(id, f.id, f.name)) },
@@ -379,7 +372,7 @@ fun GuestFactoryScreen(nav: Nav, mindwheel: String, factoryId: String) {
         }
     }
     val key = jsonOf("factory" to f.id)
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = 24.dp)) {
+    Column(Modifier.fillMaxSize().scrollUnderBars().padding(bottom = 24.dp)) {
         val owner = welcome?.ownerName?.ifBlank { null } ?: link.owner.ifBlank { "someone else" }
         Text("Runs on ${link.name} · $owner's · you're ${if (welcome?.youAreOwner == true) "the owner" else f.role}",
             style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 8.dp))
@@ -463,18 +456,18 @@ fun NetworkScreen(nav: Nav) {
                 }
             }
             item { SectionTitle("People") }
-            if (n.people.isEmpty()) item { EmptyState("Nobody has joined yet.", icon = Icons.Default.Group) }
+            if (n.people.isEmpty()) item { EmptyState("Nobody has joined yet.", icon = MwIcons.People) }
             items(n.people, key = { it.id }) { p ->
                 var menu by remember { mutableStateOf(false) }
                 ListRow(
                     p.name.ifBlank { "Unnamed" },
                     subtitle = listOf(p.email, if (p.connected.isNotEmpty()) "connected from ${p.connected.joinToString()}" else p.devices.joinToString(),
                         when (p.status) { "owner" -> "you"; "blocked" -> "blocked"; else -> "" }).filter { it.isNotBlank() }.joinToString(" · "),
-                    leading = { IconBadge(Icons.Default.Person, size = 36.dp) },
+                    leading = { IconBadge(MwIcons.Person, size = 36.dp) },
                     trailing = {
                         Box {
-                            IconButton(onClick = { menu = true }) { Icon(Icons.Default.Settings, contentDescription = "Change ${p.name}") }
-                            DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                            IconButton(onClick = { menu = true }) { Icon(MwIcons.Settings, contentDescription = "Change ${p.name}") }
+                            GlassDropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                                 DropdownMenuItem(text = { Text("Allowed") }, onClick = { menu = false; act("network.person", jsonOf("id" to p.id, "status" to "approved")) })
                                 DropdownMenuItem(text = { Text("It's me (full access)") }, onClick = { menu = false; act("network.person", jsonOf("id" to p.id, "status" to "owner")) })
                                 DropdownMenuItem(text = { Text("Block") }, onClick = { menu = false; act("network.person", jsonOf("id" to p.id, "status" to "blocked")) })
@@ -527,7 +520,7 @@ fun FactorySharingScreen(nav: Nav, id: String) {
         if (s.rules.none { it.who == a }) sharing = s.copy(rules = s.rules + AccessRule(java.util.UUID.randomUUID().toString(), a, FactoryRole.VIEWER.permissions))
         query = ""
     }
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = 24.dp)) {
+    Column(Modifier.fillMaxSize().scrollUnderBars().padding(bottom = 24.dp)) {
         SectionTitle("Who sees it")
         ChipFlow {
             Choice("Private", !s.isOpen) { sharing = s.copy(visibility = "private") }
@@ -544,7 +537,7 @@ fun FactorySharingScreen(nav: Nav, id: String) {
                 trailing = {
                     Box {
                         TextButton(onClick = { menu = true }) { Text("Change") }
-                        DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                        GlassDropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                             FactoryRole.entries.filter { it != FactoryRole.NONE }.forEach { role ->
                                 DropdownMenuItem(text = { Text(role.title) }, onClick = {
                                     menu = false
@@ -558,7 +551,7 @@ fun FactorySharingScreen(nav: Nav, id: String) {
         }
         OutlinedTextField(query, { query = it }, label = { Text("Add someone by name or email") }, singleLine = true, modifier = Modifier.fillMaxWidth().padding(top = 8.dp))
         found.filter { f -> s.rules.none { it.who == f.who } }.forEach { f ->
-            ListRow(f.name.ifBlank { f.email }, subtitle = f.email, onClick = { add(f.who) }, leading = { IconBadge(Icons.Default.Person, size = 32.dp) })
+            ListRow(f.name.ifBlank { f.email }, subtitle = f.email, onClick = { add(f.who) }, leading = { IconBadge(MwIcons.Person, size = 32.dp) })
         }
         ChipFlow(Modifier.padding(top = 8.dp)) {
             if (query.contains('@')) OutlinedButton(onClick = { add(Audience("email", query.trim().lowercase())) }) { Text("Add ${query.trim()}") }

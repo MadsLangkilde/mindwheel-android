@@ -10,10 +10,6 @@ import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.KeyboardArrowDown
-import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material3.Button
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -80,7 +76,7 @@ fun FactoryEditorScreen(nav: Nav, id: String?, duplicate: Boolean) {
     var showLocal by remember { mutableStateOf(false) }
     var confirmDelete by remember { mutableStateOf(false) }
 
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = 24.dp)) {
+    Column(Modifier.fillMaxSize().scrollUnderBars().padding(bottom = 24.dp)) {
         LoadStatus(state, retry, skeletonRows = 6)
         (state.error)?.takeIf { it.contains("Update MindWheel") }?.let {
             Text("Until then, use All actions → Factories for start, pause and settings.", style = MaterialTheme.typography.bodySmall)
@@ -282,9 +278,9 @@ private fun StrategyRuleRow(
     Column(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text("Exception ${index + 1}", style = MaterialTheme.typography.labelMedium, modifier = Modifier.weight(1f))
-            IconButton(enabled = index > 0, onClick = { onMove(-1) }) { Icon(Icons.Default.KeyboardArrowUp, contentDescription = "Move up") }
-            IconButton(enabled = index < count - 1, onClick = { onMove(1) }) { Icon(Icons.Default.KeyboardArrowDown, contentDescription = "Move down") }
-            IconButton(onClick = onRemove) { Icon(Icons.Default.Delete, contentDescription = "Remove exception") }
+            IconButton(enabled = index > 0, onClick = { onMove(-1) }) { Icon(MwIcons.ChevronUp, contentDescription = "Move up") }
+            IconButton(enabled = index < count - 1, onClick = { onMove(1) }) { Icon(MwIcons.ChevronDown, contentDescription = "Move down") }
+            IconButton(onClick = onRemove) { Icon(MwIcons.Trash, contentDescription = "Remove exception") }
         }
         ChoiceField("When", r.match, matches.map { it.id to it.title }) { onChange(r.with(match = it)) }
         val needsValue = matches.firstOrNull { it.id == r.match }?.needsValue ?: r.needsValue
@@ -344,7 +340,7 @@ private fun CustomAskRow(
                 a.title, { onChange(a.with(title = it)) }, label = { Text("When to ask") }, singleLine = true, enabled = enabled,
                 isError = showProblem && a.title.isBlank(), modifier = Modifier.weight(1f),
             )
-            IconButton(onClick = onRemove) { Icon(Icons.Default.Delete, contentDescription = "Remove") }
+            IconButton(onClick = onRemove) { Icon(MwIcons.Trash, contentDescription = "Remove") }
         }
         OutlinedTextField(
             a.instruction, { onChange(a.with(instruction = it)) }, label = { Text("More for the session (optional)") },

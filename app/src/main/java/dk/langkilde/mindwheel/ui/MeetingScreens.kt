@@ -17,9 +17,6 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
-import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.HorizontalDivider
@@ -92,14 +89,14 @@ fun MeetingsScreen(nav: Nav) {
             }
             Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClick = { day = date.minusDays(1).toString() }) {
-                    Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, contentDescription = "Day before")
+                    Icon(MwIcons.ChevronLeft, contentDescription = "Day before")
                 }
                 Text(
                     date.format(DateTimeFormatter.ofLocalizedDate(FormatStyle.FULL)),
                     style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f),
                 )
                 IconButton(onClick = { day = date.plusDays(1).toString() }) {
-                    Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = "Day after")
+                    Icon(MwIcons.ChevronRight, contentDescription = "Day after")
                 }
             }
             ChipFlow {
@@ -296,7 +293,7 @@ fun MeetingDetailScreen(nav: Nav, id: String, title: String) {
             app.rpc.call("entry.get", jsonOf("id" to id)) to true
         }
     }
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = 16.dp)) {
+    Column(Modifier.fillMaxSize().scrollUnderBars().padding(bottom = 16.dp)) {
         val pair = state.value
         val o: JsonObject? = pair?.first
         Text(o?.string("title") ?: title, style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(vertical = 6.dp))

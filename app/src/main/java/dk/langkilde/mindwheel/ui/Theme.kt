@@ -164,12 +164,20 @@ val MindWheelType = BaseType.copy(
     bodySmall = BaseType.bodySmall.copy(fontFeatureSettings = Tabular),
 )
 
+/** One corner scale: 28 for tiles and sheets, 20 for cards, 14 for chips and fields, 10 for small parts. */
+object Radii {
+    val tile = 28.dp
+    val card = 20.dp
+    val chip = 14.dp
+    val small = 10.dp
+}
+
 val MindWheelShapes = Shapes(
     extraSmall = RoundedCornerShape(8.dp),
-    small = RoundedCornerShape(12.dp),
-    medium = RoundedCornerShape(18.dp),
-    large = RoundedCornerShape(22.dp),
-    extraLarge = RoundedCornerShape(32.dp),
+    small = RoundedCornerShape(Radii.small),
+    medium = RoundedCornerShape(Radii.chip),
+    large = RoundedCornerShape(Radii.card),
+    extraLarge = RoundedCornerShape(Radii.tile),
 )
 
 /** The brand palette, or the wallpaper's colours when the user turns that on (Android 12 and later). */

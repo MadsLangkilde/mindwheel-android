@@ -4,8 +4,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.items
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Layers
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.MaterialTheme
@@ -130,7 +128,7 @@ private fun InstanceCard(i: InstanceInfo, mac: String, open: Boolean, opening: B
             i.name,
             subtitle = listOfNotNull(i.path.takeIf { it.isNotBlank() }, i.projects?.let { plural(it, "project") }).joinToString(" · "),
             onClick = if (switchable) onSwitch else null,
-            leading = { IconBadge(Icons.Default.Layers, size = 36.dp) },
+            leading = { IconBadge(MwIcons.Instances, size = 36.dp) },
             divider = false,
             below = {
                 Column {

@@ -103,7 +103,10 @@ dots and shimmers rest. Each mode keeps its own selected tab and each tab its ow
 returns to exactly where you were; the app opens in the mode last used. When the
 other mode has something that waits for you, its segment carries the count.
 
-**Bottom tabs** (`NavigationBar`; a `NavigationRail` from 600 dp): Home, three places the user picks, and More.
+**Bottom tabs** (a floating glass capsule, `GlassTabBar` in `ui/GlassChrome.kt`; a `NavigationRail` from 600 dp):
+Home, three places the user picks, and More. The page scrolls under it and under the glass top bar; lists pad by the
+bars' heights so nothing is ever left hidden under them (`claimBars`/`scrollUnderBars`), and screens with a composer
+keep it above the bar.
 
 - Plan by default: Home · Sessions · Knowledge · Meetings · More.
 - Build by default: Home · Sessions · Factories · Work · More.
@@ -151,8 +154,15 @@ bar by state with the types; follow-ups and reminders new this week. **Statistic
 count's share or a calendar, for one count or two, over 7 to 90 days. Values grow, sweep or roll in; only live things
 loop, and nothing moves with the phone's animations off. Every chart has a spoken summary, and a visual that fills a
 tile keeps whole pieces and says "+N more" rather than cut one off. A tile that has never loaded shows a shimmer in
-its visual's shape. Statistics, Factories (one factory or all) and Latest builds (which app) have options: a gear on
-the tile in edit mode, or a tap on Statistics, opens them; they are kept with the layout. Edit (or a long press on a tile) lets you drag tiles into place while the
+its visual's shape. Every tile can be customised (`ui/TileOptions.kt`, drawn by `ui/TileVisualViews.kt`): its visual,
+from those that fit its data (a count, a series over time, a breakdown, groups, a list, a value against a limit: number,
+number and sparkline, bars, bars across, line, area, ring, gauge, segmented bar, stacked bars, dot grid, calendar,
+list, progress), its colour (Auto, the mode's, or ten that read on glass in light and dark, none orange or amber), how
+breakdowns are coloured (by meaning, shades, many colours), the details that apply (rows 1–8, legend, values, subtitle,
+range, what it counts, which factory or app, density) and its card (glass, tinted glass, solid). The gear in edit
+mode or a long press → Customise… opens a glass sheet with a live preview at the tile's size; options are kept with
+the layout per mode and Mac, and the Statistics tile's older options carry over. A long press that moves drags the
+tile instead. Edit lets you drag tiles into place while the
 others reflow (the lifted tile grows a little and glows), cycle a tile's size small → wide → large, remove it (–) and
 add others from a sheet with a preview at the real size; Reset to default is in the sheet. Layouts are kept on the phone per mode and per Mac instance, with the mode's last layout as the
 fallback. The old Home card setting became tiles once. Factories and Work open with a strip of small tiles (one per
@@ -164,11 +174,13 @@ Dark first: near-black ink (#0B0F12) under a faint radial glow of the mode's acc
 Plan is teal (#19A7B8 dark, #0B4F5C light), Build violet (#A78BFA dark, #6D28D9 light). What needs you is in the
 mode's accent; coral is only the tiny count spark on badges; sea green is what runs, green what's done, slate what
 waits; warnings are neutral or the error red, never amber or orange (`ui/Theme.kt`, contrast checked in `ThemeContrastTest`). Cards are
-frosted glass (`ui/Glass.kt`): a translucent fill, radius 22, a 1 px hairline that starts in the accent at the top
-left and fades out, no heavy shadows. Titles, tile numbers and the mode switch are in Space Grotesk (OFL, bundled in
+frosted glass (`ui/Glass.kt`): a translucent layered fill, a 1 px highlight along the top, a soft shadow; one radius
+scale (`Radii`: 28 tiles, 20 cards, 14 chips). The top bar and the tab bar are real glass: what scrolls under them is
+blurred (Haze, Android 12 and later; a denser tint below 12), as are sheets (the window behind blurs) and the offline
+message. Icons are MindWheel's own set (`ui/MwIcons.kt`, generated from the 24 px, 1.75 stroke SVGs), not Material's. Titles, tile numbers and the mode switch are in Space Grotesk (OFL, bundled in
 `res/font`, licence in `assets/licenses`); body text is the system's with tabular digits. The mode switch is a glass
-capsule whose indicator springs across with a glow; badges are small coral dots with a number. The tab bar is
-translucent with a hairline on top, the selected tab an accent pill with a filled icon, the others outlined. Rows
+capsule whose indicator springs across with a glow; badges are small coral dots with a number. In the tab bar a
+liquid pill slides to the selected tab, stretching as it goes; that tab's icon turns filled, glows and grows a little. Rows
 are airy with inset hairline separators, status dots glow, chips are outlined glass. Long lists, Home and the chat
 fade out under the top and bottom edges once something is scrolled under them. Motion is a short spring (about a
 third of a second, `ui/Motion.kt`), and snaps when the phone's animations are off: factory cards fly to their new lane

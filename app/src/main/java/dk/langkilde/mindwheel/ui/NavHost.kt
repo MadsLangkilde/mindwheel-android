@@ -99,7 +99,11 @@ fun MindWheelNavDisplay(
             ) { k ->
                 val listId = LocalListPane.current
                 val n = if (listId == k.id) remember(navigator, listId) { ListPaneNav(navigator, listId) } else nav
-                Box(Modifier.fillMaxSize().backdrop().padding(horizontal = 16.dp)) { content(n, k.screen) }
+                val claim = remember { BarClaim() }
+                val chrome = LocalChrome.current
+                CompositionLocalProvider(LocalBarClaim provides claim) {
+                    Box(Modifier.fillMaxSize().backdrop().clearOfBars(claim, chrome).padding(horizontal = 16.dp)) { content(n, k.screen) }
+                }
             }
         },
     )

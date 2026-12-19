@@ -5,8 +5,6 @@ import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.windowInsetsPadding
-import androidx.compose.material.icons.filled.Science
-import androidx.compose.material.icons.filled.Build
 import dk.langkilde.mindwheel.delivery.Delivery
 import dk.langkilde.mindwheel.remote.BuildSource
 import dk.langkilde.mindwheel.remote.TestTarget
@@ -44,16 +42,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.AutoAwesome
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Mic
-import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material3.Badge
 import androidx.compose.material3.Button
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.HorizontalDivider
@@ -206,8 +198,8 @@ internal fun SessionMenu(s: Screen.SessionChat, go: (Screen) -> Unit) {
     val build = session?.string("space") == "build"
     val sessionScope = session?.string("scope")
     Box {
-        IconButton(onClick = { open = true }) { Icon(Icons.Default.MoreVert, contentDescription = "Session options") }
-        DropdownMenu(expanded = open, onDismissRequest = { open = false }, modifier = Modifier.widthIn(max = 320.dp)) {
+        IconButton(onClick = { open = true }) { Icon(MwIcons.Ellipsis, contentDescription = "Session options") }
+        GlassDropdownMenu(expanded = open, onDismissRequest = { open = false }, modifier = Modifier.widthIn(max = 320.dp)) {
             if (build && open) {
                 TestMenuItems(s.id, session.string("title") ?: s.title, sessionScope, close = { open = false }, go = go)
                 HorizontalDivider()
@@ -277,14 +269,14 @@ private fun TestMenuItems(session: String, title: String, scopeId: String?, clos
         )
         targets.isEmpty() -> DropdownMenuItem(
             text = { MenuText("Nothing to test here yet", "This project has no test targets. Set one up on the Test screen.") },
-            leadingIcon = { Icon(Icons.Default.Science, contentDescription = null) },
+            leadingIcon = { Icon(MwIcons.Test, contentDescription = null) },
             onClick = openTest,
         )
         else -> targets.forEach { t ->
             val why = t.whyNot
             DropdownMenuItem(
                 text = { MenuText("Deliver ${t.title}", why?.let { "$it. Open Test to set it up." }) },
-                leadingIcon = { Icon(Icons.Default.Science, contentDescription = null) },
+                leadingIcon = { Icon(MwIcons.Test, contentDescription = null) },
                 onClick = {
                     if (why != null) openTest() else {
                         close()
@@ -297,7 +289,7 @@ private fun TestMenuItems(session: String, title: String, scopeId: String?, clos
     broken?.let { d ->
         DropdownMenuItem(
             text = { MenuText("Fix the failed build", "${d.label ?: d.title}: this session fixes it, then the Mac builds it again.") },
-            leadingIcon = { Icon(Icons.Default.Build, contentDescription = null) },
+            leadingIcon = { Icon(MwIcons.AllActions, contentDescription = null) },
             onClick = {
                 close()
                 ui.launch { app.fixTestBuild(d, null, newSession = false) }

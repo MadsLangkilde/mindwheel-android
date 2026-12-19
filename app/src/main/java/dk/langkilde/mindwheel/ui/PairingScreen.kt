@@ -31,8 +31,6 @@ import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.LaptopMac
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -339,7 +337,7 @@ private fun FindMacs(pick: (MindWheelLink) -> Unit) {
                             },
                         ).joinToString(" · ").ifBlank { null },
                         onClick = { pick(n.link) },
-                        leading = { IconBadge(Icons.Default.LaptopMac, size = 36.dp) },
+                        leading = { IconBadge(MwIcons.Mac, size = 36.dp) },
                         divider = i < list.lastIndex,
                         trailing = {
                             when {
@@ -389,7 +387,7 @@ private fun OtherMacs() {
         others.forEachIndexed { i, mac ->
             ListRow(
                 mac.macName, subtitle = mac.lastHost?.let { "Last reached at $it" },
-                leading = { IconBadge(Icons.Default.LaptopMac, size = 36.dp) },
+                leading = { IconBadge(MwIcons.Mac, size = 36.dp) },
                 divider = i < others.lastIndex,
                 below = { OutlinedButton(onClick = { app.switchMac(mac.fingerprint) }) { Text("Switch to ${mac.macName}") } },
             )

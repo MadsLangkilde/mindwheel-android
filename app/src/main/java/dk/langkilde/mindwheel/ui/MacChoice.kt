@@ -21,11 +21,6 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.outlined.Layers
-import androidx.compose.material.icons.outlined.LaptopMac
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -238,7 +233,7 @@ fun MacChooser(launch: Boolean, onPicked: () -> Unit, onPair: () -> Unit, modifi
             }
         }
         TextButton(onClick = onPair, modifier = Modifier.padding(top = 6.dp)) {
-            Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+            Icon(MwIcons.Add, contentDescription = null, modifier = Modifier.size(18.dp))
             Text("Pair another Mac", modifier = Modifier.padding(start = 8.dp))
         }
     }
@@ -256,7 +251,7 @@ private fun MacCard(
                 .semantics { contentDescription = "$name, $detail" + if (selected) ", in use" else "" },
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Icon(Icons.Outlined.LaptopMac, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(26.dp))
+            Icon(MwIcons.Mac, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(26.dp))
             Column(Modifier.weight(1f).padding(start = 14.dp)) {
                 Text(name, style = MaterialTheme.typography.titleMedium)
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -264,14 +259,14 @@ private fun MacCard(
                     Text(detail, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
-            if (selected) Icon(Icons.Default.Check, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+            if (selected) Icon(MwIcons.Check, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
         }
         instances.forEach { i ->
             Row(
                 Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable { onInstance(i) }.padding(start = 56.dp, end = 16.dp, top = 6.dp, bottom = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Icon(Icons.Outlined.Layers, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(18.dp))
+                Icon(MwIcons.Instances, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(18.dp))
                 Text(i.name, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f).padding(start = 10.dp))
                 if (i.id == openInstance) Text("Open", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
             }
@@ -299,7 +294,11 @@ fun MacChooserScreen(onPicked: () -> Unit, onPair: () -> Unit) {
 @Composable
 fun MacChooserSheet(onDismiss: () -> Unit, onPair: () -> Unit) {
     val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheet, containerColor = MaterialTheme.colorScheme.surfaceContainer) {
+    ModalBottomSheet(
+        onDismissRequest = onDismiss, sheetState = sheet, containerColor = glassSheetColor(),
+        shape = androidx.compose.foundation.shape.RoundedCornerShape(topStart = Radii.tile, topEnd = Radii.tile), tonalElevation = 0.dp,
+    ) {
+        GlassSheetEffect()
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp).padding(bottom = 24.dp)) {
             MacChooser(launch = false, onPicked = onDismiss, onPair = { onDismiss(); onPair() })
         }

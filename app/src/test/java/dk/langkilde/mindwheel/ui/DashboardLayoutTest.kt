@@ -38,10 +38,10 @@ class DashboardLayoutTest {
     }
 
     @Test fun theDefaultsAreTheSpecsOrder() {
-        assertEquals(listOf("needsYou:large", "today:wide", "facts:small", "followups:small", "recentPlan:wide", "statistics:wide"),
+        assertEquals(listOf("needsYou:large", "today:wide", "facts:small", "followups:small", "recentPlan:wide", "statistics:wide:visual=area"),
             DashboardLayout.default(Mode.PLAN).encode().split(","))
         assertEquals(listOf("needsYou:large", "working:wide", "factories:wide", "pullRequests:small", "latestBuild:small",
-            "statistics:wide:chart=bars;days=14;metric=buildsOk%2BbuildsFailed"),
+            "statistics:wide:metric=buildsOk%2BbuildsFailed;visual=bars"),
             DashboardLayout.default(Mode.BUILD).encode().split(","))
     }
 

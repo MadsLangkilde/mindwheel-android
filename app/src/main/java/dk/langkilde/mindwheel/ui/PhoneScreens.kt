@@ -21,11 +21,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.DragHandle
-import androidx.compose.material.icons.filled.Lock
-import androidx.compose.material.icons.filled.RemoveCircle
-import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
@@ -103,7 +98,7 @@ fun MoreScreen(nav: Nav) {
                 ListRow(
                     "Settings", subtitle = "Connection and pairing, voice, notifications, Customise…",
                     onClick = { nav.go(Screen.Connection) }, divider = LocalApp.current.connection.lastHello.collectAsState().value?.canUpdate == true,
-                    leading = { IconBadge(Icons.Default.Settings, size = 36.dp) },
+                    leading = { IconBadge(MwIcons.Settings, size = 36.dp) },
                 )
                 UpdateMindWheelRow(nav)
             }
@@ -145,7 +140,7 @@ fun CustomiseScreen(nav: Nav) {
     val others = places.filter { p -> chosen.none { it.id == p.id } }
     fun save(ids: List<String>) = app.updateSettings { it.copy(tabs = TabChoice.parse(it.tabs).with(mode, ids).encode()) }
 
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = 24.dp)) {
+    Column(Modifier.fillMaxSize().scrollUnderBars().padding(bottom = 24.dp)) {
         Text("Plan and Build each have their own tabs and Home. Pick the mode to change.",
             style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(vertical = 8.dp))
         ModeSwitch(mode, 0) { mode = it }
@@ -197,7 +192,7 @@ fun CustomiseScreen(nav: Nav) {
 @Composable
 private fun FixedRow(p: Place) {
     Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-        Icon(Icons.Default.Lock, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(12.dp).size(20.dp))
+        Icon(MwIcons.Lock, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(12.dp).size(20.dp))
         IconBadge(sectionIcon(p.icon), size = 32.dp)
         Text(p.title, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.padding(start = 12.dp).weight(1f))
         Text("Fixed", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(end = 8.dp))
@@ -237,7 +232,7 @@ private fun ReorderableTabs(tabs: List<Place>, onMove: (Int, Int) -> Unit, onRem
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Icon(
-                    Icons.Default.DragHandle, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    MwIcons.DragHandle, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.size(44.dp).padding(12.dp).pointerInput(p.id) {
                         detectDragGestures(
                             onDragStart = { dragging = p.id; offset = 0f },
@@ -264,7 +259,7 @@ private fun ReorderableTabs(tabs: List<Place>, onMove: (Int, Int) -> Unit, onRem
                 Text(p.title, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium,
                     modifier = Modifier.padding(start = 12.dp).weight(1f))
                 IconButton(onClick = { onRemove(p) }) {
-                    Icon(Icons.Default.RemoveCircle, contentDescription = "Move ${p.title} to More", tint = MaterialTheme.colorScheme.error)
+                    Icon(MwIcons.CloseFill, contentDescription = "Move ${p.title} to More", tint = MaterialTheme.colorScheme.error)
                 }
             }
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
@@ -277,7 +272,7 @@ private fun ReorderableTabs(tabs: List<Place>, onMove: (Int, Int) -> Unit, onRem
 fun UsageScreen() {
     val app = LocalApp.current
     val usage by app.usage.collectAsState()
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(vertical = 8.dp)) {
+    Column(Modifier.fillMaxSize().scrollUnderBars().padding(vertical = 8.dp)) {
         GroupCard {
             Box(Modifier.padding(vertical = 12.dp)) {
                 usage?.let { UsageSummary(it) } ?: ListEmptyState("The Mac hasn't said how much is used yet.")
@@ -353,7 +348,7 @@ fun TileStrip(strip: String, tiles: List<StripTile>, modifier: Modifier = Modifi
                     FitText(t.title, MaterialTheme.typography.labelMedium, MaterialTheme.colorScheme.onSurfaceVariant, Modifier.weight(1f))
                     if (editing) {
                         IconButton(onClick = { save(layout.hide(id)) }, modifier = Modifier.size(24.dp)) {
-                            Icon(Icons.Default.RemoveCircle, contentDescription = "Hide ${t.title}", tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(18.dp))
+                            Icon(MwIcons.CloseFill, contentDescription = "Hide ${t.title}", tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(18.dp))
                         }
                     }
                 }

@@ -39,15 +39,10 @@ import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowDropDown
-import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.RadioButtonUnchecked
-import androidx.compose.material.icons.filled.LaptopMac
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
@@ -399,7 +394,7 @@ private fun BuildFromPicker(state: Loaded<TestSources>, picked: BuildSource?, on
                     Icon(Icons.Default.ArrowDropDown, contentDescription = null)
                 }
             }
-            DropdownMenu(expanded = open, onDismissRequest = { open = false }, modifier = Modifier.widthIn(max = 320.dp)) {
+            GlassDropdownMenu(expanded = open, onDismissRequest = { open = false }, modifier = Modifier.widthIn(max = 320.dp)) {
                 SourceItem(sources?.localLabel ?: TestSources.LOCAL, sources?.localFullLabel?.takeIf { sources.isLocalShortened }, current == null) {
                     open = false
                     onPick(null)
@@ -442,7 +437,7 @@ private fun SourceItem(label: String, full: String?, selected: Boolean, onClick:
                 full?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
             }
         },
-        leadingIcon = { if (selected) Icon(Icons.Default.Check, contentDescription = "Picked") else Spacer(Modifier.size(24.dp)) },
+        leadingIcon = { if (selected) Icon(MwIcons.Check, contentDescription = "Picked") else Spacer(Modifier.size(24.dp)) },
         onClick = onClick,
     )
 }
@@ -630,9 +625,9 @@ private fun StepRow(s: BuildProgress.Step) {
     Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.Top) {
         Box(Modifier.size(24.dp), contentAlignment = Alignment.Center) {
             when (s.state) {
-                BuildProgress.State.DONE -> Icon(Icons.Default.CheckCircle, contentDescription = "Done", tint = cs.primary)
+                BuildProgress.State.DONE -> Icon(MwIcons.SuccessFill, contentDescription = "Done", tint = cs.primary)
                 BuildProgress.State.ACTIVE -> CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
-                BuildProgress.State.FAILED -> Icon(Icons.Default.ErrorOutline, contentDescription = "Didn't work", tint = cs.error)
+                BuildProgress.State.FAILED -> Icon(MwIcons.Failed, contentDescription = "Didn't work", tint = cs.error)
                 BuildProgress.State.TODO -> Icon(Icons.Default.RadioButtonUnchecked, contentDescription = "Not yet", tint = cs.outline)
             }
         }
@@ -1034,7 +1029,7 @@ private fun MacsCard(nav: Nav) {
             ListRow(
                 mac.macName,
                 subtitle = status,
-                leading = { IconBadge(Icons.Default.LaptopMac, size = 36.dp) },
+                leading = { IconBadge(MwIcons.Mac, size = 36.dp) },
                 divider = i < pairings.macs.lastIndex,
                 below = {
                     Column {

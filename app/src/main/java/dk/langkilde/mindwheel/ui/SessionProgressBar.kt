@@ -17,9 +17,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material.icons.filled.ExpandLess
-import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.RadioButtonChecked
 import androidx.compose.material.icons.filled.RadioButtonUnchecked
 import androidx.compose.material3.HorizontalDivider
@@ -61,7 +58,7 @@ fun SessionProgressBar(progress: SessionProgress, working: Boolean, key: String)
                 StepDots(progress, Modifier.padding(top = 7.dp, end = 8.dp))
                 Text(progress.headline, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium,
                     modifier = Modifier.weight(1f))
-                Icon(if (open) Icons.Default.ExpandLess else Icons.Default.ExpandMore, contentDescription = null,
+                Icon(if (open) MwIcons.ChevronUp else MwIcons.ChevronDown, contentDescription = null,
                     tint = cs.onSurfaceVariant.copy(alpha = 0.7f), modifier = Modifier.padding(start = 4.dp).size(20.dp))
             }
             if (detail.isNotEmpty()) {
@@ -104,7 +101,7 @@ private fun StepList(progress: SessionProgress, modifier: Modifier = Modifier) {
             Row(verticalAlignment = Alignment.Top) {
                 Icon(
                     when (state) {
-                        SessionProgress.Step.DONE -> Icons.Default.CheckCircle
+                        SessionProgress.Step.DONE -> MwIcons.SuccessFill
                         SessionProgress.Step.CURRENT -> Icons.Default.RadioButtonChecked
                         SessionProgress.Step.LATER -> Icons.Default.RadioButtonUnchecked
                     },

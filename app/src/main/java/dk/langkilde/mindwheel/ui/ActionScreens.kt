@@ -104,7 +104,7 @@ fun RunActionScreen(nav: Nav, name: String, defaults: Map<String, String>) {
     var outcome by remember(name) { mutableStateOf<ActionOutcome?>(null) }
     var failure by remember(name) { mutableStateOf<String?>(null) }
 
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = 16.dp)) {
+    Column(Modifier.fillMaxSize().scrollUnderBars().padding(bottom = 16.dp)) {
         LoadStatus(state, retry)
         if (state.value == null && !state.loading && !state.waiting && state.error == null) {
             EmptyState("The Mac doesn't offer $name.", "All actions", { nav.replace(Screen.AllActions()) })

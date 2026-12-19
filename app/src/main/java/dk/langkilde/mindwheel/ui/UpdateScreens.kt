@@ -22,10 +22,6 @@ import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material.icons.filled.ErrorOutline
-import androidx.compose.material.icons.filled.SystemUpdateAlt
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
@@ -85,7 +81,7 @@ fun UpdateMindWheelRow(nav: Nav, divider: Boolean = false) {
             else -> "Check for a new version on $mac"
         },
         onClick = { nav.go(Screen.UpdateMindWheel) }, divider = divider,
-        leading = { IconBadge(Icons.Default.SystemUpdateAlt, size = 36.dp) },
+        leading = { IconBadge(MwIcons.Update, size = 36.dp) },
         trailing = if (offer != null) ({ SparkBadge(1) }) else null,
     )
 }
@@ -143,7 +139,7 @@ fun UpdateMindWheelScreen(nav: Nav) {
                         modifier = Modifier.padding(top = 4.dp))
                 }
                 else -> SectionCard {
-                    Row2(Icons.Default.CheckCircle, "MindWheel is up to date", c.reason)
+                    Row2(MwIcons.SuccessFill, "MindWheel is up to date", c.reason)
                 }
             }
         }
@@ -214,8 +210,8 @@ private fun UpdateProgressView(run: UpdateRun) {
         ) {
             AnimatedContent(run::class, transitionSpec = { fadeIn(tween(220)) togetherWith fadeOut(tween(160)) }, label = "update-icon") { k ->
                 when (k) {
-                    UpdateRun.Done::class -> Icon(Icons.Default.CheckCircle, contentDescription = null, tint = extras.done.dot, modifier = Modifier.size(64.dp))
-                    UpdateRun.Failed::class -> Icon(Icons.Default.ErrorOutline, contentDescription = null, tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(64.dp))
+                    UpdateRun.Done::class -> Icon(MwIcons.SuccessFill, contentDescription = null, tint = extras.done.dot, modifier = Modifier.size(64.dp))
+                    UpdateRun.Failed::class -> Icon(MwIcons.Failed, contentDescription = null, tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(64.dp))
                     else -> BrandMark(Modifier.size(64.dp))
                 }
             }

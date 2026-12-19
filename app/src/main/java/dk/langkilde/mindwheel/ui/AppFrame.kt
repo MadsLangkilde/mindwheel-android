@@ -12,10 +12,10 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.zIndex
+import dev.chrisbanes.haze.hazeSource
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.semantics.hideFromAccessibility
@@ -42,10 +42,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.FilledTonalButton
@@ -53,9 +49,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
-import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.NavigationRailItemDefaults
@@ -211,22 +204,52 @@ fun MacFrame(navigator: Navigator, conn: ConnectionState, open: Screen?, onOpene
                 }
                 val otherBadge = remember(structure, inbox, facts) { { m: Mode -> PhoneNav.modeBadge(m, structure.sections(m), inbox, facts) } }
                 val pages = remember(phone, structure, kb, width) { PageContexts(phone, structure, kb, width, scrollTop) }
-                Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))) {
-                    if (width == WidthClass.COMPACT) {
-                        val keyboard = WindowInsets.isImeVisible
-                        MainColumn(navigator, conn, twoPane = false, otherBadge, pages, Modifier.weight(1f).let {
-                            if (keyboard) it.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom)) else it
-                        })
-                        if (!keyboard) {
-                            TabBarFrame { KeptPerMode(mode, settings.wallpaperColours) { m -> TabBar(m, tabs.getValue(m), navigator.state.of(m).tab.root, badges, onTab) } }
+                if (width == WidthClass.COMPACT) {
+                    // The screens fill the window; the top bar and the floating tab bar lie over them as glass that blurs
+                    // what scrolls under it, and tell the screens how much they cover.
+                    val chrome = remember { Chrome() }
+                    val keyboard = WindowInsets.isImeVisible
+                    CompositionLocalProvider(LocalChrome provides chrome) {
+                        Box(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))) {
+                            ModePages(
+                                navigator, twoPane = false, pages,
+                                Modifier.fillMaxSize().hazeSource(chrome.haze).let {
+                                    if (keyboard) it.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom)) else it
+                                },
+                            )
+                            TopGlass(chrome, Modifier.fillMaxWidth().reportHeight { chrome.top = it }) {
+                                Column(Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top))) {
+                                    TopChrome(navigator, otherBadge, pages)
+                                }
+                            }
+                            if (keyboard) {
+                                androidx.compose.runtime.SideEffect { chrome.bottom = 0.dp }
+                            } else {
+                                val navBottom = WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom)
+                                Box(
+                                    Modifier.align(Alignment.BottomCenter).fillMaxWidth()
+                                        .reportHeight { chrome.bottom = it }
+                                        .windowInsetsPadding(navBottom)
+                                        .padding(start = 14.dp, end = 14.dp, top = 6.dp, bottom = 10.dp),
+                                ) {
+                                    KeptPerMode(mode, settings.wallpaperColours) { m ->
+                                        GlassTabs(m, tabs.getValue(m), navigator.state.of(m).tab.root, badges, onTab, chrome)
+                                    }
+                                }
+                            }
                         }
-                    } else {
+                    }
+                } else {
+                    Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))) {
                         Row(Modifier.weight(1f).fillMaxWidth().windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom))) {
                             KeptPerMode(mode, settings.wallpaperColours, Modifier.fillMaxHeight()) { m ->
                                 TabRail(m, tabs.getValue(m), navigator.state.of(m).tab.root, badges, onTab)
                             }
                             VerticalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
-                            MainColumn(navigator, conn, twoPane = width == WidthClass.EXPANDED, otherBadge, pages, Modifier.weight(1f).fillMaxHeight())
+                            Column(Modifier.weight(1f).fillMaxHeight()) {
+                                TopChrome(navigator, otherBadge, pages)
+                                ModePages(navigator, twoPane = width == WidthClass.EXPANDED, pages, Modifier.weight(1f).fillMaxWidth())
+                            }
                         }
                     }
                 }
@@ -250,28 +273,26 @@ private data class PageContexts(
     val scrollTop: Map<Mode, MutableIntState>,
 )
 
+/** The top bar, the refresh hairline and any notices, in the chrome's mode. */
 @Composable
-private fun MainColumn(navigator: Navigator, conn: ConnectionState, twoPane: Boolean, otherBadge: (Mode) -> Int, pages: PageContexts, modifier: Modifier) {
-    Column(modifier) {
-        ChromeTheme {
-            Column {
-                val nav = remember(navigator) { Nav(navigator) }
-                val ctx = NavContext(navigator.state.mode, pages.structure.sections(navigator.state.mode), pages.kb, pages.width)
-                CompositionLocalProvider(LocalNavContext provides ctx, LocalPhone provides pages.phone) {
-                    EndLiveWhenLeft(navigator)
-                    TopBar(navigator, otherBadge)
-                    val app = LocalApp.current
-                    val active by app.loads.active.collectAsState()
-                    RefreshHairline(rememberSteady(active > 0, holdMs = 400) { _, next -> !next })
-                    Column(Modifier.padding(horizontal = 16.dp).heightAtMost(0.45f).verticalScroll(rememberScrollState())) {
-                        ConnectionNotices()
-                        LimitBanner()
-                        AppNotice(nav)
-                    }
+private fun TopChrome(navigator: Navigator, otherBadge: (Mode) -> Int, pages: PageContexts) {
+    ChromeTheme {
+        Column {
+            val nav = remember(navigator) { Nav(navigator) }
+            val ctx = NavContext(navigator.state.mode, pages.structure.sections(navigator.state.mode), pages.kb, pages.width)
+            CompositionLocalProvider(LocalNavContext provides ctx, LocalPhone provides pages.phone) {
+                EndLiveWhenLeft(navigator)
+                TopBar(navigator, otherBadge)
+                val app = LocalApp.current
+                val active by app.loads.active.collectAsState()
+                RefreshHairline(rememberSteady(active > 0, holdMs = 400) { _, next -> !next })
+                Column(Modifier.padding(horizontal = 16.dp).heightAtMost(0.45f).verticalScroll(rememberScrollState())) {
+                    ConnectionNotices()
+                    LimitBanner()
+                    AppNotice(nav)
                 }
             }
         }
-        ModePages(navigator, twoPane, pages, Modifier.weight(1f).fillMaxWidth())
     }
 }
 
@@ -391,15 +412,15 @@ private fun TopBar(navigator: Navigator, otherBadge: (Mode) -> Int) {
                 }
                 if (current is Screen.Sessions) {
                     IconButton(onClick = { navigator.go(Screen.NewSession(mode.id, ask = false)) }) {
-                        Icon(Icons.Default.Add, contentDescription = "New ${mode.title} session")
+                        Icon(MwIcons.Add, contentDescription = "New ${mode.title} session")
                     }
                 }
                 IconButton(onClick = { navigator.go(Screen.NewSession(mode.id, voice = true)) }) {
-                    Icon(Icons.Default.Mic, contentDescription = "Ask MindWheel by voice")
+                    Icon(MwIcons.Mic, contentDescription = "Ask MindWheel by voice")
                 }
             } else {
                 IconButton(onClick = { navigator.back() }) {
-                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+                    Icon(MwIcons.Back, contentDescription = "Back")
                 }
                 val title = current.title()
                 Text(
@@ -432,6 +453,8 @@ fun ModeSwitch(mode: Mode, otherNeedsYou: Int, modifier: Modifier = Modifier, on
     val brand = if (dark) Brand.Dark else Brand.Light
     val plan = ModeAccent.scheme(brand, Mode.PLAN, dark, false).primary
     val build = ModeAccent.scheme(brand, Mode.BUILD, dark, false).primary
+    val planBox = ModeAccent.scheme(brand, Mode.PLAN, dark, false).primaryContainer
+    val buildBox = ModeAccent.scheme(brand, Mode.BUILD, dark, false).primaryContainer
     val shape = androidx.compose.foundation.shape.CircleShape
     val fillAlpha = if (dark) 0.22f else 0.14f
     // Both halves keep one fixed size, whatever is selected or waiting, so tapping never resizes the bar. The
@@ -444,13 +467,14 @@ fun ModeSwitch(mode: Mode, otherNeedsYou: Int, modifier: Modifier = Modifier, on
                         val accent = androidx.compose.ui.graphics.lerp(plan, build, at.value)
                         val r = androidx.compose.ui.geometry.CornerRadius(size.height / 2)
                         drawRoundRect(
-                            androidx.compose.ui.graphics.Brush.radialGradient(listOf(accent.copy(alpha = 0.35f), Color.Transparent), radius = size.width * 0.8f),
+                            androidx.compose.ui.graphics.Brush.radialGradient(listOf(accent.copy(alpha = if (dark) 0.35f else 0.14f), Color.Transparent), radius = size.width * 0.8f),
                             cornerRadius = r,
                         )
-                        drawRoundRect(accent.copy(alpha = fillAlpha), cornerRadius = r)
+                        if (dark) drawRoundRect(accent.copy(alpha = fillAlpha), cornerRadius = r)
+                        else drawRoundRect(androidx.compose.ui.graphics.lerp(planBox, buildBox, at.value).copy(alpha = 0.9f), cornerRadius = r)
                         val stroke = 1.dp.toPx()
                         drawRoundRect(
-                            accent.copy(alpha = 0.55f), topLeft = androidx.compose.ui.geometry.Offset(stroke / 2, stroke / 2),
+                            accent.copy(alpha = if (dark) 0.55f else 0.3f), topLeft = androidx.compose.ui.geometry.Offset(stroke / 2, stroke / 2),
                             size = androidx.compose.ui.geometry.Size(size.width - stroke, size.height - stroke),
                             cornerRadius = androidx.compose.ui.geometry.CornerRadius(size.height / 2 - stroke / 2),
                             style = androidx.compose.ui.graphics.drawscope.Stroke(stroke),
@@ -534,7 +558,7 @@ private fun MacChip(modifier: Modifier = Modifier, onClick: () -> Unit) {
                     GlowDot(dot, size = 7.dp)
                     if (withName) Text(mac.macName, style = MaterialTheme.typography.labelMedium, maxLines = 1, modifier = Modifier.padding(end = 2.dp))
                     else Icon(sectionIconOutlined("instances"), contentDescription = null, modifier = Modifier.size(16.dp))
-                    Icon(Icons.Default.ExpandMore, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Icon(MwIcons.ChevronDown, contentDescription = null, modifier = Modifier.size(16.dp))
                 }
             }
             val loose = c.copy(minWidth = 0, maxWidth = androidx.compose.ui.unit.Constraints.Infinity)
@@ -580,30 +604,6 @@ private fun TabIcon(p: Place, badge: Int, selected: Boolean) {
 private fun tabDescription(p: Place, badge: Int) = p.title + if (badge > 0) ", ${PhoneNav.badgeText(badge)} waiting for you" else ""
 
 /**
- * The mode's tabs at the bottom: a translucent bar with a hairline on top; the selected tab gets an accent pill with a
- * faint glow and its filled icon, the others outlined icons. The set cross-fades when the mode changes.
- */
-/**
- * The tab bar's backdrop and hairline in the mode's chrome colours, under the bars. The bars stay outside the chrome
- * theme: each has its own mode's colours, so a switch doesn't recolour (and recompose) them.
- */
-@Composable
-private fun TabBarFrame(content: @Composable () -> Unit) {
-    Box(Modifier.fillMaxWidth()) {
-        ChromeTheme {
-            val dark = androidx.compose.foundation.isSystemInDarkTheme()
-            val bar = MaterialTheme.colorScheme.background.copy(alpha = if (dark) 0.82f else 0.86f)
-            val line = MaterialTheme.colorScheme.outlineVariant
-            Box(Modifier.matchParentSize().drawBehind {
-                drawRect(bar)
-                drawRect(line, size = androidx.compose.ui.geometry.Size(size.width, 0.5.dp.toPx()))
-            })
-        }
-        Box(Modifier.padding(top = 0.5.dp)) { content() }
-    }
-}
-
-/**
  * Both modes' versions of a piece of chrome, kept composed in their own colours; switching mode only fades one in and
  * the other out, so a switch builds nothing. The hidden one takes no touches and is left out for screen readers.
  */
@@ -628,29 +628,15 @@ private fun KeptPerMode(mode: Mode, wallpaper: Boolean, modifier: Modifier = Mod
     }
 }
 
+/** The mode's tabs as the floating glass capsule ([GlassTabBar]). */
 @Composable
-private fun TabBar(mode: Mode, tabs: TabSet, root: Screen, badge: (Mode, Place) -> Int, onTab: (Place) -> Unit) {
-    val dark = androidx.compose.foundation.isSystemInDarkTheme()
-    NavigationBar(containerColor = Color.Transparent, tonalElevation = 0.dp) {
-        tabs.tabs.forEach { p ->
-            val n = badge(mode, p)
-            val on = root == p.screen
-            NavigationBarItem(
-                selected = on,
-                onClick = { onTab(p) },
-                icon = { TabIcon(p, n, on) },
-                label = { TabLabel(p.title) },
-                colors = NavigationBarItemDefaults.colors(
-                    indicatorColor = MaterialTheme.colorScheme.primary.copy(alpha = if (dark) 0.20f else 0.13f),
-                    selectedIconColor = MaterialTheme.colorScheme.primary,
-                    selectedTextColor = MaterialTheme.colorScheme.onSurface,
-                    unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                    unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                ),
-                modifier = Modifier.semantics { contentDescription = tabDescription(p, n) },
-            )
-        }
+private fun GlassTabs(mode: Mode, tabs: TabSet, root: Screen, badge: (Mode, Place) -> Int, onTab: (Place) -> Unit, chrome: Chrome) {
+    val items = tabs.tabs.map { p ->
+        val n = badge(mode, p)
+        GlassTab(p.id, p.title, sectionIconOutlined(p.icon), sectionIcon(p.icon), n, tabDescription(p, n))
     }
+    val selected = tabs.tabs.indexOfFirst { it.screen == root }.coerceAtLeast(0)
+    GlassTabBar(items, selected, { i -> onTab(tabs.tabs[i]) }, Modifier.fillMaxWidth(), chrome.haze)
 }
 
 /** The mode's tabs as a rail at the side of a wide window. */

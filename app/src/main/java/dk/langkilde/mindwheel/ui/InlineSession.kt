@@ -11,9 +11,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.OpenInNew
-import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -193,7 +190,7 @@ fun InlineSessionComposer(state: InlineSessionState, placeholder: String, draftK
     val liveNew = liveNewAt(state)
     Composer(
         placeholder = placeholder, draftKey = draftKey, slash = slash,
-        onSend = { text, _ -> state.start(text) },
+        onSend = { text -> state.start(text) },
         liveHere = liveNew != null,
         onLive = { startLive { state.startLive() } },
         onEndLive = { app.endLive() },
@@ -212,11 +209,11 @@ fun InlineChat(state: InlineSessionState, id: String, nav: Nav, modifier: Modifi
             Text(title, style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f).semantics { heading() })
             TextButton(onClick = { nav.go(Screen.SessionChat(id, title)) }) {
-                Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = null, modifier = Modifier.size(16.dp))
+                Icon(MwIcons.OpenExternal, contentDescription = null, modifier = Modifier.size(16.dp))
                 Text("Open full screen", modifier = Modifier.padding(start = 6.dp))
             }
             if (closable) {
-                IconButton(onClick = { state.close() }) { Icon(Icons.Default.Close, contentDescription = "Close this conversation here") }
+                IconButton(onClick = { state.close() }) { Icon(MwIcons.Close, contentDescription = "Close this conversation here") }
             }
         }
         ChatPane(id, emptyText = "Starting…", modifier = Modifier.weight(1f), onTitle = { title = it }, openScreen = { nav.go(it) })
@@ -261,7 +258,9 @@ fun InlineSessionPanel(
 @Composable
 fun WithInlineSession(panel: @Composable () -> Unit, content: @Composable ColumnScope.() -> Unit) {
     Column(Modifier.fillMaxSize()) {
-        Box(Modifier.weight(1f).fillMaxWidth()) { Column(Modifier.fillMaxSize()) { content() } }
+        Box(Modifier.weight(1f).fillMaxWidth()) {
+            androidx.compose.runtime.CompositionLocalProvider(LocalClaimBottom provides false) { Column(Modifier.fillMaxSize()) { content() } }
+        }
         panel()
     }
 }

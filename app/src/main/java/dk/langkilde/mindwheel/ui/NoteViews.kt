@@ -9,10 +9,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Groups
-import androidx.compose.material.icons.filled.Lock
-import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -205,7 +201,7 @@ fun SharingRow(entryId: String, sharing: Sharing, onChanged: (Sharing) -> Unit) 
 
     Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
         Icon(
-            if (sharing.shared) Icons.Default.Groups else Icons.Default.Lock, contentDescription = null,
+            if (sharing.shared) MwIcons.Meetings else MwIcons.Lock, contentDescription = null,
             tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(18.dp),
         )
         Text(sharing.title, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f).padding(start = 8.dp))
@@ -264,7 +260,7 @@ fun NoteActions(nav: Nav, id: String, title: String, status: String?, onChanged:
                     }
                 }
             }) {
-                Icon(Icons.Default.Mic, contentDescription = null, modifier = Modifier.padding(end = 6.dp).size(18.dp))
+                Icon(MwIcons.Mic, contentDescription = null, modifier = Modifier.padding(end = 6.dp).size(18.dp))
                 Text(if (busy == "note.discuss") "Starting…" else "Talk it through")
             }
             OutlinedButton(enabled = busy == null, onClick = {
@@ -324,7 +320,7 @@ fun NewNoteScreen(nav: Nav) {
         }
     }
 
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = 16.dp)) {
+    Column(Modifier.fillMaxSize().scrollUnderBars().padding(bottom = 16.dp)) {
         Text(
             "Write it down as it comes. Later, talk it through or have it sorted into facts, decisions, ideas and follow-ups.",
             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -341,7 +337,7 @@ fun NewNoteScreen(nav: Nav) {
         ChipFlow(Modifier.padding(top = 12.dp)) {
             Button(enabled = !busy && text.isNotBlank(), onClick = ::save) { Text(if (busy) "Saving…" else "Save note") }
             OutlinedButton(onClick = { dictation.toggle() }) {
-                Icon(Icons.Default.Mic, contentDescription = null, modifier = Modifier.padding(end = 6.dp).size(18.dp))
+                Icon(MwIcons.Mic, contentDescription = null, modifier = Modifier.padding(end = 6.dp).size(18.dp))
                 Text(if (dictation.listening) "Stop dictating" else "Dictate")
             }
             TextButton(onClick = { nav.back() }) { Text("Cancel") }
@@ -381,7 +377,7 @@ fun SharingDefaultsScreen(startScope: String?) {
         }
     }
 
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = 16.dp)) {
+    Column(Modifier.fillMaxSize().scrollUnderBars().padding(bottom = 16.dp)) {
         Text(
             "Private entries stay in your knowledge base on the Mac. Shared ones also get a copy in the project's repository, " +
                 "in its next commit and pull request.",

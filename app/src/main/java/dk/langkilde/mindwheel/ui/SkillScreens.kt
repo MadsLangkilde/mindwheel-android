@@ -420,7 +420,7 @@ fun SkillEditorScreen(nav: Nav, name: String?, startLocation: String, startScope
         }
     }
 
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = 24.dp)) {
+    Column(Modifier.fillMaxSize().scrollUnderBars().padding(bottom = 24.dp)) {
         if (!isNew) LoadStatus(state, retry, skeletonRows = 6)
         if (isNew) {
             OutlinedTextField(skillName, { skillName = it.replace(' ', '-') }, label = { Text("Name (optional)") }, singleLine = true,

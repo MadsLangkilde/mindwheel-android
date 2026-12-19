@@ -12,11 +12,6 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.material.icons.filled.GraphicEq
-import androidx.compose.material.icons.filled.HourglassTop
-import androidx.compose.material.icons.filled.Mic
-import androidx.compose.material.icons.filled.Pause
-import androidx.compose.material.icons.filled.RecordVoiceOver
 import androidx.compose.ui.graphics.vector.ImageVector
 import dk.langkilde.mindwheel.voice.PhaseDisplay
 import dk.langkilde.mindwheel.voice.VoiceUi
@@ -38,7 +33,6 @@ import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.text.input.TextObfuscationMode
 import androidx.compose.foundation.text.input.clearText
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.HorizontalDivider
@@ -253,11 +247,11 @@ private fun VoiceStatus(ui: VoiceUi, routedTo: String?, onEnd: () -> Unit, onTyp
 }
 
 private fun phaseIcon(k: PhaseDisplay.Kind): ImageVector = when (k) {
-    PhaseDisplay.Kind.LISTENING -> Icons.Default.Mic
-    PhaseDisplay.Kind.THINKING -> Icons.Default.HourglassTop
-    PhaseDisplay.Kind.SPEAKING -> Icons.Default.RecordVoiceOver
-    PhaseDisplay.Kind.PAUSED -> Icons.Default.Pause
-    else -> Icons.Default.GraphicEq
+    PhaseDisplay.Kind.LISTENING -> MwIcons.Mic
+    PhaseDisplay.Kind.THINKING -> MwIcons.Thinking
+    PhaseDisplay.Kind.SPEAKING -> MwIcons.Voice
+    PhaseDisplay.Kind.PAUSED -> MwIcons.Pause
+    else -> MwIcons.Voice
 }
 
 @Composable

@@ -47,8 +47,8 @@ enum class TileKind(
     STATISTICS("statistics", "Statistics", "What happened lately, as the chart you choose", TileSize.WIDE, BOTH),
     ;
 
-    /** Whether the tile has options of its own (a gear in edit mode). */
-    val hasOptions: Boolean get() = this == STATISTICS || this == FACTORIES || this == LATEST_BUILD
+    /** Every tile can be customised: its visual where it has a choice, its colour and its card ([TileOptions]). */
+    val hasOptions: Boolean get() = true
 
     /** Small, wide and large, in the order the size control cycles through them. */
     val sizes: List<TileSize> get() = TileSize.entries
@@ -242,12 +242,13 @@ data class DashboardLayout(val mode: Mode, val tiles: List<Tile>) {
         fun default(mode: Mode): DashboardLayout = DashboardLayout(mode, when (mode) {
             Mode.PLAN -> listOf(
                 Tile(TileKind.NEEDS_YOU, TileSize.LARGE), Tile(TileKind.TODAY, TileSize.WIDE), Tile(TileKind.FACTS, TileSize.SMALL),
-                Tile(TileKind.FOLLOWUPS, TileSize.SMALL), Tile(TileKind.RECENT_PLAN, TileSize.WIDE), Tile(TileKind.STATISTICS, TileSize.WIDE),
+                Tile(TileKind.FOLLOWUPS, TileSize.SMALL), Tile(TileKind.RECENT_PLAN, TileSize.WIDE),
+                Tile(TileKind.STATISTICS, TileSize.WIDE, TileOptions(visual = TileVisual.AREA).toOptions()),
             )
             Mode.BUILD -> listOf(
                 Tile(TileKind.NEEDS_YOU, TileSize.LARGE), Tile(TileKind.WORKING, TileSize.WIDE), Tile(TileKind.FACTORIES, TileSize.WIDE),
                 Tile(TileKind.PULL_REQUESTS, TileSize.SMALL), Tile(TileKind.LATEST_BUILD, TileSize.SMALL),
-                Tile(TileKind.STATISTICS, TileSize.WIDE, StatOptions(StatChart.BARS, listOf(StatMetric.BUILDS_OK, StatMetric.BUILDS_FAILED), 14).toOptions()),
+                Tile(TileKind.STATISTICS, TileSize.WIDE, TileOptions(visual = TileVisual.BARS, metrics = listOf(StatMetric.BUILDS_OK, StatMetric.BUILDS_FAILED)).toOptions()),
             )
         })
 

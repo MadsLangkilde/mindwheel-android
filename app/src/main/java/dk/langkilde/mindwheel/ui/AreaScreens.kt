@@ -174,7 +174,7 @@ fun NewEntryScreen(nav: Nav, section: String) {
     var body by rememberSaveable { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     var problem by remember { mutableStateOf<String?>(null) }
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = 16.dp)) {
+    Column(Modifier.fillMaxSize().scrollUnderBars().padding(bottom = 16.dp)) {
         Text("In ${sectionTitle(section)}, in the current project.", style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(vertical = 4.dp))
         OutlinedTextField(title, { title = it }, label = { Text("Title *") }, singleLine = true, modifier = Modifier.fillMaxWidth())
@@ -294,7 +294,7 @@ fun PullRequestScreen(nav: Nav, id: String, title: String) {
     val (state, retry) = rememberLoad(id) {
         app.readAction("pr.get", jsonOf("id" to (id.toIntOrNull() ?: id))) { app.kbJson("pr", "show", id, "--json") }
     }
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = 16.dp)) {
+    Column(Modifier.fillMaxSize().scrollUnderBars().padding(bottom = 16.dp)) {
         Text(title, style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(vertical = 6.dp))
         LoadStatus(state, retry, skeletonRows = 5)
         val pr = state.value

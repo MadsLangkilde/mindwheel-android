@@ -10,12 +10,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.ArrowUpward
-import androidx.compose.material.icons.filled.CreateNewFolder
-import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.Folder
-import androidx.compose.material.icons.filled.FolderSpecial
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -95,7 +89,7 @@ private fun ProjectCard(p: ProjectInfo, current: String?, onOpen: () -> Unit) {
                 plural(p.locations.size, "location"), plural(p.scopes.size, "scope"),
             ).joinToString(" · "),
             onClick = onOpen,
-            leading = { IconBadge(Icons.Default.Folder, size = 36.dp) },
+            leading = { IconBadge(MwIcons.Projects, size = 36.dp) },
             divider = false,
             below = {
                 Column {
@@ -186,7 +180,7 @@ fun ProjectEditorScreen(nav: Nav, id: String?) {
         }
     }
 
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = 24.dp)) {
+    Column(Modifier.fillMaxSize().scrollUnderBars().padding(bottom = 24.dp)) {
         LoadStatus(state, retry, skeletonRows = 6)
         val cfg = state.value ?: return@Column
         if (id != null && cfg.project(id) == null && draft == null) {
@@ -251,7 +245,7 @@ fun ProjectEditorScreen(nav: Nav, id: String?) {
                             l.name, { set(d.renameLocation(l.path, it)) }, label = { Text("Name") }, singleLine = true,
                             isError = showLocal && l.name.isBlank(), modifier = Modifier.weight(1f),
                         )
-                        IconButton(onClick = { set(d.removeLocation(l.path)) }) { Icon(Icons.Default.Delete, contentDescription = "Remove ${l.name}") }
+                        IconButton(onClick = { set(d.removeLocation(l.path)) }) { Icon(MwIcons.Trash, contentDescription = "Remove ${l.name}") }
                     }
                     Text(
                         l.path + listOfNotNull(
@@ -341,7 +335,7 @@ private fun ScopeEditor(d: ProjectDraft, s: ProjectScope, cfg: ProjectsConfig, s
                 isError = showProblem && s.title.isBlank(), modifier = Modifier.weight(1f),
             )
             IconButton(onClick = { set(d.removeScope(s.key)) }, enabled = d.canRemove(s.key)) {
-                Icon(Icons.Default.Delete, contentDescription = "Remove ${s.title.ifBlank { "scope" }}")
+                Icon(MwIcons.Trash, contentDescription = "Remove ${s.title.ifBlank { "scope" }}")
             }
         }
         val facts = listOfNotNull(
@@ -540,7 +534,7 @@ internal fun FolderPickerDialog(
                     val name = naming
                     if (name == null) {
                         TextButton(onClick = { naming = ""; createProblem = null }) {
-                            Icon(Icons.Default.CreateNewFolder, contentDescription = null, modifier = Modifier.padding(end = 8.dp))
+                            Icon(MwIcons.Projects, contentDescription = null, modifier = Modifier.padding(end = 8.dp))
                             Text("New folder in ${listing.name}")
                         }
                     } else {
@@ -566,7 +560,7 @@ internal fun FolderPickerDialog(
                             item(key = "up") {
                                 ListRow(
                                     "Up", subtitle = parent, onClick = { enter(parent, false) },
-                                    leading = { Icon(Icons.Default.ArrowUpward, contentDescription = null) },
+                                    leading = { Icon(MwIcons.ChevronUp, contentDescription = null) },
                                 )
                             }
                         }
@@ -575,7 +569,7 @@ internal fun FolderPickerDialog(
                             ListRow(
                                 f.name, subtitle = if (f.repository) "Git repository" else null,
                                 onClick = { enter(f.path, f.repository) },
-                                leading = { Icon(if (f.repository) Icons.Default.FolderSpecial else Icons.Default.Folder, contentDescription = null) },
+                                leading = { Icon(if (f.repository) MwIcons.Projects else MwIcons.Projects, contentDescription = null) },
                             )
                         }
                     }

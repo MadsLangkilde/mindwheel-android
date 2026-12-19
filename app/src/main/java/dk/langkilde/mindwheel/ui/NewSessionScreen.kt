@@ -97,7 +97,7 @@ fun NewSessionScreen(nav: Nav, mode: Mode, ask: Boolean = true, factory: String?
 
     Column(Modifier.fillMaxSize()) {
         Box(Modifier.weight(1f).fillMaxWidth()) {
-            Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
+            Column(Modifier.fillMaxSize().scrollUnderBars(bottom = false)) {
                 Text(
                     when {
                         factory != null -> "Ask about ${factoryName ?: "this factory"} or tell it what to change: its work items, how it runs, why " +

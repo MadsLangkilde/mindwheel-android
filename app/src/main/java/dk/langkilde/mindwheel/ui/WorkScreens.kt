@@ -12,17 +12,9 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.AutoAwesome
-import androidx.compose.material.icons.filled.ContentCopy
-import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.Edit
-import androidx.compose.material.icons.filled.Mic
-import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -134,7 +126,7 @@ fun WorkItemScreen(raw: JsonObject) {
         }
     }
 
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = 16.dp)) {
+    Column(Modifier.fillMaxSize().scrollUnderBars().padding(bottom = 16.dp)) {
         Text("#${item.id} ${item.title}", style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(vertical = 6.dp))
         ChipFlow {
             listOf(item.type, currentState, item.assignee.ifBlank { "Unassigned" }, item.sprintName).filter { it.isNotBlank() }
@@ -266,14 +258,14 @@ private fun FactoryCard(f: Factory, nav: Nav, pending: String?, run: (String, Js
                     )
                 }
                 androidx.compose.foundation.layout.Box {
-                    IconButton(onClick = { menu = true }) { Icon(Icons.Default.MoreVert, contentDescription = "More for ${f.name}") }
-                    DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                        DropdownMenuItem(text = { Text("Edit") }, leadingIcon = { Icon(Icons.Default.Edit, null) },
+                    IconButton(onClick = { menu = true }) { Icon(MwIcons.Ellipsis, contentDescription = "More for ${f.name}") }
+                    GlassDropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                        DropdownMenuItem(text = { Text("Edit") }, leadingIcon = { Icon(MwIcons.Edit, null) },
                             onClick = { menu = false; nav.go(Screen.FactoryEditor(f.id)) })
-                        DropdownMenuItem(text = { Text("Duplicate") }, leadingIcon = { Icon(Icons.Default.ContentCopy, null) },
+                        DropdownMenuItem(text = { Text("Duplicate") }, leadingIcon = { Icon(MwIcons.Copy, null) },
                             onClick = { menu = false; nav.go(Screen.FactoryEditor(f.id, duplicate = true)) })
                         DropdownMenuItem(text = { Text("Delete", color = MaterialTheme.colorScheme.error) },
-                            leadingIcon = { Icon(Icons.Default.Delete, null, tint = MaterialTheme.colorScheme.error) },
+                            leadingIcon = { Icon(MwIcons.Trash, null, tint = MaterialTheme.colorScheme.error) },
                             onClick = { menu = false; onDelete() })
                     }
                 }

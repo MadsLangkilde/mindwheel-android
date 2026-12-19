@@ -1,7 +1,6 @@
 package dk.langkilde.mindwheel.ui
 
 import dk.langkilde.mindwheel.remote.string
-import androidx.compose.material.icons.filled.DoneAll
 import dk.langkilde.mindwheel.voice.NewSessionSpec
 import android.content.Intent
 import androidx.compose.animation.AnimatedVisibility
@@ -23,17 +22,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.BugReport
-import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material.icons.filled.Description
-import androidx.compose.material.icons.filled.Inbox
-import androidx.compose.material.icons.filled.MoreVert
-import androidx.compose.material.icons.filled.PanTool
-import androidx.compose.material.icons.filled.PrecisionManufacturing
-import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material3.Button
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
@@ -162,7 +151,7 @@ fun FactoryBoardScreen(nav: Nav, id: String) {
         )
     }) {
     PullToRefreshBox(isRefreshing = state.refreshing, onRefresh = { reload(true) }, modifier = Modifier.fillMaxSize()) {
-        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = 24.dp)) {
+        Column(Modifier.fillMaxSize().scrollUnderBars().padding(bottom = 24.dp)) {
             LoadStatus(state, { reload(true) }, skeletonRows = 4)
             if (state.value == null && !state.loading && failure != null) ErrorState(failure, { reload(true) })
             if (board != null) {
@@ -204,8 +193,8 @@ private fun BoardHeader(
             Text(b.summary, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.padding(top = 8.dp))
         }
         Box {
-            IconButton(onClick = { menu = true }) { Icon(Icons.Default.MoreVert, contentDescription = "More for ${b.name}") }
-            DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+            IconButton(onClick = { menu = true }) { Icon(MwIcons.Ellipsis, contentDescription = "More for ${b.name}") }
+            GlassDropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                 DropdownMenuItem(text = { Text("New session about it") }, onClick = { menu = false; nav.go(Screen.NewSession(Mode.BUILD.id, factory = b.id, factoryName = b.name)) })
                 DropdownMenuItem(text = { Text("Edit") }, onClick = { menu = false; nav.go(Screen.FactoryEditor(b.id)) })
                 DropdownMenuItem(text = { Text("Share…") }, onClick = { menu = false; nav.go(Screen.FactorySharing(b.id, b.name)) })
@@ -248,7 +237,7 @@ internal fun MoveToDoneButton(c: FactoryBoard.Card, finishing: Boolean, onFinish
     if (!c.canFinish || (c.lane != FactoryBoard.REVIEW && c.lane != FactoryBoard.NEEDS_YOU)) return
     if (finishing) Loading(modifier, text = "Moving to Done…")
     else TextButton(onClick = onFinish, modifier = modifier) {
-        Icon(Icons.Default.DoneAll, contentDescription = null, modifier = Modifier.size(18.dp))
+        Icon(MwIcons.Check, contentDescription = null, modifier = Modifier.size(18.dp))
         Text("Move to Done", modifier = Modifier.padding(start = 6.dp))
     }
 }
@@ -408,7 +397,7 @@ private fun BoardCard(c: FactoryBoard.Card, onClick: () -> Unit, queue: QueueAct
     ) {
         Column(Modifier.padding(10.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(if (c.bug) Icons.Default.BugReport else Icons.Default.Description, contentDescription = if (c.bug) "Bug" else null,
+                Icon(if (c.bug) MwIcons.Bug else MwIcons.Note, contentDescription = if (c.bug) "Bug" else null,
                     tint = if (c.bug) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary, modifier = Modifier.size(16.dp))
                 Text("#${c.workItem}", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(start = 4.dp).weight(1f))
@@ -534,11 +523,11 @@ private fun factoryStatus(status: String) = when (status) {
 }
 
 private fun laneIcon(id: String): ImageVector = when (id) {
-    "upNext" -> Icons.Default.Inbox
-    "working" -> Icons.Default.PrecisionManufacturing
-    FactoryBoard.NEEDS_YOU -> Icons.Default.PanTool
-    "review" -> Icons.Default.Visibility
-    else -> Icons.Default.CheckCircle
+    "upNext" -> MwIcons.Inbox
+    "working" -> MwIcons.Factory
+    FactoryBoard.NEEDS_YOU -> MwIcons.Refusal
+    "review" -> MwIcons.Eye
+    else -> MwIcons.SuccessFill
 }
 
 @Composable
@@ -871,6 +860,6 @@ private fun laneStatus(id: String) = when (id) {
 @Composable
 private fun PullToRefreshBoxCompat(refreshing: Boolean, onRefresh: () -> Unit, content: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit) {
     PullToRefreshBox(isRefreshing = refreshing, onRefresh = onRefresh, modifier = Modifier.fillMaxSize()) {
-        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = 24.dp), content = content)
+        Column(Modifier.fillMaxSize().scrollUnderBars().padding(bottom = 24.dp), content = content)
     }
 }

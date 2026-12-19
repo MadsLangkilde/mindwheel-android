@@ -15,14 +15,8 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Apps
-import androidx.compose.material.icons.filled.DesktopWindows
-import androidx.compose.material.icons.filled.Terminal
-import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -85,9 +79,9 @@ internal suspend fun ignoreOutside(app: MindWheelApp, o: OutsideSession, ignored
 }
 
 fun outsideIcon(origin: String): ImageVector = when (origin) {
-    "terminal" -> Icons.Default.Terminal
-    "desktop" -> Icons.Default.DesktopWindows
-    else -> Icons.Default.Apps
+    "terminal" -> MwIcons.OutsideSessions
+    "desktop" -> MwIcons.Desktop
+    else -> MwIcons.More
 }
 
 /**
@@ -130,7 +124,7 @@ internal fun OutsideSessionRow(o: OutsideSession, indent: Int, nav: Nav) {
             }
             HorizontalDivider(color = cs.outlineVariant.copy(alpha = 0.6f))
         }
-        DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+        GlassDropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
             DropdownMenuItem(text = { Text("Open") }, onClick = { menu = false; nav.go(Screen.OutsideSession(o.id, o.title)) })
             DropdownMenuItem(text = { Text("Work on It Together") },
                 onClick = { menu = false; act { continueOutside(app, nav, o, OutsideSession.TOGETHER) } })
@@ -245,7 +239,7 @@ private fun OutsideHeader(o: OutsideSession, busy: String?, scope: String?, onTo
             val warn = statusColors(Status.WAITING)
             Surface(color = warn.container, contentColor = warn.content, shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth()) {
                 Row(Modifier.padding(10.dp), verticalAlignment = Alignment.Top) {
-                    Icon(Icons.Default.Warning, contentDescription = null, modifier = Modifier.padding(top = 1.dp).size(16.dp))
+                    Icon(MwIcons.Warning, contentDescription = null, modifier = Modifier.padding(top = 1.dp).size(16.dp))
                     Text(o.activeWarning, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(start = 8.dp))
                 }
             }

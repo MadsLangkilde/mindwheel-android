@@ -7,8 +7,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.HourglassTop
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -35,7 +33,7 @@ fun LimitBanner(modifier: Modifier = Modifier) {
     val c = extras.waiting
     Surface(color = c.container, contentColor = c.content, shape = MaterialTheme.shapes.medium, modifier = modifier.fillMaxWidth().padding(vertical = 4.dp)) {
         Row(Modifier.padding(horizontal = 14.dp, vertical = 10.dp), verticalAlignment = Alignment.Top) {
-            Icon(Icons.Default.HourglassTop, contentDescription = null, tint = c.dot, modifier = Modifier.padding(end = 10.dp).size(20.dp))
+            Icon(MwIcons.Thinking, contentDescription = null, tint = c.dot, modifier = Modifier.padding(end = 10.dp).size(20.dp))
             Column(Modifier.weight(1f)) {
                 Text(title, style = MaterialTheme.typography.titleSmall, modifier = Modifier.semantics { heading() })
                 if (rest.isNotBlank()) Text(rest, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = 2.dp))
@@ -50,7 +48,7 @@ fun LimitLine(text: String, modifier: Modifier = Modifier) {
     val c = extras.waiting
     Surface(color = c.container, contentColor = c.content, shape = RoundedCornerShape(12.dp), modifier = modifier.fillMaxWidth()) {
         Row(Modifier.padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            Icon(Icons.Default.HourglassTop, contentDescription = null, tint = c.dot, modifier = Modifier.size(18.dp))
+            Icon(MwIcons.Thinking, contentDescription = null, tint = c.dot, modifier = Modifier.size(18.dp))
             Text(text, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f).padding(start = 8.dp))
         }
     }

@@ -156,7 +156,7 @@ fun OfflineOverlayHost(onChooseMac: () -> Unit, content: @Composable (offline: B
         }
     }
     val shows = gate.shows(now)
-    val blur by animateFloatAsState(if (shows) 10f else 0f, tween(260), label = "blur")
+    val blur by animateFloatAsState(if (shows) 24f else 0f, tween(260), label = "blur")
     Box(Modifier.fillMaxSize()) {
         Box(Modifier.fillMaxSize().let { if (blur > 0f && Build.VERSION.SDK_INT >= 31) it.blur(blur.dp) else it }) { content(shows) }
         AnimatedVisibility(shows, enter = fadeIn(tween(260)), exit = fadeOut(tween(220))) { ChromeTheme {
@@ -164,7 +164,10 @@ fun OfflineOverlayHost(onChooseMac: () -> Unit, content: @Composable (offline: B
             val text = OverlayText.of(conn, mac, switching, restart, launch, canStartMindWheel(pairings.active, conn), canRestartMindWheel(pairings.active, conn))
             // A full-screen message over the kept screen. Its own buttons get taps first (the scrim only takes what they
             // leave, in the Main pass); nothing reaches the screen beneath.
-            val scrim = if (androidx.compose.foundation.isSystemInDarkTheme()) Color(0xFF0B0F12).copy(alpha = 0.9f) else Color(0xFFF6F7F8).copy(alpha = 0.92f)
+            // Frosted over the blurred screen where the phone blurs; nearly solid where it can't, so the text still reads.
+            val blurs = Build.VERSION.SDK_INT >= 31
+            val scrim = if (androidx.compose.foundation.isSystemInDarkTheme()) Color(0xFF0B0F12).copy(alpha = if (blurs) 0.62f else 0.92f)
+            else Color(0xFFF6F7F8).copy(alpha = if (blurs) 0.58f else 0.93f)
             Box(
                 Modifier.fillMaxSize().background(scrim).pointerInput(Unit) {
                     awaitEachGesture {
@@ -189,7 +192,9 @@ private fun OverlayCard(text: OverlayText, several: Boolean, onChooseMac: () -> 
     val app = LocalApp.current
     val launch by app.connection.launch.collectAsState()
     Column(
-        Modifier.padding(horizontal = 32.dp).widthIn(max = 420.dp).fillMaxWidth()
+        Modifier.padding(horizontal = 20.dp).widthIn(max = 420.dp).fillMaxWidth()
+            .glass(androidx.compose.foundation.shape.RoundedCornerShape(Radii.tile), lifted = true)
+            .padding(horizontal = 22.dp, vertical = 26.dp)
             .semantics { liveRegion = LiveRegionMode.Polite },
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {

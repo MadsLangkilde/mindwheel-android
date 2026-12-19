@@ -17,11 +17,6 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
-import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
-import androidx.compose.material.icons.automirrored.filled.Notes
-import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
@@ -109,8 +104,8 @@ fun MeetingNotesEntry(nav: Nav) {
         ListRow(
             "Meeting notes",
             subtitle = "Every meeting's summary and notes, by type and date. Read and edit them.",
-            leading = { IconBadge(Icons.AutoMirrored.Filled.Notes) },
-            trailing = { Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null) },
+            leading = { IconBadge(MwIcons.MeetingNotes) },
+            trailing = { Icon(MwIcons.ChevronRight, contentDescription = null) },
             divider = false,
             modifier = Modifier.padding(horizontal = 8.dp),
         )
@@ -156,7 +151,7 @@ fun MeetingNotesScreen(nav: Nav) {
                     selected = range != null,
                     onClick = { datesOpen = !datesOpen },
                     label = { Text(range?.label() ?: "Dates") },
-                    leadingIcon = { Icon(Icons.Default.CalendarMonth, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                    leadingIcon = { Icon(MwIcons.Today, contentDescription = null, modifier = Modifier.size(18.dp)) },
                     trailingIcon = { FoldChevron(datesOpen, Modifier.size(18.dp)) },
                 )
                 Choice("Every project", everyProject) { everyProject = !everyProject }
@@ -269,14 +264,14 @@ fun MonthCalendar(month: YearMonth, onMonth: (YearMonth) -> Unit, range: DayRang
     Column(Modifier.fillMaxWidth()) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = { onMonth(month.minusMonths(1)) }) {
-                Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, contentDescription = "Month before")
+                Icon(MwIcons.ChevronLeft, contentDescription = "Month before")
             }
             Text(
                 month.format(DateTimeFormatter.ofPattern("LLLL yyyy", locale)).replaceFirstChar { it.titlecase(locale) },
                 style = MaterialTheme.typography.titleSmall, textAlign = TextAlign.Center, modifier = Modifier.weight(1f),
             )
             IconButton(onClick = { onMonth(month.plusMonths(1)) }) {
-                Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = "Month after")
+                Icon(MwIcons.ChevronRight, contentDescription = "Month after")
             }
         }
         Row(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
@@ -386,7 +381,7 @@ fun MeetingNoteScreen(nav: Nav, id: String, title: String, date: String?, scope:
 
     ClearOnBack(editing && !busy) { editing = false }
 
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = 16.dp)) {
+    Column(Modifier.fillMaxSize().scrollUnderBars().padding(bottom = 16.dp)) {
         Text(note?.title ?: title, style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(vertical = 6.dp))
         val day = note?.date ?: date ?: MeetingNote.dateOf(id)
         Text(

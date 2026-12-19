@@ -6,8 +6,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.RemoveCircleOutline
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -166,7 +164,7 @@ fun AlwaysAllowedScreen() {
                                         removing = null
                                     }
                                 }) {
-                                    Icon(Icons.Outlined.RemoveCircleOutline, contentDescription = "Remove $words", tint = MaterialTheme.colorScheme.error)
+                                    Icon(MwIcons.CloseFill, contentDescription = "Remove $words", tint = MaterialTheme.colorScheme.error)
                                 }
                             },
                         )
