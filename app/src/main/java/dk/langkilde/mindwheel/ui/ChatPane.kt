@@ -1278,11 +1278,7 @@ private fun SenderMessage(item: ChatItem, time: String? = null) {
                         Icon(MwIcons.Mic, contentDescription = "Said out loud", modifier = Modifier.padding(start = 6.dp).size(14.dp))
                     }
                 }
-                if (body.isNotEmpty()) {
-                    SelectionContainer {
-                        Text(markdownish(shown), style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = 4.dp))
-                    }
-                }
+                if (body.isNotEmpty()) ReplyMarkdown(shown, Modifier.padding(top = 4.dp))
                 if (long) {
                     TextButton(onClick = { open = !open }, colors = ButtonDefaults.textButtonColors(contentColor = fg)) {
                         Text(if (open) "Show less" else "Show all")
@@ -1323,7 +1319,7 @@ private fun AssistantMessage(
                 ) {
                     parts.forEach { part ->
                         when (part) {
-                            is ReplyPart.Text -> SelectionContainer { Text(markdownish(part.markdown, onLink, linkColor), style = MaterialTheme.typography.bodyMedium) }
+                            is ReplyPart.Text -> ReplyMarkdown(part.markdown, onLink = onLink, linkColor = linkColor)
                             is ReplyPart.Choices -> if (onChoose != null && part == trailing) ChoiceButtons(part, onChoose) else ChoiceList(part)
                             is ReplyPart.Capture -> if (onCapture != null) part.urls.forEach { CaptureButton(it) { onCapture(it) } }
                                 else Text(markdownish(part.urls.joinToString("\n"), onLink, linkColor), style = MaterialTheme.typography.bodyMedium)
@@ -1552,7 +1548,8 @@ fun ChatBubble(role: String, text: String, pending: Boolean = false, label: Stri
             modifier = if (mine) Modifier.fillMaxWidth(MessageTimes.MINE_WIDTH).wrapContentWidth(Alignment.End) else Modifier.padding(end = 24.dp),
         ) {
             Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
-                SelectionContainer {
+                if (role == "assistant" && !pending) ReplyMarkdown(text)
+                else SelectionContainer {
                     Text(
                         if (quiet) AnnotatedString(text) else markdownish(text),
                         style = if (quiet) MaterialTheme.typography.bodySmall else MaterialTheme.typography.bodyMedium,

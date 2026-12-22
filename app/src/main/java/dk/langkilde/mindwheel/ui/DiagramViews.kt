@@ -11,7 +11,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -35,7 +34,7 @@ fun MarkdownWithDiagrams(markdown: String, title: String, nav: Nav, style: TextS
     Column(modifier) {
         parts.forEach { p ->
             when (p) {
-                is MarkdownPart.Text -> SelectionContainer { Text(markdownish(p.markdown), style = style, modifier = Modifier.padding(vertical = 4.dp)) }
+                is MarkdownPart.Text -> ReplyMarkdown(p.markdown, Modifier.padding(vertical = 4.dp), style = style)
                 is MarkdownPart.Diagram -> DiagramCard(p.source) {
                     nav.go(Screen.Diagram(if (count > 1) "$title · diagram ${p.index + 1}" else title, p.source))
                 }
