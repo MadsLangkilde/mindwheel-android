@@ -16,6 +16,24 @@ export JAVA_HOME=$(/usr/libexec/java_home -v 21)
 Kotlin, Jetpack Compose and Material 3 in one `app` module (`dk.langkilde.mindwheel`), minSdk 29, targetSdk 36,
 compileSdk 37 (the current AndroidX and OkHttp releases need it).
 
+### Signing
+
+Android only updates an app with a build signed by the same key, so every computer that builds MindWheel for the
+phone (and MindWheel's own test builds there) signs with one shared key. It is never committed: the repository is
+public, and the key would let anyone make an update that reads the app's data. Copy the key file to each computer
+(`~/.android/mindwheel.keystore`, private to you) and point Gradle at it in `~/.gradle/gradle.properties`:
+
+```properties
+mindwheel.signing.storeFile=/Users/<you>/.android/mindwheel.keystore
+# Only when the key has its own passwords or alias (the defaults are those of an Android debug key):
+# mindwheel.signing.storePassword=…
+# mindwheel.signing.keyAlias=…
+# mindwheel.signing.keyPassword=…
+```
+
+Without the property, the computer's own debug key signs, and a phone with a build from another computer has to
+uninstall it (losing its pairing) before this one installs.
+
 ## Pairing
 
 1. On the Mac: Settings → Remote → turn it on → Show Pairing Code.

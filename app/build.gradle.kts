@@ -4,6 +4,10 @@ plugins {
     alias(libs.plugins.kotlin.serialization)
 }
 
+// One signing key on every computer that builds the app (README → Signing), kept out of the repository: a phone
+// then takes a build from any of them as an update. Without it, the computer's own debug key signs.
+val sharedKey = providers.gradleProperty("mindwheel.signing.storeFile").orNull?.let(::file)?.takeIf { it.isFile }
+
 android {
     namespace = "dk.langkilde.mindwheel"
     compileSdk = 37
@@ -14,6 +18,17 @@ android {
         targetSdk = 36
         versionCode = 1
         versionName = "0.1.0"
+    }
+
+    signingConfigs {
+        if (sharedKey != null) {
+            getByName("debug") {
+                storeFile = sharedKey
+                storePassword = providers.gradleProperty("mindwheel.signing.storePassword").orNull ?: "android"
+                keyAlias = providers.gradleProperty("mindwheel.signing.keyAlias").orNull ?: "androiddebugkey"
+                keyPassword = providers.gradleProperty("mindwheel.signing.keyPassword").orNull ?: "android"
+            }
+        }
     }
 
     buildTypes {
