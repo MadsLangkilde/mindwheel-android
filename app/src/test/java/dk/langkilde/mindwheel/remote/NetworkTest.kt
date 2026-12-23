@@ -40,6 +40,22 @@ class NetworkTest {
     }
 
     @Test
+    fun aMindWheelsNameComesFromItsInviteAnnouncementAndList() {
+        val l = MindWheelLink.parseInvite("mindwheel://join?v=1&hosts=10.0.0.2&port=7979&fp=$fp&name=Studio&owner=Anna&title=Anna%27s%20MindWheel")!!
+        assertEquals("Anna's MindWheel", l.title)
+        assertEquals("Anna's MindWheel", l.shownName)
+        assertEquals(l, MindWheelLink.fromJson(l.toJson()))
+        val old = MindWheelLink.parseInvite("mindwheel://join?v=1&hosts=10.0.0.2&fp=$fp&name=Studio")!!
+        assertNull(old.title)
+        assertEquals("Studio", old.shownName)
+        assertEquals("Anna's MindWheel", old.merged(l).title)
+        assertEquals("Anna's MindWheel", l.merged(old).title)
+        assertEquals("Build", MindWheelLink.nearby("Studio", mapOf("fp" to fp, "title" to " Build "), "10.0.0.2", 7878)!!.title)
+        assertNull(MindWheelLink.nearby("Studio", mapOf("fp" to fp, "title" to ""), "10.0.0.2", 7878)!!.title)
+        assertEquals("Build", MindWheelLink.fromNearby(jsonOf("fingerprint" to fp, "hosts" to listOf("10.0.0.2"), "title" to "Build"))!!.title)
+    }
+
+    @Test
     fun permissionsAndRolesReadAsTheMacStoresThem() {
         assertEquals(setOf(FactoryPermission.SEE, FactoryPermission.VIEW, FactoryPermission.CONTROL),
             FactoryPermission.normalized(setOf(FactoryPermission.CONTROL)))

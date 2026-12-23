@@ -23,25 +23,6 @@ import androidx.compose.ui.unit.dp
 import dk.langkilde.mindwheel.remote.TimeText
 import dk.langkilde.mindwheel.remote.Usage
 
-/** Under the top bar of every screen while a usage limit is reached, in the layout: which limit, and until when. */
-@Composable
-fun LimitBanner(modifier: Modifier = Modifier) {
-    val app = LocalApp.current
-    val usage by app.usage.collectAsState()
-    val u = usage?.takeIf { it.limited } ?: return
-    val (title, rest) = u.banner() ?: ("${u.brain}'s limit is reached" to "")
-    val c = extras.waiting
-    Surface(color = c.container, contentColor = c.content, shape = MaterialTheme.shapes.medium, modifier = modifier.fillMaxWidth().padding(vertical = 4.dp)) {
-        Row(Modifier.padding(horizontal = 14.dp, vertical = 10.dp), verticalAlignment = Alignment.Top) {
-            Icon(MwIcons.Thinking, contentDescription = null, tint = c.dot, modifier = Modifier.padding(end = 10.dp).size(20.dp))
-            Column(Modifier.weight(1f)) {
-                Text(title, style = MaterialTheme.typography.titleSmall, modifier = Modifier.semantics { heading() })
-                if (rest.isNotBlank()) Text(rest, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = 2.dp))
-            }
-        }
-    }
-}
-
 /** A usage limit in a line, in a quiet slate with an hourglass: where it stopped a session, or why the message box waits. */
 @Composable
 fun LimitLine(text: String, modifier: Modifier = Modifier) {

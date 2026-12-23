@@ -105,6 +105,18 @@ class FactoryBoardTest {
         assertFalse(board.card(7)!!.queued)
     }
 
+    @Test fun upNextCardsSayWhenTheFactoryStartsThemNext() {
+        val b = FactoryBoard.parse(parseJsonObject(
+            """{"factory": {"id": "f1"}, "lanes": [{"id": "upNext", "cards": [
+                 {"workItem": 8, "title": "Next", "kind": "next", "lane": "upNext", "starting": true},
+                 {"workItem": 9, "title": "After it", "kind": "next", "lane": "upNext", "starting": false},
+                 {"workItem": 10, "title": "From an older Mac", "kind": "next", "lane": "upNext"}]}]}""",
+        )!!)
+        assertTrue(b.card(8)!!.starting)
+        assertFalse(b.card(9)!!.starting)
+        assertFalse(b.card(10)!!.starting)
+    }
+
     private val reviewBoard = FactoryBoard.parse(parseJsonObject(
         """{"factory": {"id": "f1"}, "lanes": [{"id": "needsYou", "cards": [
              {"workItem": 31, "title": "Review me", "kind": "task", "lane": "needsYou", "active": false,

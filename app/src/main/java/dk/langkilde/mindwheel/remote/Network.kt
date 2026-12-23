@@ -77,17 +77,27 @@ data class AccessRule(val id: String, val who: Audience, val permissions: Set<Fa
     }
 }
 
-/** A factory's sharing on the phone's own Mac (`factory.sharing.get`). */
-data class FactorySharing(val visibility: String = "private", val rules: List<AccessRule> = emptyList(), val editable: List<String>? = null) {
+/**
+ * A factory's sharing on the phone's own Mac (`factory.sharing.get`). [adding] is null from Macs without
+ * `approvals`; it is sent back only when the Mac gave it, so an older Mac never gets it.
+ */
+data class FactorySharing(
+    val visibility: String = "private",
+    val rules: List<AccessRule> = emptyList(),
+    val editable: List<String>? = null,
+    val adding: FactoryAdding? = null,
+) {
     val isOpen get() = visibility == "network"
 
-    fun toJson(): JsonObject = jsonOf("visibility" to visibility, "rules" to rules.map { it.toJson() }, "editable" to editable)
+    fun toJson(): JsonObject = jsonOf("visibility" to visibility, "rules" to rules.map { it.toJson() }, "editable" to editable,
+        "adding" to adding?.toJson())
 
     companion object {
         fun parse(o: JsonObject?) = FactorySharing(
             visibility = o.string("visibility") ?: "private",
             rules = o.objects("rules").mapNotNull(AccessRule::parse),
             editable = (o?.get("editable") as? kotlinx.serialization.json.JsonArray)?.let { o.strings("editable") },
+            adding = FactoryAdding.parse(o.obj("adding")),
         )
     }
 }
@@ -112,9 +122,14 @@ data class NetworkInfo(
     val joiningChoices: List<Pair<String, String>>,
     val people: List<Person>,
     val requests: List<Request>,
+    /** Task requests waiting, on all factories; 0 from Macs without `approvals`. */
+    val pendingRequests: Int = 0,
+    /** The Mac gives roles (`approvals`): the role picker shows. */
+    val hasRoles: Boolean = false,
 ) {
     data class Person(val id: String, val name: String, val email: String, val status: String, val via: String,
-                      val devices: List<String>, val connected: List<String>, val words: String, val teams: List<String>)
+                      val devices: List<String>, val connected: List<String>, val words: String, val teams: List<String>,
+                      val role: MemberRole = MemberRole.MEMBER)
 
     data class Request(val id: String, val name: String, val email: String, val device: String, val words: String,
                        val waiting: Boolean, val teams: List<String>)
@@ -134,12 +149,14 @@ data class NetworkInfo(
                 people = o.objects("people").mapNotNull { p ->
                     Person(p.string("id") ?: return@mapNotNull null, p.string("name") ?: "", p.string("email") ?: "",
                         p.string("status") ?: "approved", p.string("via") ?: "", p.strings("devices"), p.strings("connected"),
-                        p.string("words") ?: "", p.strings("teams"))
+                        p.string("words") ?: "", p.strings("teams"), MemberRole.of(p.string("role")) ?: MemberRole.MEMBER)
                 },
                 requests = o.objects("requests").mapNotNull { r ->
                     Request(r.string("id") ?: return@mapNotNull null, r.string("name") ?: "", r.string("email") ?: "",
                         r.string("device") ?: "", r.string("words") ?: "", r.bool("waiting") ?: false, r.strings("teams"))
                 },
+                pendingRequests = o.int("pendingRequests") ?: 0,
+                hasRoles = o["memberRoles"] != null,
             )
         }
     }
@@ -153,12 +170,19 @@ data class SharedFactory(
     val running: Boolean,
     val can: Set<FactoryPermission>,
     val questions: List<Question>,
+    /** How the phone may add tasks to it; null from Macs without `approvals`, which take none from guests. */
+    val adding: TaskAdding? = null,
+    /** The phone's requests on it that wait, and for an admin everyone's. */
+    val requestsPending: Int = 0,
 ) {
     data class Question(val id: String, val text: String, val options: List<String>, val workItem: Int?)
 
     val role get() = FactoryRole.label(can)
 
     fun may(p: FactoryPermission) = p in can
+
+    /** Add tasks shows only when the owner lets the phone add, directly or for approval. */
+    val mayAdd get() = adding == TaskAdding.DIRECT || adding == TaskAdding.APPROVAL
 
     companion object {
         fun parse(o: JsonObject): SharedFactory? {
@@ -169,6 +193,8 @@ data class SharedFactory(
                 o.objects("questions").mapNotNull { q ->
                     Question(q.string("id") ?: return@mapNotNull null, q.string("text") ?: "", q.strings("options"), q.int("workItem"))
                 },
+                TaskAdding.of(o.string("adding")),
+                o.int("requestsPending") ?: 0,
             )
         }
     }
@@ -192,7 +218,12 @@ data class MindWheelLink(
     val joining: String? = null,
     /** How it lets a phone pair, as it says when found (`open`: no code, `code`, `off`); not kept. */
     val pairing: String? = null,
+    /** What its owner named it ("Anna's MindWheel"); null from a Mac before names, which goes by [name]. */
+    val title: String? = null,
 ) {
+    /** What to call it: the name its owner gave it, else the computer's. */
+    val shownName: String get() = title?.takeIf { it.isNotBlank() } ?: name
+
     /** Its owner lets any phone pair without a code. */
     val pairsWithoutCode: Boolean get() = pairing == "open"
 
@@ -200,13 +231,14 @@ data class MindWheelLink(
     val takesOthers: Boolean get() = joining != "off"
 
     fun toJson(): JsonObject = jsonOf("id" to id, "name" to name, "owner" to owner, "service" to service, "hosts" to hosts,
-        "port" to port, "fingerprint" to fingerprint, "invite" to invite)
+        "port" to port, "fingerprint" to fingerprint, "invite" to invite, "title" to title)
 
     /** What was saved, updated with how it was just found. */
     fun merged(found: MindWheelLink) = copy(
         name = found.name, owner = found.owner.ifBlank { owner }, service = found.service ?: service,
         hosts = found.hosts.ifEmpty { hosts }, port = if (found.hosts.isEmpty()) port else found.port,
         invite = found.invite ?: invite, joining = found.joining ?: joining, pairing = found.pairing ?: pairing,
+        title = found.title ?: title,
     )
 
     companion object {
@@ -215,7 +247,7 @@ data class MindWheelLink(
         fun fromJson(o: JsonObject): MindWheelLink? {
             val fp = o.string("fingerprint")?.takeIf { it.length >= 16 } ?: return null
             return MindWheelLink(o.string("id") ?: idOf(fp), o.string("name") ?: "MindWheel", o.string("owner") ?: "", o.string("service"),
-                o.strings("hosts"), o.int("port") ?: 7878, fp.lowercase(), o.string("invite"))
+                o.strings("hosts"), o.int("port") ?: 7878, fp.lowercase(), o.string("invite"), title = titleOf(o.string("title")))
         }
 
         /** One entry of the Mac's `network.nearby`. */
@@ -223,10 +255,14 @@ data class MindWheelLink(
             val fp = o.string("fingerprint")?.takeIf { it.length >= 16 } ?: return null
             val hosts = o.strings("hosts").ifEmpty { return null }
             return MindWheelLink(idOf(fp), o.string("name") ?: "MindWheel", o.string("owner") ?: "", null, hosts, o.int("port") ?: 7878,
-                fp.lowercase(), joining = when (o.bool("takesOthers")) { true -> "on"; false -> "off"; null -> null })
+                fp.lowercase(), joining = when (o.bool("takesOthers")) { true -> "on"; false -> "off"; null -> null },
+                title = titleOf(o.string("title")))
         }
 
-        /** `mindwheel://join?v=1&hosts=…&port=…&fp=…&invite=…&name=…&owner=…`; null when it isn't one. */
+        /** A name as its owner gave it, trimmed; null when there is none. */
+        fun titleOf(s: String?): String? = s?.trim()?.takeIf { it.isNotEmpty() }
+
+        /** `mindwheel://join?v=1&hosts=…&port=…&fp=…&invite=…&name=…&owner=…&title=…`; null when it isn't one. */
         fun parseInvite(text: String): MindWheelLink? {
             val uri = runCatching { URI(text.trim()) }.getOrNull() ?: return null
             if (uri.scheme != "mindwheel" || uri.host != "join") return null
@@ -238,14 +274,14 @@ data class MindWheelLink(
             val hosts = q["hosts"].orEmpty().split(',').map { it.trim() }.filter { it.isNotEmpty() }
             if (hosts.isEmpty()) return null
             return MindWheelLink(idOf(fp), q["name"]?.ifBlank { null } ?: "MindWheel", q["owner"].orEmpty(), null, hosts,
-                q["port"]?.toIntOrNull() ?: 7878, fp.lowercase(), q["invite"]?.ifBlank { null })
+                q["port"]?.toIntOrNull() ?: 7878, fp.lowercase(), q["invite"]?.ifBlank { null }, title = titleOf(q["title"]))
         }
 
         /** A MindWheel announced nearby, from its service name, TXT record and resolved address. */
         fun nearby(service: String, txt: Map<String, String>, host: String?, port: Int?): MindWheelLink? {
             val fp = txt["fp"]?.takeIf { it.length >= 16 } ?: return null
             return MindWheelLink(idOf(fp), service, txt["owner"].orEmpty(), service, listOfNotNull(host), port ?: 7878, fp.lowercase(),
-                joining = txt["joining"]?.ifBlank { null }, pairing = txt["pair"]?.ifBlank { null })
+                joining = txt["joining"]?.ifBlank { null }, pairing = txt["pair"]?.ifBlank { null }, title = titleOf(txt["title"]))
         }
     }
 }

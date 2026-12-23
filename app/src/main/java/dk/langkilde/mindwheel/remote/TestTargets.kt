@@ -16,6 +16,11 @@ data class TestTarget(
     val kind: String? = null,
     /** What the Mac is doing for it now, while a build of it runs. */
     val working: Working? = null,
+    /**
+     * The scope whose set-up it is: the one asked about, or for one that shows others the part it belongs to; what
+     * `test.deliver` and `test.stop` take. Null from a Mac before 2026-12-23.
+     */
+    val scope: String? = null,
 ) {
     /** A build under way: its [step] ("Compiling", "Running the tests") and since when ([since], seconds since 1970). */
     data class Working(val step: String?, val since: Double?) {
@@ -57,7 +62,18 @@ data class TestTarget(
                 type = t.string("type"),
                 kind = t.string("kind"),
                 working = Working.parse(t.obj("working")),
+                scope = t.text("scope")?.takeIf { it.isNotBlank() },
             )
+        }
+
+        /**
+         * The scopes whose builds [status] lists, so a build of theirs it doesn't list is gone: its `scopes[]`, null for
+         * every scope's (`all`). A Mac from before 2026-12-23 lists only those of the [scope] asked about.
+         */
+        fun covers(status: JsonObject?, scope: String?): Set<String>? = when {
+            status.bool("all") == true -> null
+            status?.get("scopes") is kotlinx.serialization.json.JsonArray -> status.strings("scopes").toSet()
+            else -> setOfNotNull(scope)
         }
 
         /**

@@ -12,6 +12,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
+import dk.langkilde.mindwheel.remote.SignInCallback
 import dk.langkilde.mindwheel.ui.MindWheelRoot
 import dk.langkilde.mindwheel.ui.MindWheelTheme
 import dk.langkilde.mindwheel.ui.ProvideApp
@@ -60,8 +61,9 @@ class MainActivity : ComponentActivity() {
         const val OPEN_LIVE = "live"
         const val EXTRA_SESSION = "dk.langkilde.mindwheel.SESSION"
 
-        fun screenFor(intent: Intent?): Screen? = if (intent?.data?.scheme == "mindwheel") Screen.OtherMindWheels(intent.data.toString())
-        else when (intent?.getStringExtra(EXTRA_OPEN)) {
+        fun screenFor(intent: Intent?): Screen? = if (intent?.data?.scheme == "mindwheel") {
+            if (intent.data?.host == SignInCallback.RETURN_HOST) null else Screen.OtherMindWheels(intent.data.toString())
+        } else when (intent?.getStringExtra(EXTRA_OPEN)) {
             OPEN_VOICE -> Screen.Voice
             OPEN_MEETING -> Screen.LiveMeeting
             OPEN_LIVE -> intent.getStringExtra(EXTRA_SESSION)?.let { Screen.SessionChat(it, "Session") }

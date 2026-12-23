@@ -69,13 +69,13 @@ fun SessionsScreen(nav: Nav, mode: Mode, filter: SessionFilter? = null) {
     val quickWork = rememberQuickWork()
     val scopeId = rememberCurrentScope()
     val (state, retry) = rememberLoad(scopeId, trigger = tick) {
-        app.call("sessions.list", jsonOf("archived" to true, "scope" to if (mode == Mode.PLAN) app.currentScope else null))
+        app.call("sessions.list", jsonOf("archived" to true, "scope" to scopeId))
     }
     val (factoryState, retryFactories) = rememberLoad(scopeId, mode, trigger = factoryTick) {
         if (mode == Mode.BUILD && filter == null) runCatching { loadFactories(app, scopeId) }.getOrDefault(emptyList()) else emptyList()
     }
     val outsideTick = rememberEventTick("outside.changed")
-    val (outsideState, retryOutside) = rememberLoad(mode, filter, trigger = outsideTick) {
+    val (outsideState, retryOutside) = rememberLoad(mode, filter, scopeId, trigger = outsideTick) {
         if (mode == Mode.BUILD && filter == null) loadOutsideSessions(app) else emptyList()
     }
     var showIgnored by rememberSaveable { mutableStateOf(false) }
@@ -234,7 +234,7 @@ private fun BringBackDialog(s: SessionInfo, nav: Nav, onDismiss: () -> Unit) {
                     }
                     app.bumpRefresh()
                 } catch (e: Exception) {
-                    app.problem(e)
+                    if (!SessionArchive.goneIf(s.id, e)) app.problem(e)
                 }
             }
         },
@@ -414,9 +414,24 @@ fun IncognitoMark(modifier: Modifier = Modifier) {
     Icon(MwIcons.EyeOff, contentDescription = "Incognito", tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = modifier)
 }
 
+/**
+ * A session's conversation. One the Mac no longer has says so calmly instead (nothing to retry); an archived one says
+ * so above its messages, with Bring Back.
+ */
 @Composable
 fun SessionChatScreen(nav: Nav, id: String, title: String) {
     var sessionTitle by remember(id) { mutableStateOf(title) }
+    val app = LocalApp.current
+    val chats = app.liveChat.chats
+    val chat = remember(id) { chats.acquire(id) }
+    DisposableEffect(chat) { onDispose { chats.release(chat.id) } }
+    val version by chat.version.collectAsState()
+    val gone = SessionArchive.gone[id] == true || remember(chat, version) { chat.gone }
+    LaunchedEffect(gone) { if (gone) SessionArchive.markGone(id) }
+    if (gone) {
+        GoneSession(sessionTitle) { nav.back() }
+        return
+    }
     KeepQuestion(nav, id)
     ChatPane(id, emptyText = "No messages yet.", onTitle = { sessionTitle = it }, openScreen = { nav.go(it) }) { s ->
         Column {
@@ -424,6 +439,7 @@ fun SessionChatScreen(nav: Nav, id: String, title: String) {
                 if (s?.incognito == true) IncognitoMark(Modifier.padding(end = 8.dp).size(20.dp))
                 Text(sessionTitle, style = MaterialTheme.typography.titleMedium)
             }
+            if (s != null && (SessionArchive.overrides[id] ?: s.archived)) ArchivedLine(s, Modifier.padding(bottom = 4.dp))
             if (s != null) {
                 if (s.canBeArchived && !s.busy) CanBeArchivedChip(Modifier.padding(bottom = 4.dp))
                 SessionChips(s, Modifier.padding(bottom = 4.dp))
@@ -434,6 +450,42 @@ fun SessionChatScreen(nav: Nav, id: String, title: String) {
                 s.prOutcome?.takeIf { s.space == "build" }?.let { PROutcomeCard(s.id, it, Modifier.padding(bottom = 4.dp)) }
             }
         }
+    }
+}
+
+/** A session the Mac no longer has: said once, calmly, with a way back. */
+@Composable
+private fun GoneSession(title: String, onClose: () -> Unit) {
+    Column(Modifier.fillMaxSize().scrollUnderBars().padding(vertical = 8.dp)) {
+        EmptyState(
+            "“$title” is gone", "Close", onClose,
+            detail = "It was deleted on the Mac, so there is nothing more in it to read or answer.", icon = MwIcons.Archive,
+        )
+    }
+}
+
+/** An archived session, above its messages: quietly, with Bring Back. */
+@Composable
+private fun ArchivedLine(s: SessionInfo, modifier: Modifier = Modifier) {
+    val app = LocalApp.current
+    var busy by remember(s.id) { mutableStateOf(false) }
+    Row(modifier.fillMaxWidth().glass(MaterialTheme.shapes.medium).padding(start = 12.dp, end = 4.dp, top = 2.dp, bottom = 2.dp),
+        verticalAlignment = Alignment.CenterVertically) {
+        Icon(MwIcons.Archive, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(18.dp))
+        Text("Archived", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.weight(1f).padding(start = 10.dp))
+        TextButton(enabled = !busy, onClick = {
+            busy = true
+            app.scope.launch {
+                try {
+                    if (SessionArchive.restore(app, s) is RestoreOutcome.Restored) app.bumpRefresh()
+                } catch (e: Exception) {
+                    if (!SessionArchive.goneIf(s.id, e)) app.problem(e)
+                } finally {
+                    busy = false
+                }
+            }
+        }) { Text(if (busy) "Bringing back…" else "Bring Back") }
     }
 }
 
@@ -466,11 +518,15 @@ fun KeepQuestion(nav: Nav, id: String) {
         leaving = null
         app.scope.launch {
             try {
-                if (space == null) app.call("session.abandon", jsonOf("id" to id))
-                else app.call("session.file", jsonOf("id" to id, "space" to space.id))
+                if (space == null) {
+                    app.call("session.abandon", jsonOf("id" to id))
+                    SessionArchive.markGone(id)
+                } else {
+                    app.call("session.file", jsonOf("id" to id, "space" to space.id))
+                }
                 app.bumpRefresh()
             } catch (e: Exception) {
-                app.problem(e)
+                if (!SessionArchive.goneIf(id, e)) app.problem(e)
             }
         }
         leave()

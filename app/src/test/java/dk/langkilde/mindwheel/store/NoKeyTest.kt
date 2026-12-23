@@ -35,7 +35,8 @@ class NoKeyTest {
         val kv = MemoryKv()
         val cipher = XorCipher()
         val store = PairingStore(kv, cipher)
-        val mac = StoredPairing("Mac", listOf("192.168.1.5", "mac.local"), 7878, "ab".repeat(32), "device-token", "mac.local", "proj", 7879)
+        val mac = StoredPairing("Mac", listOf("192.168.1.5", "mac.local"), 7878, "ab".repeat(32), "device-token", "mac.local", "proj", 7879,
+            title = "Studio", owner = "Anna", instance = "main", instanceScopes = mapOf("work" to "proj"))
         store.savePairings(Pairings().paired(mac))
         store.saveSettings(AppSettings(keylessOnly = true))
         store.saveLinks(listOf(dk.langkilde.mindwheel.remote.MindWheelLink("abcd", "Anna's Mac", "Anna", null, listOf("10.0.0.2"), 7878, "ab".repeat(32))))

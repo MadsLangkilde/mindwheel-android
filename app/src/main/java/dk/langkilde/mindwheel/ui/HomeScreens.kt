@@ -77,7 +77,7 @@ fun MyWorkScreen(nav: Nav, embedded: Boolean = false) {
     val (work, retryWork) = rememberLoad(rememberCurrentScope()) {
         app.call("tracker.items", jsonOf("scope" to app.currentScope, "mine" to true)).objects("items").map(WorkItem::parse)
     }
-    val (reviews, retryReviews) = rememberLoad { (app.readAction("prs.reviews") { null } as? kotlinx.serialization.json.JsonObject)?.objects("reviews").orEmpty() }
+    val (reviews, retryReviews) = rememberLoad(rememberCurrentScope()) { app.readScopedList("prs.reviews", "reviews", "project") { null }?.objects("reviews").orEmpty() }
     val (pending, retryPending) = rememberPendingFacts()
     val quickWork = rememberQuickWork()
     val all = SessionGroups.withOverrides(sessions.value.orEmpty(), SessionArchive.overrides).filter { it.id !in SessionArchive.gone }
@@ -150,12 +150,13 @@ fun MyWorkScreen(nav: Nav, embedded: Boolean = false) {
 
 private fun factsToApprove(n: Int) = Stat("Facts to approve", n, MwIcons.Facts, Status.NEEDS_YOU, Screen.FactsToApprove)
 
-/** Every session, reloaded when one changes. */
+/** The current scope's sessions, reloaded when one changes or another scope is chosen. */
 @Composable
 internal fun rememberSessions(): Pair<Loaded<List<SessionInfo>>, () -> Unit> {
     val app = LocalApp.current
     val tick = rememberEventTick("session.changed")
-    return rememberLoad(trigger = tick) { app.call("sessions.list").objects("sessions").map(SessionInfo::parse) }
+    val scope = rememberCurrentScope()
+    return rememberLoad(scope, trigger = tick) { app.call("sessions.list", jsonOf("scope" to scope)).objects("sessions").map(SessionInfo::parse) }
 }
 
 @Composable
@@ -179,7 +180,7 @@ private fun SessionLine(s: SessionInfo, status: Status, nav: Nav) {
         trailing = if (status == Status.NEEDS_YOU && s.state != "blocked") ({
             DismissQuestionButton {
                 dismissed = true
-                scope.launch { runCatching { app.dismissQuestion(s.id) }.onFailure { dismissed = false; app.notSent(it) } }
+                scope.launch { runCatching { app.dismissQuestion(s.id) }.onFailure { dismissed = false; if (!SessionArchive.goneIf(s.id, it)) app.notSent(it) } }
             }
         }) else null,
         below = {

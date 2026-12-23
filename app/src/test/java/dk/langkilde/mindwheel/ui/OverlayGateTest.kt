@@ -62,4 +62,29 @@ class OverlayGateTest {
         assertTrue(closed.start)
         assertFalse(text(ConnectionState.MacClosed("Studio", canStart = false, declined = false)).start)
     }
+
+    @Test fun aRetryTapSaysTryingUntilItsTryIsOverThenThatItGotNoAnswer() {
+        var f = TryFeedback().tapped(now = 1_000, tries = 4)
+        assertTrue(f.trying(1_100, tries = 4))
+        assertTrue("at least a moment, even when the try fails at once", f.trying(1_500, tries = 5))
+        assertTrue(f.trying(5_000, tries = 4))
+        assertFalse(f.trying(5_000, tries = 5))
+        assertFalse("never longer than the most", f.trying(1_000 + TryFeedback.MAX_MS, tries = 4))
+        f = f.ended(5_000)
+        assertFalse(f.trying(5_100, tries = 4))
+        assertTrue(f.saysNoAnswer(5_100))
+        assertFalse(f.saysNoAnswer(5_000 + TryFeedback.SAY_MS))
+        assertNull(TryFeedback().nextChangeIn(0, 0))
+    }
+
+    @Test fun theCardSaysTryingAndHowTheLastTryWent() {
+        val away = ConnectionState.Unreachable("Mac", dk.langkilde.mindwheel.remote.ConnectionProblem(dk.langkilde.mindwheel.remote.ConnectionProblem.Kind.TIMEOUT), 2, 0)
+        val trying = OverlayText.of(away, "Mac", null, RestartState.Idle, LaunchState.Idle, canStart = true, canRestart = false, trying = true)
+        assertTrue(trying.busy)
+        assertTrue(trying.title.startsWith("Trying"))
+        val after = OverlayText.of(away, "Mac", null, RestartState.Idle, LaunchState.Idle, canStart = true, canRestart = false, triedJustNow = true)
+        assertFalse(after.busy)
+        assertTrue(after.note!!.startsWith("Tried just now"))
+        assertNull(OverlayText.of(away, "Mac", null, RestartState.Idle, LaunchState.Idle, canStart = true, canRestart = false).note)
+    }
 }

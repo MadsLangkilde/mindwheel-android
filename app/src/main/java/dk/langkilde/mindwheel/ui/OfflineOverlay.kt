@@ -50,6 +50,7 @@ import dk.langkilde.mindwheel.remote.ConnectionState
 import dk.langkilde.mindwheel.remote.InstanceSwitch
 import dk.langkilde.mindwheel.remote.LaunchState
 import dk.langkilde.mindwheel.remote.RestartState
+import dk.langkilde.mindwheel.remote.message
 import dk.langkilde.mindwheel.remote.canRestartMindWheel
 import dk.langkilde.mindwheel.remote.canStartMindWheel
 import kotlinx.coroutines.delay
@@ -87,24 +88,52 @@ data class OverlayGate(val since: Long? = null, val delayMs: Long = DELAY_MS) {
     }
 }
 
-/** What the overlay's card says: a title, a quieter line, and which buttons it offers. */
-data class OverlayText(val title: String, val detail: String?, val start: Boolean = false, val restart: Boolean = false, val connect: Boolean = false) {
+/**
+ * What the overlay's card says: a title, a quieter line, which buttons it offers, whether it is busy with something
+ * the user asked for ([busy]: a spinner, and the buttons wait), and [note], how the last thing they asked for went.
+ */
+data class OverlayText(
+    val title: String,
+    val detail: String?,
+    val start: Boolean = false,
+    val restart: Boolean = false,
+    val connect: Boolean = false,
+    val busy: Boolean = false,
+    val note: String? = null,
+) {
     companion object {
-        fun of(state: ConnectionState, mac: String, switching: InstanceSwitch?, restart: RestartState, launch: LaunchState, canStart: Boolean, canRestart: Boolean): OverlayText {
-            switching?.let { return OverlayText("Switching to ${it.name}…", "MindWheel restarts on $mac, and the phone reconnects by itself.") }
+        /** [trying]: the user just tapped Retry; [triedJustNow]: that try is over and MindWheel still isn't there. */
+        fun of(
+            state: ConnectionState, mac: String, switching: InstanceSwitch?, restart: RestartState, launch: LaunchState,
+            canStart: Boolean, canRestart: Boolean, trying: Boolean = false, triedJustNow: Boolean = false,
+        ): OverlayText {
+            switching?.let { return OverlayText("Switching to ${it.name}…", "MindWheel restarts on $mac, and the phone reconnects by itself.", busy = true) }
             when (restart) {
-                is RestartState.Asking -> return OverlayText("Asking $mac to restart MindWheel…", null)
-                is RestartState.Restarting -> return OverlayText("Restarting MindWheel on $mac…", "The phone reconnects by itself.")
+                is RestartState.Asking -> return OverlayText("Asking $mac to restart MindWheel…", null, busy = true)
+                is RestartState.Restarting -> return OverlayText("Restarting MindWheel on $mac…", "The phone reconnects by itself.", busy = true)
                 else -> Unit
             }
             when (launch) {
-                is LaunchState.Asking -> return OverlayText("Starting MindWheel on $mac…", null)
+                is LaunchState.Asking -> return OverlayText("Starting MindWheel on $mac…", "Asking $mac to open it.", busy = true)
                 is LaunchState.Starting -> return OverlayText(
                     if (launch.wasRunning) "Connecting to $mac…" else "Starting MindWheel on $mac…",
                     if (launch.wasRunning) "MindWheel is running there." else "It takes a few seconds.",
+                    busy = true,
                 )
                 else -> Unit
             }
+            if (trying) return OverlayText("Trying to reach MindWheel on $mac…", "This takes a few seconds.", busy = true)
+            val note = when {
+                restart is RestartState.Failed -> restart.message
+                restart is RestartState.Unsaved -> "MindWheel didn't restart: ${restart.reason.trimEnd().removeSuffix(".")}."
+                launch is LaunchState.Failed -> launch.result.message(launch.macName)
+                triedJustNow -> "Tried just now: no answer yet. The phone keeps trying by itself."
+                else -> null
+            }
+            return base(state, mac, canStart, canRestart).copy(note = note)
+        }
+
+        private fun base(state: ConnectionState, mac: String, canStart: Boolean, canRestart: Boolean): OverlayText {
             return when (state) {
                 is ConnectionState.MacClosed -> when {
                     state.notAnswering && state.canStart -> OverlayText("MindWheel doesn't answer on $mac",
@@ -118,6 +147,40 @@ data class OverlayText(val title: String, val detail: String?, val start: Boolea
                 else -> OverlayText("Reconnecting to $mac…", null)
             }
         }
+    }
+}
+
+/**
+ * What a tap on Retry looks like: "Trying…" from the tap until the try it started is over (the connection's
+ * [dk.langkilde.mindwheel.remote.RemoteConnection.tries] moves on), for at least [MIN_MS] and at most [MAX_MS]; then
+ * for [SAY_MS] that it got no answer. A tap never looks like nothing happened.
+ */
+data class TryFeedback(val tappedAt: Long? = null, val triesAtTap: Int = 0, val endedAt: Long? = null) {
+    fun tapped(now: Long, tries: Int) = TryFeedback(now, tries, null)
+
+    fun trying(now: Long, tries: Int): Boolean {
+        val t = tappedAt ?: return false
+        if (endedAt != null) return false
+        return now - t < MIN_MS || (tries == triesAtTap && now - t < MAX_MS)
+    }
+
+    /** The try is over at [now]: from here on it says how it went, for a while. */
+    fun ended(now: Long): TryFeedback = if (tappedAt != null && endedAt == null) copy(endedAt = now) else this
+
+    fun saysNoAnswer(now: Long): Boolean = endedAt != null && now - endedAt < SAY_MS
+
+    /** When the next change is due, from [now]; null when nothing more changes by itself. */
+    fun nextChangeIn(now: Long, tries: Int): Long? = when {
+        trying(now, tries) -> 200L
+        tappedAt != null && endedAt == null -> 0L
+        saysNoAnswer(now) -> SAY_MS - (now - endedAt!!)
+        else -> null
+    }
+
+    companion object {
+        const val MIN_MS = 1_200L
+        const val MAX_MS = 15_000L
+        const val SAY_MS = 8_000L
     }
 }
 
@@ -156,12 +219,28 @@ fun OfflineOverlayHost(onChooseMac: () -> Unit, content: @Composable (offline: B
         }
     }
     val shows = gate.shows(now)
+    val tries by app.connection.tries.collectAsState()
+    var feedback by remember { mutableStateOf(TryFeedback()) }
+    LaunchedEffect(feedback, tries) {
+        while (true) {
+            val wait = feedback.nextChangeIn(System.currentTimeMillis(), tries) ?: break
+            delay(wait)
+            val at = System.currentTimeMillis()
+            now = at
+            if (!feedback.trying(at, tries) && feedback.tappedAt != null && feedback.endedAt == null) feedback = feedback.ended(at)
+        }
+    }
+    LaunchedEffect(conn is ConnectionState.Connected) { if (conn is ConnectionState.Connected) feedback = TryFeedback() }
+    // Back never reaches the screens under the overlay; they are kept as they are until the Mac is back.
+    androidx.activity.compose.BackHandler(enabled = shows) {}
     val blur by animateFloatAsState(if (shows) 24f else 0f, tween(260), label = "blur")
     Box(Modifier.fillMaxSize()) {
         Box(Modifier.fillMaxSize().let { if (blur > 0f && Build.VERSION.SDK_INT >= 31) it.blur(blur.dp) else it }) { content(shows) }
         AnimatedVisibility(shows, enter = fadeIn(tween(260)), exit = fadeOut(tween(220))) { ChromeTheme {
             val mac = (conn as? ConnectionState.MacClosed)?.macName ?: pairings.active?.macName ?: "your Mac"
-            val text = OverlayText.of(conn, mac, switching, restart, launch, canStartMindWheel(pairings.active, conn), canRestartMindWheel(pairings.active, conn))
+            val at = System.currentTimeMillis()
+            val text = OverlayText.of(conn, mac, switching, restart, launch, canStartMindWheel(pairings.active, conn), canRestartMindWheel(pairings.active, conn),
+                trying = feedback.trying(at, tries), triedJustNow = feedback.saysNoAnswer(at))
             // A full-screen message over the kept screen. Its own buttons get taps first (the scrim only takes what they
             // leave, in the Main pass); nothing reaches the screen beneath.
             // Frosted over the blurred screen where the phone blurs; nearly solid where it can't, so the text still reads.
@@ -181,16 +260,17 @@ fun OfflineOverlayHost(onChooseMac: () -> Unit, content: @Composable (offline: B
                 }.systemBarsPadding(),
                 contentAlignment = Alignment.Center,
             ) {
-                OverlayCard(text, several = pairings.macs.size > 1, onChooseMac = onChooseMac)
+                val who = pairings.active?.let { m -> m.title?.let { t -> listOfNotNull(t, MacChoice.whoLine(t, m.owner, null)).joinToString(" · ") } }
+                OverlayCard(text, who, several = pairings.macs.size > 1, onChooseMac = onChooseMac,
+                    onRetry = { feedback = feedback.tapped(System.currentTimeMillis(), tries); app.connection.connectNow() })
             }
         } }
     }
 }
 
 @Composable
-private fun OverlayCard(text: OverlayText, several: Boolean, onChooseMac: () -> Unit) {
+private fun OverlayCard(text: OverlayText, who: String?, several: Boolean, onChooseMac: () -> Unit, onRetry: () -> Unit) {
     val app = LocalApp.current
-    val launch by app.connection.launch.collectAsState()
     Column(
         Modifier.padding(horizontal = 20.dp).widthIn(max = 420.dp).fillMaxWidth()
             .glass(androidx.compose.foundation.shape.RoundedCornerShape(Radii.tile), lifted = true)
@@ -198,23 +278,34 @@ private fun OverlayCard(text: OverlayText, several: Boolean, onChooseMac: () -> 
             .semantics { liveRegion = LiveRegionMode.Polite },
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        PulseRing()
-        Text(text.title, style = MaterialTheme.typography.headlineSmall, textAlign = TextAlign.Center, modifier = Modifier.padding(top = 14.dp))
+        if (text.busy) {
+            Box(Modifier.size(72.dp), contentAlignment = Alignment.Center) {
+                androidx.compose.material3.CircularProgressIndicator(Modifier.size(40.dp), strokeWidth = 3.dp)
+            }
+        } else {
+            PulseRing()
+        }
+        who?.let {
+            Text(it, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary, textAlign = TextAlign.Center,
+                modifier = Modifier.padding(top = 14.dp))
+        }
+        Text(text.title, style = MaterialTheme.typography.headlineSmall, textAlign = TextAlign.Center, modifier = Modifier.padding(top = if (who == null) 14.dp else 4.dp))
         text.detail?.let {
             Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center,
                 modifier = Modifier.padding(top = 6.dp))
         }
+        text.note?.let {
+            Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error, textAlign = TextAlign.Center,
+                modifier = Modifier.padding(top = 10.dp))
+        }
         Column(Modifier.fillMaxWidth().padding(top = 28.dp), verticalArrangement = Arrangement.spacedBy(8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-            val asking = launch is LaunchState.Asking || launch is LaunchState.Starting
             if (text.start) {
-                Button(enabled = !asking, onClick = { app.connection.startMac() }, modifier = Modifier.fillMaxWidth()) {
-                    Text(if (asking) "Starting…" else "Start MindWheel")
-                }
+                Button(enabled = !text.busy, onClick = { app.connection.startMac() }, modifier = Modifier.fillMaxWidth()) { Text("Start MindWheel") }
             }
             if (text.restart) RestartMindWheelButton(outlined = text.start, short = true)
-            val retry = { if (text.connect) app.connection.connectNow() else app.connection.retryNow() }
-            if (text.start || text.restart) OutlinedButton(onClick = retry, modifier = Modifier.fillMaxWidth()) { Text("Retry now") }
-            else Button(onClick = retry, modifier = Modifier.fillMaxWidth()) { Text("Retry now") }
+            val retryLabel = if (text.busy) "Trying…" else "Retry now"
+            if (text.start || text.restart) OutlinedButton(enabled = !text.busy, onClick = onRetry, modifier = Modifier.fillMaxWidth()) { Text(retryLabel) }
+            else Button(enabled = !text.busy, onClick = onRetry, modifier = Modifier.fillMaxWidth()) { Text(retryLabel) }
             if (several) TextButton(onClick = onChooseMac) { Text("Choose another MindWheel") }
         }
         Text("Your changes are kept", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,

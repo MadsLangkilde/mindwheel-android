@@ -27,7 +27,7 @@ enum class TileKind(
     val modes: Set<Mode>,
 ) {
     NEEDS_YOU("needsYou", "Needs you", "Questions and sessions that wait for you", TileSize.LARGE, BOTH),
-    ASK("ask", "Ask MindWheel", "Type or talk; the conversation opens right here", TileSize.WIDE, BOTH),
+    ASK("ask", "Ask MindWheel", "The questions you asked lately; tap it to ask another", TileSize.WIDE, BOTH),
     USAGE("usage", "Usage", "How much of your AI plan is used", TileSize.SMALL, BOTH),
     CONNECTION("connection", "Connection", "Whether the Mac is online, with retry", TileSize.SMALL, BOTH),
     RECENT_PLAN("recentPlan", "Recent Plan sessions", "The Plan sessions you were in last", TileSize.WIDE, PLAN),

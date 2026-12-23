@@ -114,6 +114,8 @@ sealed interface Screen {
     @Serializable data class Diagram(val title: String, val source: String) : Screen
     /** On the phone's Mac: who else may see and use a factory. */
     @Serializable data class FactorySharing(val id: String, val name: String) : Screen
+    /** On the phone's Mac: task requests from other people, waiting for approval and decided; one [factory]'s or all. */
+    @Serializable data class Approvals(val factory: String? = null, val name: String? = null) : Screen
 }
 
 /**
@@ -206,6 +208,17 @@ data class NavState(
         return withCurrent(current.withTab(TabStack(kept + NavEntryKey(nextId, screen)))).copy(nextId = nextId + 1)
     }
 
+    /**
+     * The top screen turns into [screen] where it is, keeping its place in the stack, so nothing slides in: a new
+     * session that has just started becomes that session's screen. A tab's root opens [screen] on top instead.
+     */
+    fun become(screen: Screen): NavState {
+        if (tab.entries.size == 1) return go(screen)
+        val last = tab.top
+        if (last.screen == screen) return this
+        return withCurrent(current.withTab(TabStack(tab.entries.dropLast(1) + last.copy(screen = screen))))
+    }
+
     /** Pops back to the entry [id] in the current tab; nothing happens if it isn't there. */
     fun popTo(id: Long): NavState {
         val at = tab.entries.indexOfFirst { it.id == id }
@@ -246,6 +259,19 @@ data class NavState(
         else -> null
     }
 
+    /**
+     * Without the screens of sessions that are [gone] (deleted on the Mac): taken off every stack, in both modes, so
+     * coming back to a tab never lands on one. The screen on top of the tab the user is in stays, to say it calmly.
+     */
+    fun withoutSessions(gone: Set<String>): NavState {
+        if (gone.isEmpty()) return this
+        val shown = tab.top.id
+        fun keep(e: NavEntryKey) = e.id == shown || sessionOf(e.screen) !in gone
+        fun clean(h: ModeHistory) = h.copy(tabs = h.tabs.map { t -> TabStack(listOf(t.entries.first()) + t.entries.drop(1).filter(::keep)) })
+        val next = copy(plan = clean(plan), build = clean(build))
+        return if (next == this) this else next
+    }
+
     /** Another Mac is active: nothing on the stacks belongs to it, so both modes start over in the mode the user is in. */
     fun restarted(): NavState = initial(mode).copy(nextId = nextId)
 
@@ -267,6 +293,14 @@ data class NavState(
         fun decode(s: String): NavState? = runCatching { json.decodeFromString(serializer(), s) }.getOrNull()
             ?.takeIf { st -> Mode.entries.all { st.of(it).start.root == startOf(it) } }
     }
+}
+
+/** The session a screen shows or belongs to (its chat, a reply's links, a page it asks for); null for other screens. */
+fun sessionOf(s: Screen): String? = when (s) {
+    is Screen.SessionChat -> s.id
+    is Screen.LinkViewer -> s.session
+    is Screen.Capture -> s.session
+    else -> null
 }
 
 /**
@@ -297,12 +331,14 @@ class Navigator(initial: NavState) {
 
     fun go(s: Screen) { state = state.go(s) }
     fun replace(s: Screen) { state = state.replace(s) }
+    fun become(s: Screen) { state = state.become(s) }
     fun selectTab(root: Screen) = leave { state = state.selectTab(root) }
     fun switchMode(to: Mode) = leave { state = state.switchMode(to) }
     fun showTab(root: Screen) = leave { state = state.showTab(root) }
     fun open(to: Mode, tabRoot: Screen, screen: Screen = tabRoot) = leave { state = state.open(to, tabRoot, screen) }
     fun openFromList(listId: Long, s: Screen) = leave { state = state.openFromList(listId, s) }
     fun restart() { state = state.restarted() }
+    fun dropSessions(gone: Set<String>) { state = state.withoutSessions(gone) }
 
     /** False when there's nothing to go back to. */
     fun back(): Boolean {
@@ -324,6 +360,7 @@ open class Nav(private val navigator: Navigator) {
     val current: Screen get() = navigator.state.top
     open fun go(s: Screen) = navigator.go(s)
     fun replace(s: Screen) = navigator.replace(s)
+    fun become(s: Screen) = navigator.become(s)
     fun back(): Boolean = navigator.back()
 
     /** Asks [guard] before this screen is left, until [release]d. */

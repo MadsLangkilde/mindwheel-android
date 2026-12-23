@@ -70,6 +70,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.BiasAlignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -439,6 +441,11 @@ fun ChatPane(
     val openOutside = rememberBrowserOpener()
     val openLink = rememberLinkOpener()
 
+    // Said for this session only: one the Mac no longer has turns the screen to saying so, without an error.
+    fun notSent(e: Throwable) {
+        if (!SessionArchive.goneIf(id, e)) app.notSent(e)
+    }
+
     fun send(text: String) {
         val asked = log.session?.let(SessionInfo::parse)?.asks
         if (asked != null) answered = asked
@@ -449,7 +456,7 @@ fun ChatPane(
                 throw e
             } catch (e: Exception) {
                 if (asked != null) answered = null
-                app.notSent(e)
+                notSent(e)
             }
         }
     }
@@ -472,7 +479,7 @@ fun ChatPane(
             } catch (e: Exception) {
                 dismissedAt = null
                 askDismissed = null
-                app.notSent(e)
+                notSent(e)
             }
         }
     }
@@ -488,7 +495,7 @@ fun ChatPane(
                 throw e
             } catch (e: Exception) {
                 archiveAnswered = false
-                app.notSent(e)
+                notSent(e)
             }
         }
     }
@@ -533,7 +540,7 @@ fun ChatPane(
                 throw e
             } catch (e: Exception) {
                 retriedAt = null
-                app.notSent(e)
+                notSent(e)
             }
         }
     }
@@ -545,7 +552,7 @@ fun ChatPane(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                app.notSent(e)
+                notSent(e)
             }
         }
     }
@@ -585,6 +592,11 @@ fun ChatPane(
         ReplyParts.activeIndex(items, log.busy, session?.questionLeftBehind == true, asking)?.takeIf { it != dismissedAt }
     }
     val busy = remember(chat, version) { log.busy }
+    val signIn by app.claudeSignIn.collectAsState()
+    // Its turn failed because Claude isn't signed in on the Mac: the sign-in card goes under that error, not Try Again.
+    val signInAt = remember(chat, version, session?.needsSignIn, signIn?.shows) {
+        if (session?.needsSignIn == true && signIn?.shows == true && !busy) items.indexOfLast { it.role == "error" && !it.local }.takeIf { it >= 0 } else null
+    }
     val retryOffer = remember(chat, version) {
         RetryOffer.of(items, canRetry = session?.canRetry == true, connectionLost = session?.connectionLost == true, busy = busy)
     }
@@ -633,12 +645,41 @@ fun ChatPane(
 
     val keeping = remember(version) { log.session.text("keeping") }
 
+    val background = session?.background != null
+    val denials = remember(chat, version) { log.denials }
+    LaunchedEffect(denials) { if (denials != leftDenials) leftDenials = null }
+    val refused = (denials.isNotEmpty() || log.state == "blocked") && !busy && !background && denials != leftDenials
+    val shownDenials = rememberLast(denials.takeIf { refused })
+    val asksArchive = session?.asksArchive == true && !archiveAnswered && !log.busy
+    val folder = session?.foreignFolder?.takeIf { it != folderAnswered }
+    val trackerAsk = session?.trackerAsk?.takeIf { it != trackerAnswered && !busy }
+    // Needs you, yet nothing in the transcript to answer: what it waits on, with buttons, never a card onto nothing.
+    val unanswerable = session != null && session.needsYou && !busy && !background && waiting == null && asks == null && !asksArchive &&
+        trackerAsk == null && session.trustAsk == null && session.foreignFolder == null && denials.isEmpty() && log.state != "blocked" &&
+        session.prOutcome?.asks != true && session.question?.text != questionAnswered
+    val shownFolder = rememberLast(folder)
+    val shownTracker = rememberLast(trackerAsk)
+    // A card that comes up while the user is at the end of the conversation scrolls into view; reading further up stays put.
+    val cards = listOf(problem != null, refused, asksArchive, session?.trustAsk != null, folder != null, trackerAsk != null, unanswerable,
+        asks != null, queued > 0, background)
+    LaunchedEffect(cards) {
+        if (cards.none { it }) return@LaunchedEffect
+        delay(120)
+        val info = listState.layoutInfo
+        val last = info.totalItemsCount - 1
+        if (last >= 0 && (info.visibleItemsInfo.lastOrNull()?.index ?: 0) >= last - 2) listState.animateScrollToItem(last)
+    }
+
     Column(modifier.fillMaxSize()) {
         IncognitoLine(keeping)
         session?.progress?.let { SessionProgressBar(it, working = busy, key = id) }
         Box(Modifier.weight(1f).fillMaxWidth()) {
+        // Live voice takes the stage: the conversation behind it blurs (or dims, where the phone can't blur) until it ends.
+        val liveBlur by androidx.compose.animation.core.animateDpAsState(if (liveHere) 18.dp else 0.dp, androidx.compose.animation.core.tween(320), label = "liveBlur")
         LazyColumn(
-            Modifier.fillMaxSize().fadingEdges(listState), state = listState, verticalArrangement = Arrangement.spacedBy(8.dp),
+            Modifier.fillMaxSize().fadingEdges(listState)
+                .let { if (liveBlur > 0.dp && android.os.Build.VERSION.SDK_INT >= 31) it.blur(liveBlur) else it },
+            state = listState, verticalArrangement = Arrangement.spacedBy(8.dp),
             contentPadding = PaddingValues(bottom = if (liveHere) with(density) { overlayPx.toDp() } + 12.dp else 0.dp),
         ) {
             item(key = "head") { Column(Modifier.fillMaxWidth()) { header(session) } }
@@ -655,6 +696,11 @@ fun ChatPane(
                         val time = stamp?.let { times.label(it, now) }
                         when {
                             item.local -> PhoneNote(item.text)
+                            signInAt != null && row.index == signInAt -> Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                ChatBubble(item)
+                                MessageTime(time, end = false)
+                                SessionSignInCard()
+                            }
                             retryOffer != null && row.index == retryOffer.index -> Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                 ChatBubble(item)
                                 MessageTime(time, end = false)
@@ -709,59 +755,55 @@ fun ChatPane(
                     }
                 }
             }
+            item(key = "answer-cards") {
+                Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    problem?.let { ErrorState(it, onRetry = { scope.launch { chat.fetch() } }, compact = true) }
+                    AnimatedVisibility(refused, enter = CalmEnter, exit = CalmExit) {
+                        PermissionCard(id, shownDenials ?: denials, onDone = { dismissed ->
+                            if (dismissed) leftDenials = denials
+                            scope.launch { chat.fetch() }
+                        })
+                    }
+                    AnimatedVisibility(asksArchive, enter = CalmEnter, exit = CalmExit) {
+                        ArchiveAskCard(enabled = !locked, onAnswer = ::answerArchive)
+                    }
+                    session?.trustAsk?.let { TrustAskCard(it, enabled = !trustBusy, onAnswer = ::answerTrust) }
+                    AnimatedVisibility(folder != null, enter = CalmEnter, exit = CalmExit) {
+                        shownFolder?.let { f -> ForeignFolderCard(id, f, onDone = { folderAnswered = f; scope.launch { chat.fetch() } }) }
+                    }
+                    AnimatedVisibility(trackerAsk != null, enter = CalmEnter, exit = CalmExit) {
+                        shownTracker?.let { t -> TrackerAskCard(id, t) { trackerAnswered = t; scope.launch { chat.fetch() } } }
+                    }
+                    AnimatedVisibility(unanswerable, enter = CalmEnter, exit = CalmExit) {
+                        WaitingQuestionCard(session?.question, session?.waitsFor, enabled = !locked,
+                            onAnswer = { questionAnswered = session?.question?.text; send(it) },
+                            onDismiss = { questionAnswered = session?.question?.text; scope.launch { runCatching { app.dismissQuestion(id) }; chat.fetch() } },
+                            onPreviews = { openScreen(previewScreen(it)) })
+                    }
+                    AnimatedVisibility(asks != null, enter = CalmEnter, exit = CalmExit) {
+                        shownAsk?.let { a ->
+                            val askPreviews = remember(chat, version, active) {
+                                (active?.let { items.getOrNull(it) }?.let(ReplyParts::previewsOf) as? ReplyPreviews.Slideshow)?.previews
+                            }
+                            AskCard(a, enabled = !locked && asks != null, onAnswer = { send(it) },
+                                onDismiss = { dismissQuestion(active, a) }, previews = askPreviews,
+                                onPreviews = { openScreen(previewScreen(it)) }, onLink = openOutside)
+                        }
+                    }
+                    if (queued > 0) QueuedLine(queued)
+                    if (background) BackgroundSessionCard(id, state = session?.state?.ifEmpty { null } ?: log.state,
+                        prompt = session?.background?.prompt, onChanged = { scope.launch { chat.fetch() } })
+                }
+            }
+        }
+        androidx.compose.animation.AnimatedVisibility(liveHere, Modifier.matchParentSize(), enter = androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(260)),
+            exit = androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(200))) {
+            LiveScrim()
         }
         androidx.compose.animation.AnimatedVisibility(liveHere, Modifier.align(Alignment.BottomCenter), enter = OverlayEnter, exit = OverlayExit) {
             LiveVoiceOverlayFor(apiHere, Modifier.onSizeChanged { overlayPx = it.height })
         }
         }
-        problem?.let { ErrorState(it, onRetry = { scope.launch { chat.fetch() } }, compact = true) }
-        val background = session?.background != null
-        val denials = remember(chat, version) { log.denials }
-        LaunchedEffect(denials) { if (denials != leftDenials) leftDenials = null }
-        val refused = (denials.isNotEmpty() || log.state == "blocked") && !busy && !background && denials != leftDenials
-        val shownDenials = rememberLast(denials.takeIf { refused })
-        AnimatedVisibility(refused, enter = CalmEnter, exit = CalmExit) {
-            PermissionCard(id, shownDenials ?: denials, onDone = { dismissed ->
-                if (dismissed) leftDenials = denials
-                scope.launch { chat.fetch() }
-            })
-        }
-        val asksArchive = session?.asksArchive == true && !archiveAnswered && !log.busy
-        AnimatedVisibility(asksArchive, enter = CalmEnter, exit = CalmExit) {
-            ArchiveAskCard(enabled = !locked, onAnswer = ::answerArchive)
-        }
-        session?.trustAsk?.let { TrustAskCard(it, enabled = !trustBusy, onAnswer = ::answerTrust) }
-        val folder = session?.foreignFolder?.takeIf { it != folderAnswered }
-        AnimatedVisibility(folder != null, enter = CalmEnter, exit = CalmExit) {
-            rememberLast(folder)?.let { f -> ForeignFolderCard(id, f, onDone = { folderAnswered = f; scope.launch { chat.fetch() } }) }
-        }
-        val trackerAsk = session?.trackerAsk?.takeIf { it != trackerAnswered && !busy }
-        AnimatedVisibility(trackerAsk != null, enter = CalmEnter, exit = CalmExit) {
-            rememberLast(trackerAsk)?.let { t -> TrackerAskCard(id, t) { trackerAnswered = t; scope.launch { chat.fetch() } } }
-        }
-        // Needs you, yet nothing in the transcript to answer: what it waits on, with buttons, never a card onto nothing.
-        val unanswerable = session != null && session.needsYou && !busy && !background && waiting == null && asks == null && !asksArchive &&
-            trackerAsk == null && session.trustAsk == null && session.foreignFolder == null && denials.isEmpty() && log.state != "blocked" &&
-            session.prOutcome?.asks != true && session.question?.text != questionAnswered
-        AnimatedVisibility(unanswerable, enter = CalmEnter, exit = CalmExit) {
-            WaitingQuestionCard(session?.question, session?.waitsFor, enabled = !locked,
-                onAnswer = { questionAnswered = session?.question?.text; send(it) },
-                onDismiss = { questionAnswered = session?.question?.text; scope.launch { runCatching { app.dismissQuestion(id) }; chat.fetch() } },
-                onPreviews = { openScreen(previewScreen(it)) })
-        }
-        AnimatedVisibility(asks != null, enter = CalmEnter, exit = CalmExit) {
-            shownAsk?.let { a ->
-                val askPreviews = remember(chat, version, active) {
-                    (active?.let { items.getOrNull(it) }?.let(ReplyParts::previewsOf) as? ReplyPreviews.Slideshow)?.previews
-                }
-                AskCard(a, enabled = !locked && asks != null, onAnswer = { send(it) },
-                    onDismiss = { dismissQuestion(active, a) }, previews = askPreviews,
-                    onPreviews = { openScreen(previewScreen(it)) }, onLink = openOutside)
-            }
-        }
-        if (queued > 0) QueuedLine(queued)
-        if (background) BackgroundSessionCard(id, state = session?.state?.ifEmpty { null } ?: log.state,
-            prompt = session?.background?.prompt, onChanged = { scope.launch { chat.fetch() } })
         // The live overlay has its own buttons; the message box comes back when voice ends.
         AnimatedVisibility(!liveHere, enter = CalmEnter, exit = CalmExit) {
             Composer(
@@ -775,6 +817,23 @@ fun ChatPane(
             )
         }
     }
+}
+
+/**
+ * Over the conversation while live voice runs: a veil that deepens towards the voice panel, so the panel stands out
+ * and what is behind reads as paused. It takes the taps meant for the blurred conversation.
+ */
+@Composable
+private fun LiveScrim() {
+    val base = MaterialTheme.colorScheme.surface
+    val blurs = android.os.Build.VERSION.SDK_INT >= 31
+    val top = base.copy(alpha = if (blurs) 0.25f else 0.7f)
+    val bottom = base.copy(alpha = if (blurs) 0.75f else 0.92f)
+    Box(
+        Modifier.fillMaxSize()
+            .background(androidx.compose.ui.graphics.Brush.verticalGradient(listOf(top, bottom)))
+            .pointerInput(Unit) { awaitPointerEventScope { while (true) awaitPointerEvent().changes.forEach { it.consume() } } },
+    )
 }
 
 /**

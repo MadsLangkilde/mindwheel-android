@@ -50,7 +50,7 @@ fun macStatus(mac: StoredPairing, active: Boolean, conn: ConnectionState): Pair<
     else -> "Not connected" to Status.IDLE
 }
 
-/** A picker row (on Home and More) that opens a menu: the current project or Mac. Its text wraps rather than being cut off. */
+/** A picker row (on Home and More) that opens a menu: the current project or MindWheel. Its text wraps rather than being cut off. */
 @Composable
 private fun PickerRow(icon: ImageVector, heading: String, value: String, detail: String?, description: String, compact: Boolean = false, onClick: () -> Unit) {
     if (compact) {
@@ -93,6 +93,27 @@ private fun MenuHeading(text: String) {
 @Composable
 private fun Selected(on: Boolean) {
     if (on) Icon(MwIcons.Check, contentDescription = "Current") else Spacer(Modifier.size(24.dp))
+}
+
+/**
+ * The MindWheel the phone is on, beside the project on Home and More: its name, the instance open when the Mac has
+ * several, and (in full) whose it is and how it is connected. Tapping opens "Which MindWheel?" to switch or add one.
+ */
+@Composable
+fun MindWheelPicker(compact: Boolean = false) {
+    val app = LocalApp.current
+    val pairings by app.connection.pairings.collectAsState()
+    val conn by app.connection.state.collectAsState()
+    val settings by app.settings.collectAsState()
+    val instance = rememberOpenInstance()
+    val mac = pairings.active ?: return
+    val choose = LocalPhone.current?.chooseMac ?: return
+    val several = (KnownInstances.parse(settings.macInstances[mac.fingerprint])?.list?.size ?: 0) > 1
+    val value = listOfNotNull(mac.shownName, instance?.name?.takeIf { several }).joinToString(" · ")
+    val who = MacChoice.whoLine(mac.shownName, mac.owner, mac.macName)
+    val status = macStatus(mac, true, conn).first
+    PickerRow(MwIcons.Mac, "MindWheel", value, listOfNotNull(who, status).joinToString(" · "),
+        listOfNotNull("MindWheel: $value", who, status).joinToString(", ") + ". Switch MindWheel", compact, choose)
 }
 
 /**

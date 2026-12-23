@@ -157,7 +157,7 @@ class Guests(
         for (l in lists.flatMap { it }) {
             val had = out[l.id]
             out[l.id] = had?.copy(hosts = (had.hosts + l.hosts).distinct(), joining = had.joining ?: l.joining,
-                owner = had.owner.ifBlank { l.owner }, pairing = l.pairing ?: had.pairing) ?: l
+                owner = had.owner.ifBlank { l.owner }, pairing = l.pairing ?: had.pairing, title = had.title ?: l.title) ?: l
         }
         return out.values.toList()
     }

@@ -134,7 +134,8 @@ fun MacMeetingScreen(nav: Nav) {
             tick++
         }
     }
-    val (upcoming, retryUpcoming) = rememberLoad { app.runAction("calendar.upcoming", jsonOf("days" to 2)) }
+    val current = rememberCurrentScope()
+    val (upcoming, retryUpcoming) = rememberLoad(current) { app.runAction("calendar.upcoming", jsonOf("days" to 2, "scope" to current)) }
     var title by rememberSaveable { mutableStateOf("") }
     var transcribe by rememberSaveable { mutableStateOf(true) }
     var note by rememberSaveable { mutableStateOf("") }

@@ -142,6 +142,8 @@ data class SessionInfo(
     val connectionLost: Boolean = false,
     /** Its last error can be retried with `session.retry`. */
     val canRetry: Boolean = false,
+    /** Its turn failed because Claude isn't signed in on the Mac; it carries on by itself once signed in. */
+    val needsSignIn: Boolean = false,
     /** While it needs the user: the reply it waits on, its choices and previews (Mac 2026-12-17 and later). */
     val question: WaitingQuestion? = null,
     /** A repository it works in that isn't a project in MindWheel, offered to add (`session.folder`). */
@@ -211,6 +213,7 @@ data class SessionInfo(
             progress = dk.langkilde.mindwheel.remote.SessionProgress.parse(o.obj("progress")),
             connectionLost = o.bool("connectionLost") == true,
             canRetry = o.bool("canRetry") == true,
+            needsSignIn = o.bool("needsSignIn") == true,
             foreignFolder = o.string("foreignFolder")?.takeIf { it.isNotBlank() },
             carry = o.string("carry")?.takeIf { it.isNotBlank() },
             trackerAsk = dk.langkilde.mindwheel.remote.TrackerAsk.parse(o.obj("trackerAsk")),

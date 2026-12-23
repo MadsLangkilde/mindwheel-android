@@ -28,6 +28,7 @@ import okhttp3.tls.HandshakeCertificates
 import okhttp3.tls.HeldCertificate
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.net.InetAddress
@@ -194,6 +195,33 @@ class ConnectionUnderLoadTest {
         onMain { conn.retryNow() }
         withTimeout(20_000) { sends.awaitAll() }
         assertEquals((1..12).map { "message $it" }, mac.sentTexts)
+    }
+
+    @Test
+    fun aWriteMadeForOneMindWheelNeverGoesToTheNext() = runBlocking<Unit> {
+        val (conn, _) = connect()
+        val server = java.util.concurrent.atomic.AtomicReference("aaaa/main")
+        val requests = Requests(conn.rpc, conn::awaitConnected, { RemoteException(ErrorCodes.OFFLINE, "away", unsent = true) }, server = { server.get() })
+        mac.refuseConnections = true
+        mac.dropAll()
+        withTimeout(5_000) { conn.state.first { it !is ConnectionState.Connected } }
+        val send = async(main) { runCatching { requests.write("session.send", jsonOf("id" to "s1", "text" to "for the first"), 30_000) } }
+        delay(300)
+        server.set("bbbb/main")
+        mac.refuseConnections = false
+        onMain { conn.retryNow() }
+        val outcome = withTimeout(20_000) { send.await() }
+        assertEquals(Requests.SWITCHED, (outcome.exceptionOrNull() as? RemoteException)?.code)
+        assertEquals(0, mac.count("session.send"))
+    }
+
+    @Test
+    fun aRequestIsForTheMacAndInstanceItWasMadeFor() {
+        assertTrue(Requests.sameServer("aaaa/main", "aaaa/main"))
+        assertTrue(Requests.sameServer("aaaa/", "aaaa/main"))
+        assertFalse(Requests.sameServer("aaaa/main", "aaaa/client-a"))
+        assertFalse(Requests.sameServer("aaaa/main", "bbbb/main"))
+        assertFalse(Requests.sameServer("aaaa/main", null))
     }
 }
 

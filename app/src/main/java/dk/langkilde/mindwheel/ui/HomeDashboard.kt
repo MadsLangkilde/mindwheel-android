@@ -144,9 +144,12 @@ fun HomeScreen(nav: Nav, mode: Mode) {
                 Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 12.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
+                MindWheelPicker(compact = true)
                 ScopePicker(compact = true) { nav.go(it) }
             }
         }
+        item(key = "claudeSignIn") { ClaudeSignInCard(Modifier.padding(bottom = 12.dp)) }
+        item(key = "approvals") { ApprovalsOnHome(nav) }
         item(key = "grid") {
             if (layout.tiles.isEmpty()) {
                 ListEmptyState("No tiles on this Home. Edit, then Add tile, to put some here.")
@@ -880,7 +883,7 @@ private fun SessionWaitActions(s: SessionInfo, nav: Nav) {
             try {
                 if (block()) app.notNow[key] = NeedsYou.fingerprint(s.updated)
             } catch (e: Exception) {
-                app.notSent(e)
+                if (!SessionArchive.goneIf(s.id, e)) app.notSent(e)
             } finally {
                 busy = false
             }
@@ -899,11 +902,11 @@ private fun SessionWaitActions(s: SessionInfo, nav: Nav) {
             val t = s.trackerAsk
             val primary = dk.langkilde.mindwheel.remote.TrackerAsk.primary(s.id, t, null)
             t.primaryTitle?.let { title ->
-                if (primary != null) SmallAction(title, primary = true) { run { app.call("session.tracker", primary); true } }
+                if (primary != null) SmallAction(title, primary = true) { run { app.runAndReport("session.tracker", primary)?.ok == true } }
             }
             SmallAction("Another column or state…") { nav.go(Screen.SessionChat(s.id, s.title)) }
-            SmallAction("Leave It") { run { app.call("session.tracker", dk.langkilde.mindwheel.remote.TrackerAsk.answer(s.id, null, true, null)); true } }
-            SmallAction("Close") { run { app.call("session.tracker", dk.langkilde.mindwheel.remote.TrackerAsk.answer(s.id, null, false, null, dismiss = true)); true } }
+            SmallAction("Leave It") { run { app.runAndReport("session.tracker", dk.langkilde.mindwheel.remote.TrackerAsk.answer(s.id, null, true, null))?.ok == true } }
+            SmallAction("Close") { run { app.runAndReport("session.tracker", dk.langkilde.mindwheel.remote.TrackerAsk.answer(s.id, null, false, null, dismiss = true))?.ok == true } }
         } else {
             val q = s.question
             dk.langkilde.mindwheel.remote.Answers.options(q?.text.orEmpty(), q?.options.orEmpty()).forEach { o ->
@@ -955,47 +958,26 @@ private fun SmallAction(text: String, primary: Boolean = false, onClick: () -> U
     }
 }
 
-/** Ask MindWheel: small is a way in; wide is the composer; large the composer and the questions asked last. */
+/**
+ * Ask MindWheel: a way in (tapping the tile opens it), with the questions asked last when there is room. Typing and
+ * talking are in the conversation it opens, not on Home.
+ */
 @Composable
 private fun askModel(data: HomeData, nav: Nav): TileModel {
-    val mode = data.mode
     val asked = data.all.filter { it.ask && !it.archived }.sortedByDescending { it.updated }
     return TileModel(
-        number = "Ask", label = "type or talk",
+        number = "Ask", label = if (asked.isEmpty()) "tap to ask" else "asked lately",
+        loaded = data.sessions.value != null,
         body = { size ->
             Column(Modifier.fillMaxSize()) {
-                AskComposer(onType = { nav.go(Screen.NewSession(mode.id)) }, onTalk = { nav.go(Screen.NewSession(mode.id, voice = true)) })
-                if (size == TileSize.LARGE) {
-                    Text("Asked lately", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(top = 12.dp, bottom = 2.dp))
-                    if (asked.isEmpty()) CalmLine("Nothing asked yet.", calm = false)
-                    else FitRows(
-                        asked.map { s -> TileRow(s.id, s.title, if (s.updated > 0) dk.langkilde.mindwheel.remote.TimeText.ago(s.updated) else "", onClick = { nav.go(Screen.SessionChat(s.id, s.title)) }) },
-                        4, asked.size, compact = false, alwaysFooter = false,
-                    ) { hidden -> if (hidden > 0) Text("+$hidden more", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) }
-                }
+                if (asked.isEmpty()) CalmLine("Nothing asked yet. Tap to ask MindWheel anything.", calm = false)
+                else FitRows(
+                    asked.map { s -> TileRow(s.id, s.title, if (s.updated > 0) dk.langkilde.mindwheel.remote.TimeText.ago(s.updated) else "", onClick = { nav.go(Screen.SessionChat(s.id, s.title)) }) },
+                    if (size == TileSize.LARGE) 4 else 2, asked.size, compact = size != TileSize.LARGE, alwaysFooter = false,
+                ) { hidden -> if (hidden > 0) Text("+$hidden more", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) }
             }
         },
     )
-}
-
-@Composable
-private fun AskComposer(onType: () -> Unit, onTalk: () -> Unit) {
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Box(
-            Modifier.weight(1f).height(44.dp).glass(CircleShape).clickable(onClick = onType).padding(horizontal = 16.dp),
-            contentAlignment = Alignment.CenterStart,
-        ) {
-            Text("Ask anything…", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
-        }
-        IconButton(
-            onClick = onTalk,
-            modifier = Modifier.padding(start = 8.dp).size(44.dp).background(MaterialTheme.colorScheme.primary, CircleShape)
-                .semantics { contentDescription = "Ask MindWheel by voice" },
-        ) {
-            Icon(MwIcons.Mic, contentDescription = null, tint = MaterialTheme.colorScheme.onPrimary)
-        }
-    }
 }
 
 /** Usage: a gauge per limit window, how full it is and when it resets. */
@@ -1137,7 +1119,8 @@ private fun factsModel(nav: Nav): TileModel {
 @Composable
 private fun todayModel(nav: Nav): TileModel {
     val app = LocalApp.current
-    val (state, retry) = rememberLoad(rememberCurrentScope()) { app.runAction("calendar.upcoming", jsonOf("days" to 1)).takeIf { it.ok } }
+    val current = rememberCurrentScope()
+    val (state, retry) = rememberLoad(current) { app.runAction("calendar.upcoming", jsonOf("days" to 1, "scope" to current)).takeIf { it.ok } }
     val data = state.value?.data
     var minute by remember { mutableStateOf(LocalTime.now().let { it.hour * 60 + it.minute }) }
     LaunchedEffect(Unit) {
@@ -1244,8 +1227,11 @@ private fun newThisWeekRow(week: List<Int>, color: Color): (@Composable (TileSiz
 @Composable
 private fun remindersModel(nav: Nav): TileModel {
     val app = LocalApp.current
-    val (state, retry) = rememberLoad(rememberCurrentScope()) {
-        app.runAction("reminders.list", jsonOf("status" to "open")).takeIf { it.ok }?.data?.objects("reminders").orEmpty()
+    val scopeId = rememberCurrentScope()
+    val visible = rememberVisibleScopes()
+    val (state, retry) = rememberLoad(scopeId) {
+        val all = app.runAction("reminders.list", jsonOf("status" to "open", "scope" to scopeId)).takeIf { it.ok }?.data?.objects("reminders").orEmpty()
+        dk.langkilde.mindwheel.remote.ScopedReminders.keep(all, visible)
     }
     val list = state.value.orEmpty()
     fun overdue(r: JsonObject) = r.string("due")?.takeIf { it.isNotBlank() }?.let { due ->
@@ -1475,8 +1461,9 @@ fun factoryDot(f: Factory): Color = when {
 @Composable
 private fun pullRequestsModel(nav: Nav): TileModel {
     val app = LocalApp.current
-    val (state, retry) = rememberLoad { (app.readAction("prs.reviews") { null } as? JsonObject)?.objects("reviews").orEmpty() }
-    val (mineState, _) = rememberLoad("mine") { (app.readAction("prs.list") { null } as? JsonObject)?.objects("prs").orEmpty() }
+    val current = rememberCurrentScope()
+    val (state, retry) = rememberLoad(current) { app.readScopedList("prs.reviews", "reviews", "project") { null }?.objects("reviews").orEmpty() }
+    val (mineState, _) = rememberLoad("mine", current) { app.readScopedList("prs.list", "prs", "scope") { null }?.objects("prs").orEmpty() }
     val reviews = state.value.orEmpty()
     val mine = mineState.value.orEmpty()
     val votes = mine.map { pr -> pr.objects("reviewers").mapNotNull { it.int("vote") } }
@@ -1587,11 +1574,12 @@ private fun workItemsModel(nav: Nav, mine: Boolean): TileModel {
 @Composable
 private fun latestBuildModel(tile: Tile, nav: Nav): TileModel {
     val app = LocalApp.current
-    val deliveries by app.deliveries.list.collectAsState()
+    val deliveries = rememberScopeDeliveries()
     val scopeId = rememberCurrentScope()
     val (state, retry) = rememberLoad(scopeId, shared = "test.status/$scopeId") {
         app.call("test.status", jsonOf("scope" to scopeId)).also { r ->
-            app.deliveries.replaceScope(scopeId, r.objects("deliveries").mapNotNull(dk.langkilde.mindwheel.delivery.Delivery::parse))
+            app.deliveries.replaceShown(dk.langkilde.mindwheel.remote.TestTarget.covers(r, scopeId),
+                r.objects("deliveries").mapNotNull(dk.langkilde.mindwheel.delivery.Delivery::parse))
         }
     }
     val o = LocalTileOptions.current
@@ -1660,7 +1648,7 @@ private fun latestBuildModel(tile: Tile, nav: Nav): TileModel {
 private fun outsideModel(nav: Nav): TileModel {
     val app = LocalApp.current
     val tick = rememberEventTick("outside.changed")
-    val (state, retry) = rememberLoad(trigger = tick) { loadOutsideSessions(app) }
+    val (state, retry) = rememberLoad(rememberCurrentScope(), trigger = tick) { loadOutsideSessions(app) }
     val list = state.value?.filter { !it.ignored }?.sortedByDescending { it.updated }.orEmpty()
     val running = extras.running.dot
     val outline = MaterialTheme.colorScheme.outline
@@ -1679,15 +1667,19 @@ private fun outsideModel(nav: Nav): TileModel {
     )
 }
 
-/** What happened lately, from the Mac (`stats.summary`), or counted on the phone for a Mac without it. */
+/**
+ * What happened lately in the current scope, from the Mac (`stats.summary` with `scope`; a Mac from before 2026-12-23
+ * counts every scope), or counted on the phone for a Mac without it.
+ */
 @Composable
 private fun rememberStats(days: Int, data: HomeData): Loaded<Stats> {
     val app = LocalApp.current
     val hello by app.connection.lastHello.collectAsState()
     val hasStats = "stats" in (hello?.features ?: emptySet())
-    val deliveries by app.deliveries.list.collectAsState()
-    val (state, retry) = rememberLoad(days, hasStats, shared = if (hasStats) "stats.summary/$days" else null) {
-        if (hasStats) app.call("stats.summary", jsonOf("days" to days)) else null
+    val deliveries = rememberScopeDeliveries()
+    val scopeId = rememberCurrentScope()
+    val (state, retry) = rememberLoad(days, hasStats, scopeId, shared = if (hasStats) "stats.summary/$days/$scopeId" else null) {
+        if (hasStats) app.call("stats.summary", jsonOf("days" to days, "scope" to scopeId)) else null
     }
     val today = LocalDate.now()
     return if (hasStats) {
@@ -1931,7 +1923,7 @@ private fun TileOptionsSheet(tile: Tile, data: HomeData, nav: Nav, onSave: (Map<
                 Pills(listOf<Pair<String?, String>>(null to "All factories") + data.factories.value.orEmpty().map { it.id to it.name }, o.factory) { set(o.copy(factory = it)) }
             }
             if (kind == TileKind.LATEST_BUILD) {
-                val deliveries by app.deliveries.list.collectAsState()
+                val deliveries = rememberScopeDeliveries()
                 val targets = deliveries.mapNotNull { d -> d.target?.let { it to d.title } }.distinctBy { it.first }
                 Caption("Which app", Modifier.padding(top = 12.dp, bottom = 4.dp))
                 Pills(listOf<Pair<String?, String>>(null to "Every app") + targets, o.target) { set(o.copy(target = it)) }

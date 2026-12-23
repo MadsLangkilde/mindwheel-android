@@ -29,12 +29,23 @@ data class StoredPairing(
     val scope: String? = null,
     /** The port of the Mac's launcher, which starts MindWheel when asked, as the last `hello` said; null when it is off. */
     val launcherPort: Int? = null,
+    /** What its owner named this MindWheel and who that is, as the last `hello` said (null from older Macs). */
+    val title: String? = null,
+    val owner: String? = null,
+    /** The instance open on the Mac at the last `hello`, and the phone's scope in each of its other instances, so
+     * switching back finds it again. */
+    val instance: String? = null,
+    val instanceScopes: Map<String, String> = emptyMap(),
 ) {
     fun toJson(): JsonObject = jsonOf(
         FIELD_NAME to macName, FIELD_HOSTS to hosts, FIELD_PORT to port,
         FIELD_FINGERPRINT to fingerprint, FIELD_TOKEN to token, FIELD_LAST_HOST to lastHost, FIELD_SCOPE to scope,
-        FIELD_LAUNCHER_PORT to launcherPort,
+        FIELD_LAUNCHER_PORT to launcherPort, FIELD_TITLE to title, FIELD_OWNER to owner, FIELD_INSTANCE to instance,
+        FIELD_INSTANCE_SCOPES to instanceScopes,
     )
+
+    /** What to call it: the name its owner gave it, else the computer's. */
+    val shownName: String get() = title?.takeIf { it.isNotBlank() } ?: macName
 
     /** Hosts to try, the one that answered last time first. */
     val orderedHosts: List<String> get() = listOfNotNull(lastHost).plus(hosts).distinct()
@@ -43,12 +54,22 @@ data class StoredPairing(
      * What a `hello` from this Mac at [host] changes: where it answered, its [name], its launcher, and the phone's scope,
      * forgotten when the Mac no longer has it (another instance opened there, or the scope was deleted).
      */
-    fun afterHello(host: String, name: String?, info: HelloInfo): StoredPairing = copy(
-        lastHost = host,
-        macName = name?.takeIf { it.isNotBlank() } ?: macName,
-        launcherPort = info.launcherPort,
-        scope = scope?.takeIf { s -> info.scopes.isEmpty() || info.scopes.any { it.id == s } },
-    )
+    fun afterHello(host: String, name: String?, info: HelloInfo): StoredPairing {
+        val now = info.instance?.id
+        val before = instance
+        val switched = before != null && now != null && now != before
+        val kept = if (switched) instanceScopes[now] else scope
+        return copy(
+            lastHost = host,
+            macName = name?.takeIf { it.isNotBlank() } ?: macName,
+            launcherPort = info.launcherPort,
+            scope = kept?.takeIf { s -> info.scopes.isEmpty() || info.scopes.any { it.id == s } },
+            title = info.title ?: title,
+            owner = info.ownerName ?: owner,
+            instance = now ?: instance,
+            instanceScopes = if (switched && scope != null) instanceScopes + (before!! to scope) else instanceScopes,
+        )
+    }
 
     fun isMac(fingerprint: String) = this.fingerprint.equals(fingerprint, ignoreCase = true)
 
@@ -61,7 +82,12 @@ data class StoredPairing(
         const val FIELD_LAST_HOST = "lastHost"
         const val FIELD_SCOPE = "scope"
         const val FIELD_LAUNCHER_PORT = "launcherPort"
-        val FIELDS = setOf(FIELD_NAME, FIELD_HOSTS, FIELD_PORT, FIELD_FINGERPRINT, FIELD_TOKEN, FIELD_LAST_HOST, FIELD_SCOPE, FIELD_LAUNCHER_PORT)
+        const val FIELD_TITLE = "title"
+        const val FIELD_OWNER = "owner"
+        const val FIELD_INSTANCE = "instance"
+        const val FIELD_INSTANCE_SCOPES = "instanceScopes"
+        val FIELDS = setOf(FIELD_NAME, FIELD_HOSTS, FIELD_PORT, FIELD_FINGERPRINT, FIELD_TOKEN, FIELD_LAST_HOST, FIELD_SCOPE, FIELD_LAUNCHER_PORT,
+            FIELD_TITLE, FIELD_OWNER, FIELD_INSTANCE, FIELD_INSTANCE_SCOPES)
 
         fun fromJson(o: JsonObject): StoredPairing? {
             val token = o.string(FIELD_TOKEN)?.takeIf { it.isNotEmpty() } ?: return null
@@ -70,6 +96,8 @@ data class StoredPairing(
             return StoredPairing(
                 o.string(FIELD_NAME) ?: "Mac", hosts, o.int(FIELD_PORT) ?: 7878, fp, token, o.string(FIELD_LAST_HOST), o.string(FIELD_SCOPE),
                 o.int(FIELD_LAUNCHER_PORT)?.takeIf { it in 1..65535 },
+                o.string(FIELD_TITLE)?.takeIf { it.isNotBlank() }, o.string(FIELD_OWNER)?.takeIf { it.isNotBlank() }, o.string(FIELD_INSTANCE),
+                o.obj(FIELD_INSTANCE_SCOPES)?.mapNotNull { (k, v) -> (v as? kotlinx.serialization.json.JsonPrimitive)?.takeIf { it.isString }?.content?.let { k to it } }?.toMap().orEmpty(),
             )
         }
     }

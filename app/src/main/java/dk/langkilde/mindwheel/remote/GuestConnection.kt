@@ -45,11 +45,23 @@ sealed interface GuestState {
     }
 }
 
-/** Who the owner is, as the MindWheel said when it let the phone in. */
-data class GuestWelcome(val ownerName: String, val ownerWords: String, val youAreOwner: Boolean, val via: String) {
+/**
+ * Who the owner is, as the MindWheel said when it let the phone in. [role] is what the phone's user is there
+ * (`you.role`); null from MindWheels without roles.
+ */
+data class GuestWelcome(val ownerName: String, val ownerWords: String, val youAreOwner: Boolean, val via: String,
+                        val role: MemberRole? = null) {
+    /** "you're a Member", "you're the owner". */
+    val roleLine: String? get() = when {
+        youAreOwner -> "you're the owner"
+        role == MemberRole.ADMIN -> "you're an Admin"
+        role != null -> "you're a ${role.title}"
+        else -> null
+    }
+
     companion object {
         fun parse(o: JsonObject) = GuestWelcome(o.obj("owner").string("name") ?: "", o.obj("owner").string("words") ?: "",
-            o.obj("you").bool("owner") ?: false, o.obj("you").string("via") ?: "")
+            o.obj("you").bool("owner") ?: false, o.obj("you").string("via") ?: "", MemberRole.of(o.obj("you").string("role")))
     }
 }
 
@@ -80,6 +92,10 @@ class GuestConnection(
     private val _factories = MutableStateFlow<List<SharedFactory>>(emptyList())
     val factories: StateFlow<List<SharedFactory>> = _factories
 
+    private val _requestsTick = MutableStateFlow(0)
+    /** Bumps on `factory.requests.changed`: lists of task requests load again. */
+    val requestsTick: StateFlow<Int> = _requestsTick
+
     private var job: Job? = null
     private var socket: WebSocket? = null
     private var wanted = false
@@ -90,6 +106,10 @@ class GuestConnection(
                 when (e.name) {
                     "join.decided" -> applyAnswer(e.data)
                     "factory.changed", "factories.changed" -> refresh()
+                    TaskRequests.CHANGED -> {
+                        _requestsTick.value++
+                        refresh()
+                    }
                 }
             }
         }
@@ -142,13 +162,13 @@ class GuestConnection(
         }
         val l = link.value
         if (!open(l)) {
-            _state.value = GuestState.Failed("Couldn't reach ${l.name}. It may be off, asleep or on another network.")
+            _state.value = GuestState.Failed("Couldn't reach ${l.shownName}. It may be off, asleep or on another network.")
             return
         }
         val challenge = rpc.call("join.challenge", EmptyJson, 8_000)
         if (challenge.bool("joining") == false) {
             wanted = false
-            _state.value = GuestState.Denied("${challenge.obj("owner").string("name") ?: l.name} doesn't take other people's MindWheels now.")
+            _state.value = GuestState.Denied("${challenge.obj("owner").string("name") ?: l.shownName} doesn't take other people's MindWheels now.")
             return
         }
         val nonce = challenge.string("nonce") ?: ""
@@ -168,8 +188,9 @@ class GuestConnection(
                 _state.value = GuestState.Admitted
                 val l = link.value
                 val owner = _welcome.value?.ownerName.orEmpty()
-                if (l.invite != null || (owner.isNotBlank() && owner != l.owner)) {
-                    val next = l.copy(invite = null, owner = owner.ifBlank { l.owner })
+                val title = MindWheelLink.titleOf(a.string("title")) ?: l.title
+                if (l.invite != null || (owner.isNotBlank() && owner != l.owner) || title != l.title) {
+                    val next = l.copy(invite = null, owner = owner.ifBlank { l.owner }, title = title)
                     _link.value = next
                     onLinkChanged(next)
                 }
@@ -178,7 +199,7 @@ class GuestConnection(
             "pending" -> _state.value = GuestState.Pending(a.string("words") ?: "")
             else -> {
                 wanted = false
-                _state.value = GuestState.Denied(a.string("message") ?: "${link.value.name} didn't let you in.")
+                _state.value = GuestState.Denied(a.string("message") ?: "${link.value.shownName} didn't let you in.")
                 close()
             }
         }

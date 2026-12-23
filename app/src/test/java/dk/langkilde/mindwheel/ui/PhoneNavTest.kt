@@ -26,40 +26,73 @@ class PhoneNavTest {
         PhoneNav.tabs(mode, PhoneNav.places(mode, sections), picks)
 
     @Test fun eachModeHasHomeThreeTabsAndMoreByDefault() {
-        assertEquals(listOf("home", "sessions", "knowledge", "meetings", "more"), tabs(Mode.PLAN, planSections).ids)
-        assertEquals(listOf("home", "sessions", "factories", "work", "more"), tabs(Mode.BUILD, buildSections).ids)
+        val plan = planSections + NavSection("backlog", "Backlog")
+        assertEquals(listOf("home", "backlog", "knowledge", "meetings", "more"), tabs(Mode.PLAN, plan).ids)
+        assertEquals(listOf("home", "factories", "work", "test", "more"), tabs(Mode.BUILD, buildSections).ids)
         assertEquals(Screen.Home("build"), tabs(Mode.BUILD, buildSections).tabs.first().screen)
-        assertEquals(Screen.Sessions("build"), tabs(Mode.BUILD, buildSections).tabs[1].screen)
-        assertTrue(tabs(Mode.PLAN, planSections).ids.all { it in PhoneNav.TAB_IDS })
+        assertEquals(Screen.Test, tabs(Mode.BUILD, buildSections).tabs[3].screen)
+        assertEquals(Screen.Backlog, tabs(Mode.PLAN, plan).tabs[1].screen)
+        assertTrue(tabs(Mode.BUILD, buildSections).ids.all { it in PhoneNav.TAB_IDS })
     }
 
-    @Test fun theUsersPicksFillTheSlotsInTheirOrderAndGoneOnesTakeTheDefaults() {
-        assertEquals(listOf("home", "today", "sessions", "voice", "more"), tabs(Mode.PLAN, planSections, listOf("today", "sessions", "voice")).ids)
-        assertEquals(listOf("home", "sessions", "knowledge", "meetings", "more"), tabs(Mode.PLAN, planSections, listOf("gone")).ids)
-        assertEquals(listOf("home", "test", "sessions", "factories", "more"), tabs(Mode.BUILD, buildSections, listOf("test", "test")).ids)
-        assertEquals(listOf("home", "sessions", "knowledge", "meetings", "more"), tabs(Mode.PLAN, planSections, listOf("home", "more")).ids)
+    @Test fun sessionsAreNeverATabButTheirMenuCarriesWhatWaits() {
+        val plan = planSections + NavSection("backlog", "Backlog")
+        assertFalse("sessions" in tabs(Mode.PLAN, plan, listOf("sessions", "today", "voice")).ids)
+        assertFalse(PhoneNav.places(Mode.BUILD, buildSections).any { it.id == "sessions" })
+        assertFalse(PhoneNav.more(Mode.PLAN, PhoneNav.places(Mode.PLAN, plan), tabs(Mode.PLAN, plan), plan).modePlaces.any { it.place.id == "sessions" })
+        assertEquals(2, PhoneNav.sessionsBadge(Mode.PLAN, planSections))
+        assertEquals(3, PhoneNav.sessionsBadge(Mode.BUILD, buildSections))
+    }
+
+    @Test fun theUsersPicksAreTheTabsInTheirOrderAndGoneOnesTakeTheDefaults() {
+        assertEquals(listOf("home", "today", "voice", "knowledge", "more"), tabs(Mode.PLAN, planSections, listOf("today", "sessions", "voice")).ids)
+        assertEquals(listOf("home", "knowledge", "more"), tabs(Mode.PLAN, planSections, listOf("gone")).ids)
+        assertEquals(listOf("home", "test", "more"), tabs(Mode.BUILD, buildSections, listOf("test", "test")).ids)
+        assertEquals(listOf("home", "more"), tabs(Mode.PLAN, planSections, listOf("home", "more")).ids)
+    }
+
+    @Test fun anyNumberOfTabsFromNoneToWhatFits() {
+        assertEquals(listOf("home", "more"), tabs(Mode.BUILD, buildSections, emptyList()).ids)
+        assertEquals(listOf("home", "work", "more"), tabs(Mode.BUILD, buildSections, listOf("work")).ids)
+        val five = listOf("today", "knowledge", "meetings", "voice", "reminders")
+        assertEquals(listOf("home") + five + "more", tabs(Mode.PLAN, planSections, five).ids)
+        assertEquals(listOf("home", "today", "knowledge", "meetings", "more"),
+            PhoneNav.tabs(Mode.PLAN, PhoneNav.places(Mode.PLAN, planSections), five, slots = 3).ids)
+        assertEquals(listOf("home", "more"), PhoneNav.tabs(Mode.PLAN, PhoneNav.places(Mode.PLAN, planSections), five, slots = 0).ids)
+        val more = PhoneNav.more(Mode.PLAN, PhoneNav.places(Mode.PLAN, planSections),
+            PhoneNav.tabs(Mode.PLAN, PhoneNav.places(Mode.PLAN, planSections), five, slots = 3), planSections)
+        assertTrue(more.modePlaces.any { it.place.id == "reminders" })
+    }
+
+    @Test fun whatFitsDependsOnTheWindowsWidth() {
+        assertEquals(3, PhoneNav.freeSlots(350f))
+        assertEquals(4, PhoneNav.freeSlots(411f))
+        assertTrue(PhoneNav.freeSlots(300f) in 0..3)
+        assertEquals(0, PhoneNav.freeSlots(100f))
+        assertEquals(PhoneNav.MOST_FREE, PhoneNav.freeSlots(700f))
+        assertTrue(PhoneNav.freeSlots(599f) <= PhoneNav.MOST_FREE)
     }
 
     @Test fun placesAreThePhonesOwnThenTheMacsSectionsTheyDontHold() {
         val plan = PhoneNav.places(Mode.PLAN, planSections).map { it.id }
-        assertEquals(listOf("sessions", "knowledge", "meetings", "voice", "today", "reminders", "pullRequests"), plan)
+        assertEquals(listOf("knowledge", "meetings", "voice", "today", "reminders", "pullRequests"), plan)
         val build = PhoneNav.places(Mode.BUILD, buildSections).map { it.id }
-        assertEquals(listOf("sessions", "factories", "work", "test", "voice", "strategies"), build)
+        assertEquals(listOf("factories", "work", "test", "voice", "strategies"), build)
     }
 
     @Test fun whatIsntATabIsListedInMoreInTheMacsOrderThenTheSharedPlaces() {
         val places = PhoneNav.places(Mode.PLAN, planSections)
-        val t = PhoneNav.tabs(Mode.PLAN, places, listOf("sessions", "today", "meetings"))
+        val t = PhoneNav.tabs(Mode.PLAN, places, listOf("voice", "today", "meetings"))
         val more = PhoneNav.more(Mode.PLAN, places, t, planSections)
         assertEquals(listOf("reminders", "knowledge", "pullRequests"), more.modePlaces.map { it.place.id })
         assertEquals("ask", more.shared.first().place.id)
-        assertTrue(more.shared.any { it.place.id == "voice" })
-        val withVoice = PhoneNav.tabs(Mode.PLAN, places, listOf("sessions", "voice", "meetings"))
-        assertFalse(PhoneNav.more(Mode.PLAN, places, withVoice, planSections).shared.any { it.place.id == "voice" })
+        assertFalse(more.shared.any { it.place.id == "voice" })
+        val withoutVoice = PhoneNav.tabs(Mode.PLAN, places, listOf("today", "knowledge", "meetings"))
+        assertTrue(PhoneNav.more(Mode.PLAN, places, withoutVoice, planSections).shared.any { it.place.id == "voice" })
         assertFalse(PhoneNav.more(Mode.PLAN, places, t, planSections, instances = false).shared.any { it.place.id == "instances" })
         val buildPlaces = PhoneNav.places(Mode.BUILD, buildSections)
         val buildMore = PhoneNav.more(Mode.BUILD, buildPlaces, PhoneNav.tabs(Mode.BUILD, buildPlaces, PhoneNav.DEFAULT_TABS.getValue(Mode.BUILD)), buildSections)
-        assertEquals(listOf("test", "strategies"), buildMore.modePlaces.map { it.place.id })
+        assertEquals(listOf("strategies"), buildMore.modePlaces.map { it.place.id })
     }
 
     @Test fun badgesCountOnlyWhatWaitsForYouAndGoOnTheTabThatHoldsIt() {
@@ -70,12 +103,10 @@ class PhoneNavTest {
         assertEquals(0, PhoneNav.badge(planSections.first { it.id == "inbox" }, Mode.PLAN, inbox = null))
 
         val places = PhoneNav.places(Mode.PLAN, planSections).associateBy { it.id }
-        assertEquals(2, PhoneNav.placeBadge(places.getValue("sessions"), Mode.PLAN, planSections, inbox = 6))
         assertEquals(6 + 3, PhoneNav.placeBadge(places.getValue("knowledge"), Mode.PLAN, planSections, inbox = 6, factsToApprove = 3))
         assertEquals(0, PhoneNav.placeBadge(places.getValue("today"), Mode.PLAN, planSections, inbox = 6))
 
         val build = PhoneNav.places(Mode.BUILD, buildSections).associateBy { it.id }
-        assertEquals(3, PhoneNav.placeBadge(build.getValue("sessions"), Mode.BUILD, buildSections))
         assertEquals(3, PhoneNav.placeBadge(build.getValue("factories"), Mode.BUILD, buildSections))
         assertEquals(1, PhoneNav.placeBadge(build.getValue("work"), Mode.BUILD, buildSections))
         assertEquals(0, PhoneNav.placeBadge(build.getValue("test"), Mode.BUILD, buildSections))
@@ -89,7 +120,8 @@ class PhoneNavTest {
         val places = PhoneNav.places(Mode.BUILD, buildSections)
         val t = PhoneNav.tabs(Mode.BUILD, places, PhoneNav.DEFAULT_TABS.getValue(Mode.BUILD))
         val onTabs = t.tabs.filter { it.id != PhoneNav.MORE }.sumOf { PhoneNav.placeBadge(it, Mode.BUILD, buildSections) }
-        assertEquals(PhoneNav.modeBadge(Mode.BUILD, buildSections), onTabs + PhoneNav.more(Mode.BUILD, places, t, buildSections).badge)
+        val menu = PhoneNav.sessionsBadge(Mode.BUILD, buildSections)
+        assertEquals(PhoneNav.modeBadge(Mode.BUILD, buildSections), onTabs + menu + PhoneNav.more(Mode.BUILD, places, t, buildSections).badge)
     }
 
     @Test fun badgeTextStopsAt99() {
@@ -112,12 +144,12 @@ class PhoneNavTest {
     }
 
     @Test fun aNotificationLandsInTheRightModeAndTabThenMore() {
-        val t = mapOf(Mode.PLAN to tabs(Mode.PLAN, planSections), Mode.BUILD to tabs(Mode.BUILD, buildSections))
+        val t = mapOf(Mode.PLAN to tabs(Mode.PLAN, planSections + NavSection("backlog", "Backlog")), Mode.BUILD to tabs(Mode.BUILD, buildSections))
         fun dest(s: Screen, current: Mode = Mode.PLAN) = PhoneNav.destination(s, current) { t.getValue(it) }
         assertEquals(Mode.BUILD to Screen.Factories, dest(Screen.FactoryBoard("f", "F")))
-        assertEquals(Mode.BUILD to Screen.Work, dest(Screen.Test))
+        assertEquals(Mode.BUILD to Screen.Test, dest(Screen.Test))
         assertEquals(Mode.PLAN to Screen.Meetings, dest(Screen.LiveMeeting, Mode.BUILD))
-        assertEquals(Mode.BUILD to Screen.Sessions("build"), dest(Screen.SessionChat("s", "S"), Mode.BUILD))
+        assertEquals(Mode.BUILD to Screen.Home("build"), dest(Screen.SessionChat("s", "S"), Mode.BUILD))
         assertEquals(Mode.PLAN to Screen.More, dest(Screen.Voice))
         assertEquals(Mode.PLAN to Screen.More, dest(Screen.OtherMindWheels("mindwheel://x")))
         val withVoice = mapOf(Mode.PLAN to tabs(Mode.PLAN, planSections, listOf("voice")), Mode.BUILD to tabs(Mode.BUILD, buildSections))
@@ -132,6 +164,17 @@ class PhoneNavTest {
         assertEquals("", c.with(Mode.PLAN, PhoneNav.DEFAULT_TABS.getValue(Mode.PLAN)).encode())
         assertEquals(listOf("a"), TabChoice.parse("plan=home,a,more;nonsense;build").of(Mode.PLAN))
         assertEquals(TabChoice(), TabChoice.parse(null))
+    }
+
+    @Test fun noTabsAndManyTabsAreKeptAsChosen() {
+        val none = TabChoice().with(Mode.BUILD, emptyList())
+        assertEquals("build=", none.encode())
+        assertEquals(emptyList<String>(), TabChoice.parse(none.encode()).of(Mode.BUILD))
+        assertEquals(PhoneNav.DEFAULT_TABS.getValue(Mode.PLAN), TabChoice.parse(none.encode()).of(Mode.PLAN))
+        val many = TabChoice().with(Mode.PLAN, listOf("a", "b", "c", "d", "e", "home", "a"))
+        assertEquals(listOf("a", "b", "c", "d", "e"), TabChoice.parse(many.encode()).of(Mode.PLAN))
+        assertEquals(PhoneNav.MOST_FREE, TabChoice().with(Mode.PLAN, (1..10).map { "p$it" }).of(Mode.PLAN).size)
+        assertEquals(TabChoice(), none.reset(Mode.BUILD))
     }
 
     @Test fun sessionSourcesSplitQuestionsInPlanAndOriginsInBuild() {

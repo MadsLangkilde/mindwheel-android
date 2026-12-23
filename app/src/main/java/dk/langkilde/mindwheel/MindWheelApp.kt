@@ -22,6 +22,8 @@ import dk.langkilde.mindwheel.remote.ActionOutcome
 import dk.langkilde.mindwheel.remote.ActionRunner
 import dk.langkilde.mindwheel.remote.BinaryFrame
 import dk.langkilde.mindwheel.remote.BuildFromPicks
+import dk.langkilde.mindwheel.remote.ClaudeSignIn
+import dk.langkilde.mindwheel.remote.SignInCallbackServer
 import dk.langkilde.mindwheel.remote.ConnectionState
 import dk.langkilde.mindwheel.remote.EmptyJson
 import dk.langkilde.mindwheel.remote.ErrorCodes
@@ -31,6 +33,7 @@ import dk.langkilde.mindwheel.remote.RemoteConnection
 import dk.langkilde.mindwheel.remote.RemoteException
 import dk.langkilde.mindwheel.remote.RemoteMessage
 import dk.langkilde.mindwheel.remote.RpcChannel
+import dk.langkilde.mindwheel.remote.SessionGone
 import dk.langkilde.mindwheel.remote.Scopes
 import dk.langkilde.mindwheel.remote.SkillInfo
 import dk.langkilde.mindwheel.remote.TestSources
@@ -316,11 +319,7 @@ class MindWheelApp : Application() {
                 if (owner != cache.owner) {
                     val before = cache.owner
                     cache.use(owner)
-                    if (before != null && owner != null && before.mac == owner.mac && hello != null) {
-                        lastLoaded.clear()
-                        loads.clear()
-                        _refresh.update { it + 1 }
-                    }
+                    if (before != null && owner != null && before.mac == owner.mac && hello != null) forgetInstanceData()
                 }
             }
         }
@@ -351,6 +350,7 @@ class MindWheelApp : Application() {
                     if (connection.active?.scope == null) s.hello.scope?.let { setScope(it) }
                     scope.launch { runCatching { fetchVoiceConfig() } }
                     scope.launch { loadUsage() }
+                    scope.launch { loadClaudeSignIn() }
                     connection.active?.fingerprint?.let { fp ->
                         updateSettings { it.copy(macUsed = it.macUsed + (fp to System.currentTimeMillis().toString())) }
                         if (s.hello.instance != null) scope.launch {
@@ -395,6 +395,17 @@ class MindWheelApp : Application() {
             val hello = connection.lastHello.value
             return Scopes.resolve(connection.active?.scope, hello?.scope, hello?.scopes)
         }
+
+    /**
+     * The scopes whose sessions, factories, pull requests and builds show in [currentScope]; null shows everything
+     * ([Scopes.visible]).
+     */
+    val visibleScopes: Set<String>?
+        get() = Scopes.visible(currentScope, connection.lastHello.value?.scopes)
+
+    /** The Mac keeps lists to the scope asked for (Macs from 2026-12-23, whose `hello` says what each scope shows). */
+    val macFiltersByScope: Boolean
+        get() = connection.lastHello.value?.scopes.orEmpty().any { it.shows != null || it.all }
 
     /** Makes [id] the phone's scope on this Mac; with [alsoOnMac], the Mac's current one too (`project.select`). */
     fun setScope(id: String, alsoOnMac: Boolean = false) {
@@ -466,6 +477,20 @@ class MindWheelApp : Application() {
     fun removeMac(fingerprint: String) {
         if (connection.active?.isMac(fingerprint) == true && voice.ui.value.active) voice.end()
         connection.remove(fingerprint)
+        cache.forget(fingerprint.take(16))
+    }
+
+    /** What belonged to the instance the Mac just left (it opened another): nothing of it may show for the next one. */
+    private fun forgetInstanceData() {
+        _notice.value = null
+        lastLoaded.clear()
+        loads.clear()
+        deliveries.clear()
+        _buildsStarting.value = emptySet()
+        askedAt.clear()
+        _buildProblems.value = emptyMap()
+        buildFrom.clear()
+        _refresh.update { it + 1 }
     }
 
     /** What belonged to the Mac the phone just left: nothing of it may show for the next one. */
@@ -477,6 +502,9 @@ class MindWheelApp : Application() {
         _voiceConfig.value = null
         forgetSkills()
         _usage.value = null
+        _claudeSignIn.value = null
+        signInPageWanted = false
+        stopSignInListener()
         _notice.value = null
         lastLoaded.clear()
         loads.clear()
@@ -607,7 +635,8 @@ class MindWheelApp : Application() {
 
     /** How reads and writes go out; see [Requests]. */
     private val requests by lazy {
-        dk.langkilde.mindwheel.remote.Requests(rpc, connection::awaitConnected, ::offline, MAX_READS, writeWaitMs = WRITE_WAIT_MS)
+        dk.langkilde.mindwheel.remote.Requests(rpc, connection::awaitConnected, ::offline, MAX_READS, writeWaitMs = WRITE_WAIT_MS,
+            server = { connection.active?.let { "${it.fingerprint.lowercase()}/${it.instance.orEmpty()}" } })
     }
 
     private suspend fun callMac(method: String, params: JsonObject, timeoutMs: Long): JsonObject = requests.read(method, params, timeoutMs)
@@ -660,13 +689,20 @@ class MindWheelApp : Application() {
     suspend fun runAndReport(name: String, params: JsonObject = EmptyJson): ActionOutcome? = try {
         actions.run(name, params).also { o ->
             when (o.status) {
-                ActionOutcome.Status.FAILED -> problem(o.speech.ifBlank { "That didn't work." })
+                ActionOutcome.Status.FAILED -> if (!sessionGone(name, params, SessionGone.of(o))) problem(o.speech.ifBlank { "That didn't work." })
                 else -> Unit
             }
         }
     } catch (e: Exception) {
-        problem(e)
+        if (!sessionGone(name, params, SessionGone.of(e))) problem(e)
         null
+    }
+
+    /** A session action on a session the Mac no longer has: no error, the session is marked gone everywhere. */
+    private fun sessionGone(name: String, params: JsonObject, gone: Boolean): Boolean {
+        val id = params.string("id")?.takeIf { gone && name.startsWith("session.") } ?: return false
+        dk.langkilde.mindwheel.ui.SessionArchive.markGone(id)
+        return true
     }
 
     /** The Test screen's "Build from" per scope, until the app stops or another Mac is active. */
@@ -718,7 +754,7 @@ class MindWheelApp : Application() {
         _buildsStarting.update { it + target.id }
         _buildProblems.update { it - target.id }
         fun noBuild(why: String) {
-            val latest = BuildProgress.latest(target.id, deliveries.list.value.filter { it.scope == null || it.scope == scopeId })
+            val latest = BuildProgress.latest(target.id, deliveries.list.value.filter { Scopes.shows(visibleScopes, it.scope, unscoped = true) })
             _buildProblems.update { it + (target.id to BuildProblem.of(why, latest)) }
         }
         scope.launch {
@@ -732,7 +768,7 @@ class MindWheelApp : Application() {
                 call(m, p, TEST_BUILD_TIMEOUT_MS)
             }, confirmations::ask)
             try {
-                val o = runner.deliverTest(target.id, scopeId, session)
+                val o = runner.deliverTest(target.id, target.scope ?: scopeId, session)
                 val id = o.data.text("id")
                 val failed = o.data.string("state") == "failed"
                 if (o.status == ActionOutcome.Status.DONE && id != null && !failed && (o.data.string("kind") ?: target.kind) == "apk") {
@@ -795,7 +831,7 @@ class MindWheelApp : Application() {
     /** `usage.get`. A Mac without it has no usage to show, which isn't a problem to tell the user about. */
     suspend fun loadUsage() {
         try {
-            _usage.value = Usage.parse(call("usage.get"))
+            heardUsage(Usage.parse(call("usage.get")))
         } catch (e: RemoteException) {
             if (e.isUnknownMethod) _usage.value = null
         } catch (_: Exception) {
@@ -803,8 +839,28 @@ class MindWheelApp : Application() {
     }
 
     /**
-     * Says why a message wasn't sent: a reached usage limit in the notice under the top bar (and the limit banner and
-     * message boxes catch up), as anything else is. Nothing for a send cancelled because its screen closed.
+     * New usage from the Mac. A limit just reached is said once in a snackbar (which limit, until when); the snackbar
+     * goes when the limit lifts, if it still shows.
+     */
+    private fun heardUsage(u: Usage) {
+        val was = _usage.value?.limited == true
+        _usage.value = u
+        when {
+            u.limited && !was && limitNotice == null -> {
+                val (title, rest) = u.banner() ?: ("${u.brain}'s limit is reached" to "")
+                show(listOf(title, rest).filter { it.isNotBlank() }.joinToString(". "))
+                limitNotice = _notice.value?.id
+            }
+            !u.limited -> {
+                if (limitNotice != null && _notice.value?.id == limitNotice) dismissNotice()
+                limitNotice = null
+            }
+        }
+    }
+
+    /**
+     * Says why a message wasn't sent, in a snackbar: a reached usage limit (and the message boxes catch up), as anything
+     * else is. Nothing for a send cancelled because its screen closed.
      */
     fun notSent(e: Throwable) {
         if (e is CancellationException) return
@@ -816,6 +872,126 @@ class MindWheelApp : Application() {
             problem("Not sent: ${e.userMessage()}")
         }
     }
+
+    private val _claudeSignIn = MutableStateFlow<ClaudeSignIn?>(null)
+    /** Claude's sign-in on the Mac as last heard, kept fresh by `claude.signIn.changed`; null from a Mac without it. */
+    val claudeSignIn: StateFlow<ClaudeSignIn?> = _claudeSignIn
+    /** This phone started a sign-in: its page opens once the Mac has it. */
+    private var signInPageWanted = false
+    /** Listens for the sign-in page's answer while the page is open in a Custom Tab. */
+    private var signInListener: SignInCallbackServer? = null
+    private val _signInByCode = MutableStateFlow(false)
+    /** The sign-in that runs goes by the code to paste: asked for, or the phone couldn't listen for the answer. */
+    val signInByCode: StateFlow<Boolean> = _signInByCode
+
+    /** A sign-in page to open: in a Custom Tab whose answer comes back to the phone ([comesBack]), or the browser. */
+    data class SignInPage(val url: String, val comesBack: Boolean)
+
+    suspend fun loadClaudeSignIn() {
+        if (connection.hello?.signsInClaude != true) {
+            _claudeSignIn.value = null
+            return
+        }
+        try {
+            heardClaudeSignIn(ClaudeSignIn.parse(call("claude.signIn.get")))
+        } catch (e: RemoteException) {
+            if (e.isMissingOnMac) _claudeSignIn.value = null
+        } catch (_: Exception) {
+        }
+    }
+
+    /**
+     * New sign-in state from the Mac. Sessions starting to wait for it are said once in a snackbar; a sign-in that
+     * worked is said in one too, and put away on the Mac.
+     */
+    private fun heardClaudeSignIn(s: ClaudeSignIn) {
+        val was = _claudeSignIn.value
+        _claudeSignIn.value = s
+        when {
+            s.phase == ClaudeSignIn.Phase.DONE && was?.phase != ClaudeSignIn.Phase.DONE -> {
+                signInPageWanted = false
+                show(s.doneLine())
+                scope.launch { runCatching { call("claude.signIn.dismiss") } }
+            }
+            s.needed && was != null && !was.needed -> show("${s.headline}: sessions wait until you do. Home has the sign-in.")
+        }
+        if (!s.running) {
+            signInPageWanted = false
+            _signInByCode.value = false
+            stopSignInListener()
+        }
+    }
+
+    /** The sign-in page to open now, once, for a sign-in this phone started; null otherwise. */
+    fun takeSignInPage(): SignInPage? {
+        val s = _claudeSignIn.value ?: return null
+        if (!signInPageWanted || s.phase != ClaudeSignIn.Phase.WAITING_FOR_CODE) return null
+        signInPageWanted = false
+        return signInPage(s)
+    }
+
+    /**
+     * The page to sign in on: the one that comes back to the phone by itself when the Mac gives it and the phone can
+     * listen on its port, else the one that ends on a code to paste ([codePage]).
+     */
+    fun signInPage(s: ClaudeSignIn, codePage: Boolean = false): SignInPage? {
+        val browserUrl = s.browserUrl
+        if (!codePage && browserUrl != null && listenForSignIn(s)) return SignInPage(browserUrl, comesBack = true)
+        stopSignInListener()
+        _signInByCode.value = true
+        return s.url?.let { SignInPage(it, comesBack = false) }
+    }
+
+    private fun listenForSignIn(s: ClaudeSignIn): Boolean {
+        val port = s.callbackPort ?: return false
+        val state = s.state ?: return false
+        signInListener?.let { if (it.isListening && it.port == port && it.state == state) return true }
+        stopSignInListener()
+        val listener = SignInCallbackServer(port, state, onAnswer = { query -> scope.launch { signInAnswered(query) } })
+        if (!listener.start()) return false
+        signInListener = listener
+        return true
+    }
+
+    private fun stopSignInListener() {
+        signInListener?.stop()
+        signInListener = null
+    }
+
+    /** The page's answer reached the phone: the Mac's `claude auth login` gets it, and says how it went. */
+    private fun signInAnswered(query: String) {
+        signInListener = null
+        _claudeSignIn.value?.takeIf { it.running }?.let { _claudeSignIn.value = it.copy(phase = ClaudeSignIn.Phase.FINISHING) }
+        signInCall("claude.signIn.callback", jsonOf("query" to query), onFail = { scope.launch { loadClaudeSignIn() } })
+    }
+
+    private fun signInCall(method: String, params: kotlinx.serialization.json.JsonObject = EmptyJson, onFail: () -> Unit = {}) {
+        scope.launch {
+            try {
+                heardClaudeSignIn(ClaudeSignIn.parse(call(method, params, timeoutMs = 60_000)))
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                onFail()
+                problem(e)
+            }
+        }
+    }
+
+    /** Starts `claude auth login` on the Mac; its page opens here when it is ready. */
+    fun startClaudeSignIn() {
+        signInPageWanted = true
+        _signInByCode.value = false
+        signInCall("claude.signIn.start", onFail = { signInPageWanted = false })
+    }
+
+    fun sendClaudeSignInCode(code: String) = signInCall("claude.signIn.code", jsonOf("code" to code))
+    fun cancelClaudeSignIn() {
+        signInPageWanted = false
+        stopSignInListener()
+        signInCall("claude.signIn.cancel")
+    }
+    fun checkClaudeSignIn() = signInCall("claude.signIn.check")
 
     private val _voiceConfig = MutableStateFlow<VoiceConfig?>(null)
     /** The Mac's voice settings as last heard (`voice.config`, `voice.changed`): which engine the next conversation uses. */
@@ -886,7 +1062,7 @@ class MindWheelApp : Application() {
             }
             "test.delivery" -> Delivery.parse(e.data)?.let { d ->
                 deliveries.arrived(d)
-                if (!testScreenVisible && d.target !in _buildsStarting.value) {
+                if (!testScreenVisible && d.target !in _buildsStarting.value && Scopes.shows(visibleScopes, d.scope, unscoped = true)) {
                     show("New ${if (d.kind == "apk") "build" else "preview"} to test: ${d.title}", "Open Test", "test")
                 }
             }
@@ -904,10 +1080,14 @@ class MindWheelApp : Application() {
                         if (waiting.size > 1) " (and ${waiting.size - 1} more)" else "", "Open", Screen.Network)
                 }
             }
-            "usage.changed" -> Usage.parse(e.data).let { u ->
-                _usage.value = u
-                if (!u.limited && _notice.value?.id == limitNotice) dismissNotice()
+            dk.langkilde.mindwheel.remote.TaskRequests.CHANGED -> if (e.data.text("status") == "pending") scope.launch {
+                val r = runCatching {
+                    dk.langkilde.mindwheel.remote.TaskRequest.list(call("factory.requests", dk.langkilde.mindwheel.remote.TaskRequests.listParams(pendingOnly = true)))
+                }.getOrNull()?.firstOrNull { it.id == e.data.text("id") && it.canDecide }
+                if (r != null) show(r.headline, "Open", Screen.Approvals())
             }
+            "usage.changed" -> heardUsage(Usage.parse(e.data))
+            "claude.signIn.changed" -> heardClaudeSignIn(ClaudeSignIn.parse(e.data))
             "app.update.progress" -> updater.onEvent(e)
             else -> if (e.name.startsWith("voice.")) voice.onEvent(e.name, e.data)
         }

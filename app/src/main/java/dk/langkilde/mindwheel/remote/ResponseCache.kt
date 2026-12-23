@@ -132,7 +132,7 @@ class ResponseCache(
                     val v = fetch()
                     synchronized(this@ResponseCache) {
                         flights.remove("$ownerId|$k")
-                        if (ownerId.isNotEmpty()) {
+                        if (ownerId.isNotEmpty() && owner?.id == ownerId) {
                             val e = entries[ownerId]?.get(k)
                             if (e == null || e.seq <= flight.seq) store(ownerId, k, Entry(v, clock(), seq = flight.seq))
                         }
@@ -239,6 +239,7 @@ class ResponseCache(
         private val LIVE_READS = setOf(
             "state", "hello", "test.log", "preview.get", "network.nearby", "entries.search", "skill.get", "join.challenge",
             "voice.test", "test.installed", "test.download", "meeting.review.ask", "app.update.check",
+            "factory.requests",
         )
 
         /** Cached read, live read, or a write that may change anything (so the cache goes stale). */

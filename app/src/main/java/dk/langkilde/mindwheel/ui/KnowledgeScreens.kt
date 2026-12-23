@@ -115,15 +115,17 @@ fun FactsScreen(nav: Nav, startProposed: Boolean, startSection: String = "facts"
     }
 }
 
-/** `facts.pending` across every scope, loaded again with the other lists (`index.changed`, a decision here). */
+/** `facts.pending` in the current scope, loaded again with the other lists (`index.changed`, a decision here). */
 @Composable
 fun rememberPendingFacts(): Pair<Loaded<PendingFacts>, () -> Unit> {
     val app = LocalApp.current
-    return rememberLoad { PendingFacts.load { m, p -> app.call(m, p) } }
+    val current = rememberCurrentScope()
+    val visible = rememberVisibleScopes()
+    return rememberLoad(current) { PendingFacts.load(current, visible, app.macFiltersByScope) { m, p -> app.call(m, p) } }
 }
 
 /**
- * Every fact waiting for the user's yes or no, in every scope, grouped by scope. A decided card goes at once; the
+ * Every fact waiting for the user's yes or no in the current scope, grouped by scope. A decided card goes at once; the
  * Mac's words say what became of it. A Mac without `facts.pending` gets the proposed facts of the current scope.
  */
 @Composable

@@ -210,12 +210,11 @@ class Deliveries(private val context: Context, private val rpc: RpcChannel, priv
     fun canInstall(): Boolean = context.packageManager.canRequestPackageInstalls()
 
     /**
-     * What `test.status` lists for [scope]: the Mac's list stands, so a build removed or replaced there goes here too.
-     * Other projects' builds stay.
+     * What `test.status` lists for the scopes it [covers] (`TestTarget.covers`; null: every scope): the Mac's list
+     * stands, so a build of theirs removed or replaced there goes here too. Other scopes' builds stay.
      */
-    fun replaceScope(scope: String?, items: List<Delivery>) {
-        val listed = items.map { it.id }.toSet()
-        _list.update { old -> items + old.filter { it.id !in listed && it.scope != null && it.scope != scope } }
+    fun replaceShown(covers: Set<String>?, items: List<Delivery>) {
+        _list.update { old -> DeliveryLists.replaced(old, covers, items) }
         installPending()
     }
 
@@ -491,5 +490,14 @@ open class PreviewWebViewClient(private val deliveries: Deliveries) : WebViewCli
                 .ifEmpty { "index.html" }
             return delivery to path + (u.rawQuery?.let { "?$it" } ?: "")
         }
+    }
+}
+
+/** How the phone's list of builds follows a `test.status` answer. */
+object DeliveryLists {
+    /** [items] first, then what [old] had of scopes the answer doesn't [cover][covers] (null: it covers every scope). */
+    fun replaced(old: List<Delivery>, covers: Set<String>?, items: List<Delivery>): List<Delivery> {
+        val listed = items.map { it.id }.toSet()
+        return items + old.filter { it.id !in listed && it.scope != null && covers != null && it.scope !in covers }
     }
 }

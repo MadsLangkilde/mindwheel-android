@@ -140,16 +140,6 @@ fun FactoryBoardScreen(nav: Nav, id: String) {
         },
     )
 
-    WithInlineSession(panel = {
-        InlineSessionPanel(
-            place = "factory-$id",
-            spec = NewSessionSpec(Mode.BUILD.id, assistant = false, factory = id),
-            scopeId = null,
-            placeholder = "Ask about ${board?.name ?: "this factory"}…",
-            nav = nav,
-            modifier = Modifier.padding(top = 4.dp),
-        )
-    }) {
     PullToRefreshBox(isRefreshing = state.refreshing, onRefresh = { reload(true) }, modifier = Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize().scrollUnderBars().padding(bottom = 24.dp)) {
             LoadStatus(state, { reload(true) }, skeletonRows = 4)
@@ -157,6 +147,7 @@ fun FactoryBoardScreen(nav: Nav, id: String) {
             if (board != null) {
                 BoardHeader(board, nav, pending, ::run, onRequeueAll = { run("factory.item.requeue", jsonOf("factory" to board.id, "all" to true)) },
                     onAddTasks = if (quickWork) ({ nav.go(Screen.NewTask(board.id, board.name)) }) else null)
+                FactoryApprovalsLine(board.id, board.name, nav)
                 MainCard(board)
                 HowItWorks(board)
                 SectionTitle("Board") {
@@ -171,7 +162,6 @@ fun FactoryBoardScreen(nav: Nav, id: String) {
                 }
             }
         }
-    }
     }
 }
 
@@ -419,6 +409,7 @@ private fun BoardCard(c: FactoryBoard.Card, onClick: () -> Unit, queue: QueueAct
             }
             val queued = queue?.queued?.invoke(c) ?: c.queued
             ChipFlow(Modifier.padding(top = 6.dp)) {
+                if (c.starting) StatusChip("Starting", Status.DONE)
                 if (queued) StatusChip("Queued", Status.RUNNING)
                 c.landing?.let { LandingChip(it) }
                 if (c.unassigned) InfoChip("Unassigned")
@@ -508,7 +499,7 @@ internal fun FactoryControls(
 
 internal val FACTORY_CONTROLS = setOf("factory.start", "factory.pause", "factory.resume", "factory.stop")
 
-private fun factoryPendingText(action: String) = when (action) {
+internal fun factoryPendingText(action: String) = when (action) {
     "factory.start" -> "Starting…"
     "factory.pause" -> "Pausing…"
     "factory.resume" -> "Resuming…"
@@ -516,7 +507,7 @@ private fun factoryPendingText(action: String) = when (action) {
     else -> "Working…"
 }
 
-private fun factoryStatus(status: String) = when (status) {
+internal fun factoryStatus(status: String) = when (status) {
     "running" -> Status.RUNNING
     "paused", "windingDown" -> Status.NEEDS_YOU
     else -> Status.IDLE
@@ -588,6 +579,7 @@ fun FactoryItemScreen(nav: Nav, factory: String, workItem: Int) {
         Text("#${card.workItem} ${card.title}", style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(vertical = 6.dp))
         ChipFlow {
             lane?.let { StatusChip(it.title, laneStatus(it.id)) }
+            if (card.starting) StatusChip("Starting", Status.DONE)
             if (queuedNow ?: card.queued) StatusChip("Queued", Status.RUNNING)
             card.landing?.let { LandingChip(it) }
             if (card.bug) InfoChip("Bug")

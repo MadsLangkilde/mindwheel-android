@@ -386,10 +386,11 @@ private fun OtherMacs() {
     SectionCard("Or use another Mac") {
         others.forEachIndexed { i, mac ->
             ListRow(
-                mac.macName, subtitle = mac.lastHost?.let { "Last reached at $it" },
+                mac.shownName, subtitle = listOfNotNull(MacChoice.whoLine(mac.shownName, mac.owner, mac.macName), mac.lastHost?.let { "Last reached at $it" })
+                    .joinToString(" · ").ifEmpty { null },
                 leading = { IconBadge(MwIcons.Mac, size = 36.dp) },
                 divider = i < others.lastIndex,
-                below = { OutlinedButton(onClick = { app.switchMac(mac.fingerprint) }) { Text("Switch to ${mac.macName}") } },
+                below = { OutlinedButton(onClick = { app.switchMac(mac.fingerprint) }) { Text("Switch to ${mac.shownName}") } },
             )
         }
         TextButton(onClick = { confirmRemove = true }) { Text("Remove ${active.macName} from this phone", color = MaterialTheme.colorScheme.error) }

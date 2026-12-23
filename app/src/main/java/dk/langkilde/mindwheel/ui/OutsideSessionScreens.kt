@@ -48,8 +48,9 @@ import kotlinx.coroutines.launch
  * that doesn't know it (older than outside sessions) gives none, and nothing shows.
  */
 internal suspend fun loadOutsideSessions(app: MindWheelApp): List<OutsideSession> {
-    val o = runCatching { app.runAction("outside.list") }.getOrNull() ?: return emptyList()
-    return if (o.ok) OutsideSession.list(o.data) else emptyList()
+    val visible = app.visibleScopes
+    val o = runCatching { app.runAction("outside.list", jsonOf("scope" to app.currentScope)) }.getOrNull() ?: return emptyList()
+    return if (o.ok) OutsideSession.list(o.data).filter { dk.langkilde.mindwheel.remote.Scopes.shows(visible, it.scope) } else emptyList()
 }
 
 /**

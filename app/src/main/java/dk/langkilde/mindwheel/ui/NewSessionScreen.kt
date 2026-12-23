@@ -55,7 +55,8 @@ private val buildQuestions = listOf(
 /**
  * Ask MindWheel: what it can do and some things to try. Nothing is made until the user writes or says something;
  * then `session.new` starts a session with it as the first message, in the mode's space and the phone's project, and
- * the conversation carries on right here, with Open full screen for when the user wants it. In Plan it is an assistant session, which can do anything MindWheel can;
+ * this screen becomes the session's own in place ([NavState.become]), so the conversation carries on without a new
+ * screen sliding in. In Plan it is an assistant session, which can do anything MindWheel can;
  * with [factory] (asked from a factory's screen) a Build session about that factory, in its scope. Incognito can be
  * switched on before anything is written. Talking live starts the session from the first thing said and keeps
  * talking in it: through the Mac's voice API (Gemini, OpenAI…) when it has one, else with the phone's own speech.
@@ -87,8 +88,9 @@ fun NewSessionScreen(nav: Nav, mode: Mode, ask: Boolean = true, factory: String?
     }
     val id = state.id
     if (id != null) {
-        KeepQuestion(nav, id)
-        InlineChat(state, id, nav, Modifier.fillMaxSize(), closable = false)
+        // Started: this screen becomes the session's own, in place, looking just as it will there.
+        androidx.compose.runtime.LaunchedEffect(id) { nav.become(Screen.SessionChat(id, state.title)) }
+        SessionChatScreen(nav, id, state.title)
         return
     }
     val locked = sendLock() != null

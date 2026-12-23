@@ -16,7 +16,9 @@ there first and must keep the iOS app (`~/projects/mindwheel-ios`) working too. 
 - No API keys on the phone; the device token stays encrypted with an Android Keystore key.
 - Nothing is cut off or squeezed at any width. Chip and button rows wrap whole, never scroll sideways. Lists and
   empty states are top-aligned.
-- Nothing of ours floats over content: messages go in the layout, never toasts or snackbars over content.
+- Messages about what happened (errors, results, a reached limit) are snackbars from the bottom (`SnackbarHost`): they go
+  by themselves and have a close button. Nothing else of ours floats over content, apart from the offline overlay,
+  the sessions menu and live voice. No fixed bars over lists: what sits above a list scrolls with it (`LocalListHeader`).
 - The launcher icon and the in-app mark come from the brand kit in `branding/` (read `branding/BRAND.md`): the
   launcher icon is `branding/app-icons/android/res` as is; the mark is `res/drawable*/mindwheel_mark*.xml`. Its teal
   is the brand colour (`ui/Theme.kt`).

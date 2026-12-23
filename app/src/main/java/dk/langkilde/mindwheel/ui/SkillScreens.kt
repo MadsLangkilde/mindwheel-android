@@ -83,17 +83,21 @@ fun SkillsToolsScreen(nav: Nav, startTab: String) {
     val noPlugins = plugins.value?.unavailable
     val shownTab = if (tab == "plugins" && noPlugins != null) "skills" else tab
 
-    Column(Modifier.fillMaxSize()) {
-        ChipFlow(Modifier.padding(top = 4.dp)) {
-            Choice("Skills", shownTab == "skills") { tab = "skills" }
-            if (noPlugins == null) Choice("Plugins", shownTab == "plugins") { tab = "plugins" }
-            Choice("Tools", shownTab == "tools") { tab = "tools" }
+    val header: @Composable () -> Unit = {
+        Column(Modifier.fillMaxWidth()) {
+            ChipFlow(Modifier.padding(top = 4.dp)) {
+                Choice("Skills", shownTab == "skills") { tab = "skills" }
+                if (noPlugins == null) Choice("Plugins", shownTab == "plugins") { tab = "plugins" }
+                Choice("Tools", shownTab == "tools") { tab = "tools" }
+            }
+            noPlugins?.let {
+                Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(top = 4.dp))
+            }
         }
-        noPlugins?.let {
-            Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(top = 4.dp))
-        }
-        Box(Modifier.weight(1f).fillMaxWidth()) {
+    }
+    androidx.compose.runtime.CompositionLocalProvider(LocalListHeader provides header) {
+        Box(Modifier.fillMaxSize()) {
             when (shownTab) {
                 "plugins" -> PluginsPart(plugins, retryPlugins, query) { query = it }
                 "tools" -> ToolsPart(version)

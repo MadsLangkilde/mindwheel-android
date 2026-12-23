@@ -32,6 +32,7 @@ import dk.langkilde.mindwheel.MindWheelApp
 import dk.langkilde.mindwheel.remote.ActionInfo
 import dk.langkilde.mindwheel.remote.RemoteException
 import dk.langkilde.mindwheel.remote.RemoteJson
+import dk.langkilde.mindwheel.remote.ScopedReminders
 import dk.langkilde.mindwheel.remote.bool
 import dk.langkilde.mindwheel.remote.int
 import dk.langkilde.mindwheel.remote.jsonOf
@@ -69,6 +70,18 @@ suspend fun MindWheelApp.readAction(name: String, params: JsonObject = jsonOf(),
     val o = runAction(name, params)
     if (o.status == dk.langkilde.mindwheel.remote.ActionOutcome.Status.FAILED) throw RemoteException("failed", o.speech)
     return o.dataElement ?: JsonObject(emptyMap())
+}
+
+/**
+ * [read]'s list under [key] kept to the current scope's: the Mac's own pull requests by `scope`, reviews by
+ * `project`. The scope goes along as `scope`; a Mac from before 2026-12-23 ignores it, and the phone keeps them.
+ */
+suspend fun MindWheelApp.readScopedList(name: String, key: String, field: String, fallback: (suspend () -> JsonElement?)? = null): JsonObject? {
+    val visible = visibleScopes
+    val o = readAction(name, jsonOf("scope" to currentScope), fallback) as? JsonObject ?: return null
+    if (visible == null) return o
+    val kept = o.objects(key).filter { dk.langkilde.mindwheel.remote.Scopes.shows(visible, it.string(field)) }
+    return JsonObject(o + (key to kotlinx.serialization.json.JsonArray(kept)))
 }
 
 /** Actions of the Mac whose name starts with [prefix], for buttons on a dedicated screen. */
@@ -215,11 +228,12 @@ fun NewEntryScreen(nav: Nav, section: String) {
 @Composable
 fun PullRequestsScreen(nav: Nav) {
     val app = LocalApp.current
-    val (state, retry) = rememberLoad { app.readAction("prs.list") { app.kbJson("pr", "list", "--json") } as? JsonObject }
+    val current = rememberCurrentScope()
+    val (state, retry) = rememberLoad(current) { app.readScopedList("prs.list", "prs", "scope") { app.kbJson("pr", "list", "--json") } }
     val prs = state.value?.objects("prs").orEmpty()
     val closed = state.value?.objects("closed").orEmpty()
     // An older Mac has no prs.reviews: the section is left out.
-    val (reviewState, reloadReviews) = rememberLoad { app.readAction("prs.reviews") { null } as? JsonObject }
+    val (reviewState, reloadReviews) = rememberLoad(current) { app.readScopedList("prs.reviews", "reviews", "project") { null } }
     val reviews = reviewState.value?.objects("reviews").orEmpty()
     val scope = rememberCoroutineScope()
     var starting by remember { mutableStateOf<String?>(null) }
@@ -442,19 +456,30 @@ fun TagsScreen(nav: Nav) {
 
 /**
  * What a read action of the Mac says (reminders, goals, today's plan…), shown as rows that open what they are, with
- * the area's other actions below. On a Mac without the action, the `kb` command's output.
+ * the area's other actions below. On a Mac without the action, the `kb` command's output. Reminders keep to the
+ * current scope ([ScopedReminders]).
  */
 @Composable
 fun ActionViewScreen(nav: Nav, action: String, area: String, fallbackArgs: List<String>, about: String) {
     val app = LocalApp.current
-    val (state, retry) = rememberLoad(action, rememberCurrentScope()) {
-        if (app.hasAction(action)) app.runAction(action, jsonOf()) to null
-        else null to app.kb(*fallbackArgs.toTypedArray())
+    val current = rememberCurrentScope()
+    val visible = rememberVisibleScopes()
+    val hello by app.connection.lastHello.collectAsState()
+    val reminders = action == "reminders.list"
+    val (state, retry) = rememberLoad(action, current) {
+        if (!app.hasAction(action)) null to app.kb(*fallbackArgs.toTypedArray())
+        else if (reminders) ScopedReminders.keep(app.runAction(action, jsonOf("scope" to current)), visible) to null
+        else app.runAction(action, jsonOf()) to null
     }
+    val elsewhere = if (reminders) ScopedReminders.elsewhere(current, hello?.scopes) else null
     RefreshList(state.refreshing, retry) {
         item {
             Text(about, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(vertical = 4.dp))
+            elsewhere?.let {
+                Text("Reminders of no scope show in $it.", style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(bottom = 4.dp))
+            }
             LoadStatus(state, retry)
             val (outcome, text) = state.value ?: (null to null)
             if (outcome != null) {

@@ -66,4 +66,17 @@ class MacChoiceTest {
         val options = MacChoice.options(emptyList(), emptyMap(), emptyMap())
         assertTrue(options.isEmpty())
     }
+
+    @Test fun aMindWheelSaysWhoseItIsAndOnWhichComputer() {
+        assertEquals("Anna's · on Studio", MacChoice.whoLine("Build server", "Anna Berg", "Studio"))
+        assertEquals("on Studio", MacChoice.whoLine("Anna's MindWheel", "Anna", "Studio"))
+        assertEquals(null, MacChoice.whoLine("Studio", null, "Studio"))
+        assertEquals("Mads'", MacChoice.whoLine("Studio", "Mads", "Studio"))
+        assertEquals("Mads'", MacChoice.possessive("Mads Langkilde"))
+        assertEquals("Anna's", MacChoice.possessive("Anna"))
+        val mac = dk.langkilde.mindwheel.store.StoredPairing("Studio", listOf("h"), 7878, "aa".repeat(32), "t", title = "Build server", owner = "Anna")
+        val o = MacChoice.options(listOf(mac), emptyMap(), emptyMap()).single()
+        assertEquals("Build server", o.name)
+        assertEquals("Anna's · on Studio", o.whoLine)
+    }
 }

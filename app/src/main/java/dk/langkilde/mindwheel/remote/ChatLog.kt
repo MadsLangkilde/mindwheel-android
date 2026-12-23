@@ -409,6 +409,10 @@ class SessionChat(
     var problem: String? = null
         private set
 
+    /** The Mac no longer has this session ([SessionGone]): not a problem to retry, nothing more to fetch or send. */
+    var gone = false
+        private set
+
     fun addListener(l: () -> Unit) { listeners += l }
     fun removeListener(l: () -> Unit) { listeners -= l }
 
@@ -434,11 +438,17 @@ class SessionChat(
                 val r = call("session.get", jsonOf("id" to id, "since" to since))
                 if (log.apply(r, since)) log.apply(call("session.get", jsonOf("id" to id, "since" to 0)), 0)
                 problem = null
+                gone = false
                 snapshots?.save(id, log.snapshot())
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                problem = e.userMessage()
+                if (SessionGone.of(e)) {
+                    gone = true
+                    problem = null
+                } else {
+                    problem = e.userMessage()
+                }
             }
             loaded = true
         }
@@ -462,6 +472,7 @@ class SessionChat(
                 fetch()
                 if (!log.hasPending(key)) return
             }
+            if (SessionGone.of(e)) gone = true
             if (e !is CancellationException) log.failPending(key) else log.dropPending(key)
             changed()
             throw e

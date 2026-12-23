@@ -51,8 +51,13 @@ private fun openMic(context: Context, rate: Int, frameSamples: Int): AudioRecord
 }
 
 /** Text to speech that tells when each utterance has been spoken. */
-class Speaker(context: Context, private val onDone: (String) -> Unit, private val onProblem: (String) -> Unit) :
-    TextToSpeech.OnInitListener {
+class Speaker(
+    context: Context,
+    private val onDone: (String) -> Unit,
+    private val onProblem: (String) -> Unit,
+    /** How far into an utterance the voice has got: 0 when it starts, then the end of each word as it is said. */
+    private val onProgress: (String, Int) -> Unit = { _, _ -> },
+) : TextToSpeech.OnInitListener {
     private val main = Handler(Looper.getMainLooper())
     private val tts = TextToSpeech(context.applicationContext, this)
     private var ready = false
@@ -75,7 +80,10 @@ class Speaker(context: Context, private val onDone: (String) -> Unit, private va
             }
             ready = true
             tts.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
-                override fun onStart(utteranceId: String?) = Unit
+                override fun onStart(utteranceId: String?) { utteranceId?.let { main.post { onProgress(it, 0) } } }
+                override fun onRangeStart(utteranceId: String?, start: Int, end: Int, frame: Int) {
+                    utteranceId?.let { main.post { onProgress(it, end) } }
+                }
                 override fun onDone(utteranceId: String?) { utteranceId?.let { main.post { onDone(it) } } }
                 @Deprecated("Deprecated in Java")
                 override fun onError(utteranceId: String?) { utteranceId?.let { main.post { onDone(it) } } }
@@ -275,7 +283,7 @@ class AndroidKeylessDevice(
         override fun onReady() { events?.ready() }
         override fun onLevel(rmsDb: Float) { events?.level(rmsDb) }
     })
-    private val speaker = Speaker(context, { events?.utteranceDone(it) }, { events?.deviceProblem(it) })
+    private val speaker = Speaker(context, { events?.utteranceDone(it) }, { events?.deviceProblem(it) }, { id, end -> events?.spokenTo(id, end) })
     private val bargeIn = BargeInMonitor(context) { events?.userStartedTalking() }
 
     val routedTo: String? get() = routing.routedTo

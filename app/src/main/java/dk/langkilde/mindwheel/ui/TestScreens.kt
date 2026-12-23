@@ -112,10 +112,11 @@ fun TestScreen(nav: Nav) {
     val steps by app.deliveries.steps.collectAsState()
     val starting by app.buildsStarting.collectAsState()
     val scopeId = rememberCurrentScope()
+    val visible = rememberVisibleScopes()
     var tick by remember { mutableIntStateOf(0) }
     val (state, retry) = rememberLoad(scopeId, trigger = tick) {
         app.call("test.status", jsonOf("scope" to app.currentScope)).also { r ->
-            app.deliveries.replaceScope(scopeId, r.objects("deliveries").mapNotNull(Delivery::parse))
+            app.deliveries.replaceShown(TestTarget.covers(r, scopeId), r.objects("deliveries").mapNotNull(Delivery::parse))
             app.reconcileBuilds(r)
         }
     }
@@ -164,7 +165,7 @@ fun TestScreen(nav: Nav) {
         app.testScreenVisible = true
         onPauseOrDispose { app.testScreenVisible = false }
     }
-    val here = deliveries.filter { it.scope == null || it.scope == scopeId }
+    val here = deliveries.filter { dk.langkilde.mindwheel.remote.Scopes.shows(visible, it.scope, unscoped = true) }
     val latest = buildable.associate { it.id to BuildProgress.latest(it.id, here) }
     val problem = buildable.associate { t -> t.id to problems[t.id]?.takeIf { it.appliesTo(latest[t.id]) } }
     val onCard = buildable.associate { t -> t.id to BuildProgress.onCard(latest[t.id], problem[t.id], t.working) }
@@ -210,7 +211,7 @@ fun TestScreen(nav: Nav) {
         stopping = stopping + t.id
         ui.launch {
             try {
-                val o = app.actions.stopTest(t.id, scopeId)
+                val o = app.actions.stopTest(t.id, t.scope ?: scopeId)
                 when {
                     o.isMissingAction("test.stop") -> app.problem("Update MindWheel on $mac to stop a build from the phone.")
                     o.status == ActionOutcome.Status.FAILED -> app.problem(o.speech.ifBlank { "Couldn't stop building ${t.title}." })
@@ -229,9 +230,11 @@ fun TestScreen(nav: Nav) {
             if (readiness == TestReadiness.WAITING && state.error == null) TestLookingUp(mac)
             else if (state.value == null && (readiness != TestReadiness.QUIET || !state.loading)) LoadStatus(state, retry)
         }
-        if (state.value != null) item {
+        // Test a new version: what to build from and each target's latest build, only once the Mac has said what it can
+        // build from, so nothing shows that can't be used yet.
+        if (state.value != null) item(key = "new") {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.weight(1f)) { SectionTitle("Build and install on this phone") }
+                Box(Modifier.weight(1f)) { SectionTitle("Test a new version") }
                 if (readiness == TestReadiness.CHECKING) {
                     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(start = 8.dp)) {
                         CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp)
@@ -244,7 +247,9 @@ fun TestScreen(nav: Nav) {
                 Text("Checking what $mac can build…", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(vertical = 4.dp))
                 LinearProgressIndicator(Modifier.fillMaxWidth())
             }
+            val sourcesKnown = sources.value != null || sources.error != null
             when {
+                buildable.isNotEmpty() && !sourcesKnown -> TestLookingUp(mac)
                 buildable.isNotEmpty() -> {
                     BuildFromPicker(sources, picked, retrySources, enabled = !readiness.locked) { app.buildFrom.pick(scopeId, it) }
                     buildable.forEach { t ->
@@ -257,7 +262,6 @@ fun TestScreen(nav: Nav) {
                             onStop = { stop(t) }, onRepair = { fixTesting(t.id) },
                             locked = readiness.locked, buildsFrom = "Builds: ${t.title} from $buildsFrom",
                         )
-                        OlderBuilds(older[t.id].orEmpty(), steps, nav, ::fromLabel)
                     }
                     if (!checking && buildable.any { it.whyNot != null }) {
                         OutlinedButton(enabled = !rechecking, onClick = ::checkAgain) { Text(if (rechecking) "Checking $mac again…" else "Check $mac again") }
@@ -279,7 +283,12 @@ fun TestScreen(nav: Nav) {
                 }
             }
         }
-        if (earlier.isNotEmpty()) item { OlderBuilds(earlier, steps, nav, ::fromLabel, title = "Other builds") }
+        // Previous builds, to install again: every target's older ones, then builds of targets it no longer offers.
+        val previous = buildable.flatMap { older[it.id].orEmpty() } + earlier
+        if (previous.isNotEmpty()) item(key = "previous") {
+            Spacer(Modifier.size(12.dp))
+            OlderBuilds(previous, steps, nav, ::fromLabel, title = "Previous builds", startOpen = true)
+        }
         val findings = state.value?.obj("compatibility")?.objects("findings").orEmpty()
         if (targets.isNotEmpty() || findings.isNotEmpty()) item {
             Spacer(Modifier.size(12.dp))
@@ -722,11 +731,14 @@ private fun RemoveBuildButton(d: Delivery) {
  * still building (asked once).
  */
 @Composable
-private fun OlderBuilds(builds: List<Delivery>, steps: Map<String, InstallStep>, nav: Nav, fromLabel: (Delivery) -> String?, title: String = "Older builds") {
+private fun OlderBuilds(
+    builds: List<Delivery>, steps: Map<String, InstallStep>, nav: Nav, fromLabel: (Delivery) -> String?, title: String = "Older builds",
+    startOpen: Boolean = false,
+) {
     if (builds.isEmpty()) return
     val app = LocalApp.current
     val ui = rememberCoroutineScope()
-    var open by rememberSaveable(builds.firstOrNull()?.target, title) { mutableStateOf(false) }
+    var open by rememberSaveable(title) { mutableStateOf(startOpen) }
     var asking by remember { mutableStateOf(false) }
     val deletable = BuildGroups.deletable(builds)
     Column(Modifier.fillMaxWidth().padding(bottom = 8.dp).animateContentSize()) {
@@ -735,14 +747,15 @@ private fun OlderBuilds(builds: List<Delivery>, steps: Map<String, InstallStep>,
                 .padding(horizontal = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text("$title · ${builds.size}", style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f).semantics { heading() })
+            Text("$title · ${builds.size}", style = if (startOpen) MaterialTheme.typography.titleMedium else MaterialTheme.typography.titleSmall,
+                modifier = Modifier.weight(1f).semantics { heading() })
             FoldChevron(open)
         }
         if (open) {
             builds.forEach { d -> key(d.id) { EarlierBuildRow(d, steps[d.id], nav, fromLabel(d)) } }
             if (deletable.isNotEmpty()) {
                 TextButton(onClick = { asking = true }) {
-                    Text(if (deletable.size == builds.size) "Delete older builds" else "Delete older builds (not those building)",
+                    Text(if (deletable.size == builds.size) "Delete these builds" else "Delete these builds (not those building)",
                         color = MaterialTheme.colorScheme.error)
                 }
             }
@@ -1027,8 +1040,8 @@ private fun MacsCard(nav: Nav) {
             val active = pairings.isActive(mac)
             val (status, tone) = macStatus(mac, active, conn)
             ListRow(
-                mac.macName,
-                subtitle = status,
+                mac.shownName,
+                subtitle = listOfNotNull(MacChoice.whoLine(mac.shownName, mac.owner, mac.macName), status).joinToString(" · "),
                 leading = { IconBadge(MwIcons.Mac, size = 36.dp) },
                 divider = i < pairings.macs.lastIndex,
                 below = {

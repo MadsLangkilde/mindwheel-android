@@ -60,11 +60,10 @@ fun TrackerAskCard(session: String, ask: TrackerAsk, modifier: Modifier = Modifi
         busy = true
         app.scope.launch {
             try {
-                app.call("session.tracker", params)
-                onDone()
+                val o = app.runAction("session.tracker", params)
+                if (o.ok) onDone() else app.problem(o.speech.ifBlank { "The board wasn't changed." })
             } catch (e: Exception) {
-                if (e is dk.langkilde.mindwheel.remote.RemoteException && e.isUnknownMethod) app.problem("Update MindWheel on the Mac to answer this here.")
-                else app.notSent(e)
+                app.notSent(e)
             } finally {
                 busy = false
             }

@@ -8,6 +8,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -209,9 +210,10 @@ data class GlassTab(val key: Any, val title: String, val icon: ImageVector, val 
  * of light runs along its top, a soft inner shadow along its foot. Behind the selected tab a small liquid pill slides
  * from tab to tab: its leading edge springs ahead and its trailing edge follows, so it stretches as it goes and settles.
  * The selected icon turns to its filled variant with a soft glow and grows a little. Labels sit under every icon.
+ * A long press anywhere on it is [onLongPress] (editing the tab bar).
  */
 @Composable
-fun GlassTabBar(tabs: List<GlassTab>, selected: Int, onTab: (Int) -> Unit, modifier: Modifier = Modifier, haze: HazeState?) {
+fun GlassTabBar(tabs: List<GlassTab>, selected: Int, onTab: (Int) -> Unit, modifier: Modifier = Modifier, haze: HazeState?, onLongPress: (() -> Unit)? = null) {
     val dark = MaterialTheme.colorScheme.background.luminance() < 0.5f
     val accent = MaterialTheme.colorScheme.primary
     val container = MaterialTheme.colorScheme.primaryContainer
@@ -289,7 +291,10 @@ fun GlassTabBar(tabs: List<GlassTab>, selected: Int, onTab: (Int) -> Unit, modif
                 val scale by animateFloatAsState(if (on) 1.08f else 1f, if (reduce) tween(0) else spring(dampingRatio = 0.6f, stiffness = 500f), label = "tabScale")
                 Column(
                     Modifier.weight(1f).fillMaxHeight()
-                        .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, role = Role.Tab) { onTab(i) }
+                        .combinedClickable(
+                            interactionSource = remember { MutableInteractionSource() }, indication = null, role = Role.Tab,
+                            onLongClickLabel = if (onLongPress != null) "Edit tab bar" else null, onLongClick = onLongPress,
+                        ) { onTab(i) }
                         .semantics(mergeDescendants = true) { this.selected = on; contentDescription = t.description },
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = androidx.compose.foundation.layout.Arrangement.Center,

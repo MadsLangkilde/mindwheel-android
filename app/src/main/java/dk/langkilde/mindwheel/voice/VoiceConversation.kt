@@ -57,6 +57,8 @@ interface DeviceEvents {
     /** The microphone's level, as the recogniser reports it (about -2 to 10 dB). */
     fun level(rmsDb: Float) {}
     fun utteranceDone(utteranceId: String)
+    /** How far the phone's voice has got in an utterance: 0 as it starts, then the end of each word said. */
+    fun spokenTo(utteranceId: String, end: Int) {}
     fun userStartedTalking()
     fun deviceProblem(message: String)
     fun focusLost()
@@ -132,6 +134,8 @@ data class VoiceUi(
     val session: String? = null,
     /** Live voice for a new session: [session] is null until the first request starts it (`voice.session`). */
     val newSession: NewSessionSpec? = null,
+    /** The voice API hears the user talking (`voice.speech`). */
+    val userSpeaking: Boolean = false,
 ) {
     val timeline: List<VoiceEntry>
         get() = (bubbles.map { VoiceEntry.Said(it) } + cards.map { VoiceEntry.Done(it) }).sortedBy { it.at }
@@ -150,6 +154,7 @@ class VoiceConversation(
     private val device: KeylessDevice,
     private val apiAudio: ApiAudio,
     private val scope: CoroutineScope,
+    clock: () -> Long = { System.nanoTime() / 1_000_000 },
 ) : DeviceEvents {
     private val _ui = MutableStateFlow(VoiceUi())
     val ui: StateFlow<VoiceUi> = _ui
@@ -165,6 +170,12 @@ class VoiceConversation(
     private var order = 0L
     private val replies = mutableMapOf<String, StringBuilder>()
     private var confirmTimer: Job? = null
+    private val playback = PlaybackClock(clock)
+    /** Where the reply being heard starts in [playback], and whether there is one. */
+    private var replyFrom = 0L
+    private var replyOpen = false
+    /** Audio that came before the text of its reply. */
+    private var unclaimedFrom: Long? = null
 
     /** Live voice in a session lost its voice API: the app carries on with on-phone live chat in the session, and shows why. */
     var onSessionFallback: ((session: String, why: String) -> Unit)? = null
@@ -218,6 +229,7 @@ class VoiceConversation(
             machine.language = LiveLanguage.of(locale.toLanguageTag())
             device.configure(config.rate, locale, config.voice)
             device.begin()
+            resetPlayback()
             _ui.value = VoiceUi(active = true, engine = engine, engineLabel = engineLabel(), conversation = conv, session = session, newSession = newSession)
             when (engine) {
                 VoiceEngine.API -> startApi(conv)
@@ -236,8 +248,9 @@ class VoiceConversation(
         confirmTimer?.cancel()
         apiAudio.stopStreaming()
         apiAudio.clear()
+        resetPlayback()
         device.finish()
-        _ui.update { it.copy(active = false, starting = false, phase = "Not talking", partial = "") }
+        _ui.update { it.copy(active = false, starting = false, phase = "Not talking", partial = "", userSpeaking = false) }
         scope.launch { runCatching { remote.end(conv) } }
     }
 
@@ -245,9 +258,50 @@ class VoiceConversation(
     fun stopSpeaking() {
         when (engine) {
             VoiceEngine.KEYLESS -> machine.stopSpeaking()
-            VoiceEngine.API -> { apiAudio.clear(); sendInterrupt() }
+            VoiceEngine.API -> { apiAudio.clear(); cutReply(); sendInterrupt() }
         }
     }
+
+    /** Whether the voice API's reply still plays. */
+    fun replyPlaying(): Boolean = engine == VoiceEngine.API && playback.playing()
+
+    /** The part of reply [b] the user has heard so far: the reply being said grows with its audio. */
+    fun heard(b: Bubble): String {
+        if (!replyOpen) return b.text
+        val last = _ui.value.bubbles.lastOrNull { it.role == "assistant" } ?: return b.text
+        if (last.at != b.at || last.text != b.text) return b.text
+        return SpokenReveal.visible(b.text, playback.playedMs() - replyFrom, playback.queuedMs - replyFrom, done = b.final)
+    }
+
+    private fun resetPlayback() {
+        playback.reset()
+        replyFrom = 0
+        replyOpen = false
+        unclaimedFrom = null
+    }
+
+    /** The reply stopped where the user cut in: it keeps what they heard. */
+    private fun cutReply() {
+        if (replyOpen) {
+            _ui.update { u ->
+                val i = u.bubbles.indexOfLast { it.role == "assistant" }
+                val b = u.bubbles.getOrNull(i)
+                if (b == null || b.final) u.copy(bubbles = finalized(u.bubbles))
+                else {
+                    // With no audio for it yet, how far it got can't be told: it stays as it was.
+                    val said = if (playback.queuedMs - replyFrom <= 0) b.text else heard(b)
+                    val list = u.bubbles.toMutableList()
+                    if (said.isBlank()) list.removeAt(i) else list[i] = b.copy(text = if (said.length < b.text.length) "$said…" else said, final = true)
+                    u.copy(bubbles = finalized(list))
+                }
+            }
+        } else _ui.update { u -> u.copy(bubbles = finalized(u.bubbles)) }
+        replyOpen = false
+        unclaimedFrom = null
+        playback.cleared()
+    }
+
+    private fun finalized(bubbles: List<Bubble>) = bubbles.map { if (it.role == "assistant" && !it.final) it.copy(final = true) else it }
 
     fun resume() = machine.resume()
 
@@ -294,6 +348,11 @@ class VoiceConversation(
                 val role = data.string("role") ?: "assistant"
                 val text = data.string("text") ?: return
                 val final = data.bool("final") ?: true
+                if (role == "assistant" && _ui.value.bubbles.none { it.role == "assistant" && !it.final }) {
+                    replyFrom = unclaimedFrom ?: playback.queuedMs
+                    unclaimedFrom = null
+                    replyOpen = true
+                }
                 if (role == "user" && !final) _ui.update { it.copy(partial = text) }
                 else _ui.update { it.copy(bubbles = transcribed(it.bubbles, role, text, final), partial = if (role == "user") "" else it.partial) }
                 if (role == "user" && final) _ui.value.session?.let { onUserSaid?.invoke(it, text) }
@@ -303,7 +362,11 @@ class VoiceConversation(
             }
             "voice.clear" -> if (engine == VoiceEngine.API) {
                 apiAudio.clear()
-                _ui.update { u -> u.copy(bubbles = u.bubbles.map { if (it.role == "assistant" && !it.final) it.copy(final = true) else it }) }
+                cutReply()
+            }
+            "voice.speech" -> if (engine == VoiceEngine.API) {
+                val on = data.bool("speaking") ?: return
+                _ui.update { it.copy(userSpeaking = on) }
             }
             "voice.fallback" -> fallBack(data.string("speech").orEmpty(), fallbackNotice(data.string("reason"), data.string("message")))
         }
@@ -313,6 +376,11 @@ class VoiceConversation(
         if (engine != VoiceEngine.API || frame.kind != "voice" || frame.format != "pcm24k") return
         val conv = conversation ?: return
         if (frame.header.string("conversation").let { it != null && it != conv }) return
+        // Audio after its reply's last words belongs to the next reply, whose words haven't come yet.
+        if (unclaimedFrom == null && (!replyOpen || _ui.value.bubbles.lastOrNull { it.role == "assistant" }?.final != false)) {
+            unclaimedFrom = playback.queuedMs
+        }
+        playback.queued(frame.payload.size)
         apiAudio.play(frame.payload)
     }
 

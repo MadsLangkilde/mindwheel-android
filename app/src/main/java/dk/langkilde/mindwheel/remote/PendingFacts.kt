@@ -53,8 +53,18 @@ data class PendingFacts(val supported: Boolean, val entries: List<PendingFact>) 
 
         fun parse(o: JsonObject) = PendingFacts(true, o.objects("entries").mapNotNull(PendingFact::parse))
 
-        suspend fun load(call: suspend (String, JsonObject) -> JsonObject): PendingFacts = try {
-            parse(call("facts.pending", JsonObject(emptyMap())))
+        /**
+         * The facts waiting in [scope] (every scope with none). A Mac from before 2026-12-23 answers with every scope's:
+         * [visible] ([Scopes.visible]) then keeps those of the scopes [scope] shows, unless [macFilters].
+         */
+        suspend fun load(
+            scope: String? = null,
+            visible: Set<String>? = null,
+            macFilters: Boolean = true,
+            call: suspend (String, JsonObject) -> JsonObject,
+        ): PendingFacts = try {
+            val all = parse(call("facts.pending", jsonOf("scope" to scope)))
+            if (macFilters) all else all.copy(entries = all.entries.filter { Scopes.shows(visible, it.scope, unscoped = true) })
         } catch (e: RemoteException) {
             if (!e.isUnknownMethod) throw e
             MISSING

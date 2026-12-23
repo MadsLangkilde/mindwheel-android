@@ -79,6 +79,7 @@ fun MoreScreen(nav: Nav) {
                 Modifier.fillMaxWidth().padding(top = 4.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
+                MindWheelPicker(compact = true)
                 ScopePicker(compact = true) { nav.go(it) }
             }
         }
@@ -95,6 +96,11 @@ fun MoreScreen(nav: Nav) {
         item(key = "settings") {
             SectionTitle("Settings")
             GroupCard {
+                ListRow(
+                    "Edit tab bar", subtitle = "Which places are tabs, and in what order",
+                    onClick = { nav.go(Screen.Customise) },
+                    leading = { IconBadge(sectionIcon("more"), size = 36.dp) },
+                )
                 ListRow(
                     "Settings", subtitle = "Connection and pairing, voice, notifications, Customise…",
                     onClick = { nav.go(Screen.Connection) }, divider = LocalApp.current.connection.lastHello.collectAsState().value?.canUpdate == true,
@@ -124,8 +130,8 @@ private fun MoreGroup(rows: List<MoreRow>, nav: Nav) {
 }
 
 /**
- * Settings → Customise: which places fill each mode's three free tabs and in what order (Home and More stay put), and
- * a way into editing each mode's Home.
+ * Editing the tab bar (More → Edit tab bar, a long press on the tab bar, Settings → Customise): which places are tabs
+ * between Home and More in each mode, as many as fit or none, in what order; and a way into editing each mode's Home.
  */
 @Composable
 fun CustomiseScreen(nav: Nav) {
@@ -136,8 +142,10 @@ fun CustomiseScreen(nav: Nav) {
     val choice = TabChoice.parse(settings.tabs)
     val places = phone.places.getValue(mode)
     val tabs = phone.tabsOf(mode)
+    val slots = PhoneNav.freeSlots(androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp.toFloat())
     val chosen = tabs.tabs.filter { it.id != PhoneNav.HOME && it.id != PhoneNav.MORE }
     val others = places.filter { p -> chosen.none { it.id == p.id } }
+    val full = chosen.size >= slots
     fun save(ids: List<String>) = app.updateSettings { it.copy(tabs = TabChoice.parse(it.tabs).with(mode, ids).encode()) }
 
     Column(Modifier.fillMaxSize().scrollUnderBars().padding(bottom = 24.dp)) {
@@ -145,33 +153,42 @@ fun CustomiseScreen(nav: Nav) {
             style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(vertical = 8.dp))
         ModeSwitch(mode, 0) { mode = it }
 
-        SectionTitle("${mode.title} tabs")
-        Text("Home and More stay first and last. Drag to reorder; whatever isn't a tab is listed in More.",
-            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(bottom = 6.dp))
+        SectionTitle("${mode.title} tab bar")
+        Text(
+            "Home and More are always there. Add up to $slots ${if (slots == 1) "tab" else "tabs"} between them, or none; " +
+                "drag to reorder. Whatever isn't a tab is in More.",
+            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(bottom = 6.dp),
+        )
         GroupCard {
             FixedRow(PhoneNav.home(mode))
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+            if (chosen.isEmpty()) {
+                Text("No tabs between Home and More.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp))
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+            }
             ReorderableTabs(chosen, onMove = { from, to ->
                 val ids = chosen.map { it.id }.toMutableList()
                 ids.add(to.coerceIn(0, ids.size - 1), ids.removeAt(from))
                 save(ids)
-            }, onRemove = { p ->
-                val replacement = others.firstOrNull()?.id
-                save(chosen.map { it.id }.map { if (it == p.id) replacement ?: it else it })
-            })
+            }, onRemove = { p -> save(chosen.map { it.id } - p.id) })
             FixedRow(PhoneNav.more)
         }
 
         if (others.isNotEmpty()) {
             SectionTitle("In More")
-            Text("Tap one to make it a tab in place of the last one.", style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(bottom = 6.dp))
+            Text(
+                if (full) "The tab bar is full. Take a tab off to add one of these." else "Tap one to add it to the tab bar.",
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(bottom = 6.dp),
+            )
             GroupCard {
                 others.forEachIndexed { i, p ->
                     ListRow(
-                        p.title, onClick = { save(chosen.map { it.id }.dropLast(1) + p.id) },
+                        p.title, onClick = if (full) null else ({ save(chosen.map { it.id } + p.id) }),
                         leading = { IconBadge(sectionIcon(p.icon), size = 36.dp) },
-                        trailing = { Text("Make a tab", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary) },
+                        trailing = if (full) null else ({
+                            Icon(MwIcons.Add, contentDescription = "Add ${p.title} to the tab bar", tint = MaterialTheme.colorScheme.primary)
+                        }),
                         divider = i < others.lastIndex,
                     )
                 }
@@ -363,16 +380,19 @@ fun TileStrip(strip: String, tiles: List<StripTile>, modifier: Modifier = Modifi
 
 private enum class WorkPart(val title: String) { MINE("My work"), PRS("Pull requests"), BACKLOG("Backlog"), TESTING("Testing") }
 
-/** Build's Work tab: counts for pull requests, your items and builds on top, then My work, Pull requests, Backlog or Testing. */
+/**
+ * Build's Work tab: counts for pull requests, your items and builds, and the parts (My work, Pull requests, Backlog,
+ * Testing), at the top of the part's list, scrolling with it.
+ */
 @Composable
 fun WorkScreen(nav: Nav) {
     val app = LocalApp.current
     var part by rememberSaveable { mutableStateOf(WorkPart.MINE) }
-    val (reviews, _) = rememberLoad { (app.readAction("prs.reviews") { null } as? JsonObject)?.objects("reviews").orEmpty() }
+    val (reviews, _) = rememberLoad(rememberCurrentScope()) { app.readScopedList("prs.reviews", "reviews", "project") { null }?.objects("reviews").orEmpty() }
     val (items, _) = rememberLoad(rememberCurrentScope()) {
         app.call("tracker.items", jsonOf("scope" to app.currentScope, "mine" to true)).objects("items").size
     }
-    val deliveries by app.deliveries.list.collectAsState()
+    val deliveries = rememberScopeDeliveries()
     val latest = deliveries.maxByOrNull { it.created ?: Double.NEGATIVE_INFINITY }
     val needs = extras.needsYou.dot
     val failed = MaterialTheme.colorScheme.error
@@ -388,12 +408,17 @@ fun WorkScreen(nav: Nav) {
             else -> "Ready"
         }, latest?.title.orEmpty(), if (latest?.hasFailed == true) failed else null) { part = WorkPart.TESTING },
     )
-    Column(Modifier.fillMaxSize()) {
-        TileStrip("work", tiles)
-        ChipFlow(Modifier.padding(bottom = 4.dp)) {
-            WorkPart.entries.forEach { p -> FilterChip(selected = part == p, onClick = { part = p }, label = { Text(p.title) }) }
+    val header: @Composable () -> Unit = {
+        Column(Modifier.fillMaxWidth()) {
+            TileStrip("work", tiles)
+            ChipFlow(Modifier.padding(bottom = 4.dp)) {
+                WorkPart.entries.forEach { p -> FilterChip(selected = part == p, onClick = { part = p }, label = { Text(p.title) }) }
+            }
         }
-        Box(Modifier.weight(1f).fillMaxWidth()) {
+    }
+    // The tiles and parts are the first row of whichever list shows, so they scroll away with it.
+    androidx.compose.runtime.CompositionLocalProvider(LocalListHeader provides header) {
+        Box(Modifier.fillMaxSize()) {
             when (part) {
                 WorkPart.MINE -> MyWorkScreen(nav, embedded = true)
                 WorkPart.PRS -> PullRequestsScreen(nav)
@@ -404,19 +429,3 @@ fun WorkScreen(nav: Nav) {
     }
 }
 
-/** A summary tile per factory, for the strip at the top of Factories. */
-@Composable
-fun factoryStripTiles(factories: List<Factory>, nav: Nav): List<StripTile> {
-    val needsColor = extras.needsYou.dot
-    val running = extras.running.dot
-    return factories.map { f ->
-        val needs = maxOf(f.lanes["needsYou"] ?: 0, f.questions.size)
-        val working = f.lanes["working"] ?: f.tasks.size
-        StripTile(
-            f.id, f.name,
-            if (needs > 0) "$needs" else factoryStatusTitle(f.status),
-            if (needs > 0) (if (needs == 1) "needs you" else "need you") else if (working > 0) "$working working" else "",
-            if (needs > 0) needsColor else if (f.status == "running") running else null,
-        ) { nav.go(Screen.FactoryBoard(f.id, f.name)) }
-    }
-}

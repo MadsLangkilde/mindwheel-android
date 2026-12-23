@@ -121,6 +121,17 @@ class NavStateTest {
     }
 
     @Test
+    fun becomeTurnsTheTopIntoAnotherScreenInItsPlace() {
+        val asked = plan.go(Screen.NewSession(Mode.PLAN.id))
+        val started = asked.become(Screen.SessionChat("s1", "Hello"))
+        assertEquals(Screen.SessionChat("s1", "Hello"), started.top)
+        assertEquals(asked.history.last().id, started.history.last().id)
+        assertEquals(asked.history.size, started.history.size)
+        assertEquals(Screen.Home(), started.back()!!.top)
+        assertEquals(listOf(Screen.Home(), Screen.Entry("x")), plan.become(Screen.Entry("x")).screens())
+    }
+
+    @Test
     fun replaceSwapsTheTopButNeverASectionRoot() {
         val created = plan.go(Screen.NewEntry("facts")).replace(Screen.Entry("new"))
         assertEquals(listOf(Screen.Home(), Screen.Entry("new")), created.screens())
@@ -208,5 +219,30 @@ class NavStateTest {
         assertEquals(listOf(Screen.Home()), r.plan.history.map { it.screen })
         assertNull(r.back())
         assertTrue(r.go(Screen.Voice).tab.top.id >= s.nextId)
+    }
+
+    @Test
+    fun aGoneSessionLeavesEveryStackButTheScreenOnTop() {
+        val s = plan.selectTab(Screen.Backlog).go(Screen.SessionChat("gone", "G")).go(Screen.LinkViewer("gone", 1))
+            .selectTab(Screen.Meetings).go(Screen.SessionChat("gone", "G")).go(Screen.Entry("e"))
+            .switchMode(Mode.BUILD).go(Screen.SessionChat("kept", "K")).go(Screen.SessionChat("gone", "G"))
+        val clean = s.withoutSessions(setOf("gone"))
+        assertEquals(Screen.SessionChat("gone", "G"), clean.top)
+        assertEquals(listOf(Screen.Home("build"), Screen.SessionChat("kept", "K"), Screen.SessionChat("gone", "G")), clean.screens())
+        val planned = clean.switchMode(Mode.PLAN)
+        assertEquals(listOf(Screen.Home(), Screen.Meetings, Screen.Entry("e")), planned.screens())
+        assertEquals(listOf(Screen.Home(), Screen.Backlog), planned.selectTab(Screen.Backlog).screens())
+
+        val away = clean.back()!!.withoutSessions(setOf("gone"))
+        assertEquals(Screen.SessionChat("kept", "K"), away.top)
+        assertEquals(away, away.withoutSessions(setOf("gone")))
+        assertEquals(s, s.withoutSessions(emptySet()))
+    }
+
+    @Test
+    fun aGoneSessionIsDroppedOnceTheUserIsOnAnotherTab() {
+        val s = plan.selectTab(Screen.Backlog).go(Screen.SessionChat("gone", "G")).selectTab(Screen.Meetings)
+        val clean = s.withoutSessions(setOf("gone"))
+        assertEquals(Screen.Backlog, clean.selectTab(Screen.Backlog).top)
     }
 }

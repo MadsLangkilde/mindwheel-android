@@ -254,4 +254,32 @@ class ChatLogTest {
         assertEquals(listOf("hi", "hello", "more"), again.log.items.map { it.text })
         assertEquals(3, store.getValue("s1").int("count"))
     }
+
+    @Test fun aSessionTheMacNoLongerHasIsGoneNotAProblem() = kotlinx.coroutines.runBlocking {
+        var fails: RemoteException? = RemoteException(ErrorCodes.NOT_FOUND, "No such session")
+        val chat = SessionChat("s1", { _, _ -> fails?.let { throw it }; answer(1, "user" to "hi") })
+        chat.fetch()
+        assertTrue(chat.gone)
+        assertEquals(null, chat.problem)
+        assertTrue(chat.loaded)
+
+        fails = RemoteException(ErrorCodes.TIMEOUT, "The Mac didn't answer in time.")
+        val other = SessionChat("s2", { _, _ -> fails?.let { throw it }; answer(1, "user" to "hi") })
+        other.fetch()
+        assertFalse(other.gone)
+        assertTrue(other.problem != null)
+        fails = null
+        other.fetch()
+        assertEquals(null, other.problem)
+    }
+
+    @Test fun onlyTheMacsNoSuchSessionMeansGone() {
+        assertTrue(SessionGone.of(RemoteException(ErrorCodes.NOT_FOUND, "No such session")))
+        assertTrue(SessionGone.of(RemoteException("failed", "No such session.")))
+        assertFalse(SessionGone.of(RemoteException(ErrorCodes.TIMEOUT, "The Mac didn't answer in time.")))
+        assertFalse(SessionGone.of(IllegalStateException("No such session")))
+        assertTrue(SessionGone.of(ActionOutcome(ActionOutcome.Status.FAILED, "No such session.")))
+        assertFalse(SessionGone.of(ActionOutcome(ActionOutcome.Status.DONE, "No such session.")))
+        assertFalse(SessionGone.of(ActionOutcome(ActionOutcome.Status.FAILED, "That didn't work.")))
+    }
 }

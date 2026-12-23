@@ -148,6 +148,33 @@ class PairingsTest {
     }
 
     @Test
+    fun helloKeepsTheMindWheelsNameAndOwner() {
+        val on = studio.afterHello("h", "Studio", hello("""{"title": "Anna's MindWheel", "owner": {"name": "Anna"}}"""))
+        assertEquals("Anna's MindWheel", on.title)
+        assertEquals("Anna", on.owner)
+        assertEquals("Anna's MindWheel", on.shownName)
+        assertEquals("Studio", studio.shownName)
+        val older = on.afterHello("h", "Studio", hello("{}"))
+        assertEquals("Anna's MindWheel", older.title)
+        assertEquals("Anna", older.owner)
+    }
+
+    @Test
+    fun eachInstanceKeepsItsOwnScope() {
+        val main = studio.afterHello("h", null, hello("""{"instance": {"id": "main"}, "scopes": [{"id": "android"}, {"id": "ios"}]}"""))
+        assertEquals("android", main.scope)
+        val client = main.afterHello("h", null, hello("""{"instance": {"id": "client-a"}, "scopes": [{"id": "client-a"}]}""")).copy(scope = "client-a")
+        assertEquals(mapOf("main" to "android"), client.instanceScopes)
+        val back = client.afterHello("h", null, hello("""{"instance": {"id": "main"}, "scopes": [{"id": "android"}, {"id": "ios"}]}"""))
+        assertEquals("android", back.scope)
+        assertEquals("client-a", back.instanceScopes["client-a"])
+        val kv = MemoryKv()
+        val store = PairingStore(kv, XorCipher())
+        store.savePairings(Pairings().paired(back.copy(title = "Studio MW", owner = "Anna")))
+        assertEquals(back.copy(title = "Studio MW", owner = "Anna"), store.loadPairings().macs.single())
+    }
+
+    @Test
     fun helloRenamesTheMacOnlyWithAName() {
         assertEquals("Studio 2", studio.afterHello("h", "Studio 2", hello("{}")).macName)
         assertEquals("Studio", studio.afterHello("h", " ", hello("{}")).macName)

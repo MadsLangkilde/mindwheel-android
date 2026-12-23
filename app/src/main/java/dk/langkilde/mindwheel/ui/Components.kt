@@ -131,7 +131,10 @@ fun readableContainer(): Pair<Color, Color> {
 fun ProvideApp(app: MindWheelApp, content: @Composable () -> Unit) =
     CompositionLocalProvider(LocalApp provides app, content = content)
 
-/** A message in the layout, never over content. */
+/**
+ * A message in the layout, never over content. One that can be closed ([onDismiss]) also goes by itself, once it has
+ * been there long enough to read ([SnackTiming]).
+ */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun NoticeBar(
@@ -142,6 +145,13 @@ fun NoticeBar(
     error: Boolean = false,
     onDismiss: (() -> Unit)? = null,
 ) {
+    if (onDismiss != null) {
+        val dismiss by rememberUpdatedState(onDismiss)
+        LaunchedEffect(text) {
+            delay(SnackTiming.millis(text, error, hasAction = actionLabel != null, expanded = true))
+            dismiss()
+        }
+    }
     val cs = MaterialTheme.colorScheme
     val (bg, fg) = if (error) cs.errorContainer to cs.onErrorContainer else Contrast.pick(
         listOf(
@@ -437,6 +447,22 @@ fun rememberCurrentScope(): String? {
     return dk.langkilde.mindwheel.remote.Scopes.resolve(chosen, hello?.scope, hello?.scopes)
 }
 
+/** The test builds of the scopes the current scope shows; one without a scope (from an older Mac) shows in all. */
+@Composable
+fun rememberScopeDeliveries(): List<dk.langkilde.mindwheel.delivery.Delivery> {
+    val all by LocalApp.current.deliveries.list.collectAsState()
+    val visible = rememberVisibleScopes()
+    return remember(all, visible) { all.filter { dk.langkilde.mindwheel.remote.Scopes.shows(visible, it.scope, unscoped = true) } }
+}
+
+/** What the current scope shows of sessions, factories, pull requests and builds, as state ([MindWheelApp.visibleScopes]). */
+@Composable
+fun rememberVisibleScopes(): Set<String>? {
+    val current = rememberCurrentScope()
+    val hello by LocalApp.current.connection.lastHello.collectAsState()
+    return remember(current, hello?.scopes) { dk.langkilde.mindwheel.remote.Scopes.visible(current, hello?.scopes) }
+}
+
 /**
  * Whether the mode these screens belong to is the one on screen. The other mode's screens stay composed but hold their
  * loads until they show again, and their endless animations rest. A [State], so only code that reads it reacts.
@@ -632,7 +658,13 @@ fun SkeletonRows(count: Int = 4) {
     }
 }
 
-/** A list that refreshes when pulled down. */
+/**
+ * What a screen puts at the top of the list of the screen it holds (Work's tiles and parts above My work, Pull
+ * requests…): the list shows it as its first row, so it scrolls away with the rest instead of taking room for good.
+ */
+val LocalListHeader = androidx.compose.runtime.compositionLocalOf<(@Composable () -> Unit)?> { null }
+
+/** A list that refreshes when pulled down; its first row is [LocalListHeader], when a screen around it gives one. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun RefreshList(
@@ -643,6 +675,7 @@ fun RefreshList(
     content: LazyListScope.() -> Unit,
 ) {
     ScrollToTopEffect { state.animateScrollToItem(0) }
+    val header = LocalListHeader.current
     val bars = claimBars()
     ReportScrolledUnder(state)
     val pull = androidx.compose.material3.pulltorefresh.rememberPullToRefreshState()
@@ -654,12 +687,16 @@ fun RefreshList(
             )
         },
     ) {
-        LazyColumn(
-            Modifier.fillMaxSize().let { if (bars.calculateTopPadding() > 0.dp) it.fadingEdges(state, length = 12.dp) else it.fadingEdges(state) },
-            state = state,
-            contentPadding = PaddingValues(top = bars.calculateTopPadding(), bottom = bars.calculateBottomPadding() + 16.dp),
-            content = content,
-        )
+        CompositionLocalProvider(LocalListHeader provides null) {
+            LazyColumn(
+                Modifier.fillMaxSize().let { if (bars.calculateTopPadding() > 0.dp) it.fadingEdges(state, length = 12.dp) else it.fadingEdges(state) },
+                state = state,
+                contentPadding = PaddingValues(top = bars.calculateTopPadding(), bottom = bars.calculateBottomPadding() + 16.dp),
+            ) {
+                if (header != null) item(key = "list-header") { header() }
+                content()
+            }
+        }
     }
 }
 

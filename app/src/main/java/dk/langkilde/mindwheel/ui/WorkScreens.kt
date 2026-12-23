@@ -207,7 +207,6 @@ fun FactoriesScreen(nav: Nav, only: String? = null) {
     val list = androidx.compose.foundation.lazy.rememberLazyListState()
     ScrollToTopEffect { list.animateScrollToItem(0) }
     RefreshList(state.refreshing, retry, state = list) {
-        if (only == null && factories.isNotEmpty()) item(key = "strip") { TileStrip("factories", factoryStripTiles(factories, nav)) }
         item {
             Text(
                 "A factory takes work items, builds them in sessions and opens pull requests, asking you when it needs to.",
@@ -243,50 +242,66 @@ fun FactoriesScreen(nav: Nav, only: String? = null) {
     }
 }
 
+/**
+ * A factory in the list: its name, its state where the eye lands first (Running, Paused, Hasn't run…) with what needs
+ * the user and what works, then what's in main. Tapping it opens its board; the options button holds starting,
+ * pausing or stopping it, and Edit, Duplicate and Delete.
+ */
 @Composable
 private fun FactoryCard(f: Factory, nav: Nav, pending: String?, run: (String, JsonObject) -> Unit, onDelete: () -> Unit) {
     var menu by remember { mutableStateOf(false) }
     val open = { nav.go(Screen.FactoryBoard(f.id, f.name)) }
+    val control = { action: String -> menu = false; run(action, jsonOf("factory" to f.id)) }
     Card(onClick = open, modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
-        Column(Modifier.padding(start = 14.dp, end = 4.dp, top = 8.dp, bottom = 12.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text(f.name, style = MaterialTheme.typography.titleMedium)
-                    Text(
-                        listOfNotNull(factoryStatusTitle(f.status), "${f.maxParallel} at a time").joinToString(" · "),
-                        style = MaterialTheme.typography.bodySmall,
-                    )
-                }
-                androidx.compose.foundation.layout.Box {
-                    IconButton(onClick = { menu = true }) { Icon(MwIcons.Ellipsis, contentDescription = "More for ${f.name}") }
-                    GlassDropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                        DropdownMenuItem(text = { Text("Edit") }, leadingIcon = { Icon(MwIcons.Edit, null) },
-                            onClick = { menu = false; nav.go(Screen.FactoryEditor(f.id)) })
-                        DropdownMenuItem(text = { Text("Duplicate") }, leadingIcon = { Icon(MwIcons.Copy, null) },
-                            onClick = { menu = false; nav.go(Screen.FactoryEditor(f.id, duplicate = true)) })
-                        DropdownMenuItem(text = { Text("Delete", color = MaterialTheme.colorScheme.error) },
-                            leadingIcon = { Icon(MwIcons.Trash, null, tint = MaterialTheme.colorScheme.error) },
-                            onClick = { menu = false; onDelete() })
-                    }
-                }
-            }
-            Column(Modifier.padding(end = 10.dp)) {
-                val counts = listOf("working" to "working", "needsYou" to "need you", "review" to "in review", "done" to "done")
-                    .mapNotNull { (k, label) -> f.lanes[k]?.takeIf { it > 0 }?.let { n -> if (k == "needsYou" && n == 1) "1 needs you" else "$n $label" } }
+        Row(Modifier.padding(start = 14.dp, end = 4.dp, top = 10.dp, bottom = 12.dp), verticalAlignment = Alignment.Top) {
+            Column(Modifier.weight(1f)) {
+                Text(f.name, style = MaterialTheme.typography.titleMedium)
                 ChipFlow(Modifier.padding(top = 6.dp)) {
-                    if ((f.lanes["needsYou"] ?: 0) > 0 || f.questions.isNotEmpty()) {
-                        val n = maxOf(f.lanes["needsYou"] ?: 0, f.questions.size)
-                        StatusChip(if (n == 1) "1 needs you" else "$n need you", Status.NEEDS_YOU)
-                    }
-                    counts.filterNot { it.contains("need") }.forEach { InfoChip(it) }
+                    if (pending != null) Loading(text = factoryPendingText(pending))
+                    else StatusChip(factoryStatusTitle(f.status), factoryStatus(f.status))
+                    val needs = maxOf(f.lanes["needsYou"] ?: 0, f.questions.size)
+                    if (needs > 0) StatusChip(if (needs == 1) "1 needs you" else "$needs need you", Status.NEEDS_YOU)
+                    val counts = listOf("working" to "working", "review" to "in review", "done" to "done")
+                        .mapNotNull { (k, label) -> f.lanes[k]?.takeIf { it > 0 }?.let { n -> "$n $label" } }
+                    counts.forEach { InfoChip(it) }
                     if (counts.isEmpty() && f.tasks.isNotEmpty()) InfoChip("${f.tasks.size} working")
+                }
+                if (f.status == "windingDown" && pending == null) {
+                    Text("Finishing the steps it's on, then it stops.", style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 6.dp))
                 }
                 f.mainText?.let {
                     Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 3,
-                        modifier = Modifier.padding(top = 6.dp))
+                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, modifier = Modifier.padding(top = 6.dp))
                 }
-                FactoryControls(f.status, pending, { a -> run(a, jsonOf("factory" to f.id)) }, Modifier.padding(top = 4.dp)) {
-                    TextButton(onClick = open) { Text("Open the board") }
+            }
+            androidx.compose.foundation.layout.Box {
+                IconButton(onClick = { menu = true }, enabled = pending == null) { Icon(MwIcons.Ellipsis, contentDescription = "Options for ${f.name}") }
+                GlassDropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                    when (f.status) {
+                        "running" -> {
+                            DropdownMenuItem(text = { Text("Pause") }, onClick = { control("factory.pause") })
+                            DropdownMenuItem(text = { Text("Stop") }, onClick = { control("factory.stop") })
+                        }
+                        "paused" -> {
+                            DropdownMenuItem(text = { Text("Resume") }, onClick = { control("factory.resume") })
+                            DropdownMenuItem(text = { Text("Stop") }, onClick = { control("factory.stop") })
+                        }
+                        "windingDown" -> {
+                            DropdownMenuItem(text = { Text("Keep Running") }, onClick = { control("factory.start") })
+                            DropdownMenuItem(text = { Text("Stop Now") }, onClick = { control("factory.stop") })
+                        }
+                        else -> DropdownMenuItem(text = { Text("Start") }, onClick = { control("factory.start") })
+                    }
+                    androidx.compose.material3.HorizontalDivider()
+                    DropdownMenuItem(text = { Text("Open the board") }, onClick = { menu = false; open() })
+                    DropdownMenuItem(text = { Text("Edit") }, leadingIcon = { Icon(MwIcons.Edit, null) },
+                        onClick = { menu = false; nav.go(Screen.FactoryEditor(f.id)) })
+                    DropdownMenuItem(text = { Text("Duplicate") }, leadingIcon = { Icon(MwIcons.Copy, null) },
+                        onClick = { menu = false; nav.go(Screen.FactoryEditor(f.id, duplicate = true)) })
+                    DropdownMenuItem(text = { Text("Delete", color = MaterialTheme.colorScheme.error) },
+                        leadingIcon = { Icon(MwIcons.Trash, null, tint = MaterialTheme.colorScheme.error) },
+                        onClick = { menu = false; onDelete() })
                 }
             }
         }

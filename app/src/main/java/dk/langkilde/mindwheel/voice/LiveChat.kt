@@ -41,6 +41,13 @@ data class LiveUi(
     val turnEndsAt: Long? = null,
     /** What the phone is reading out now, when it speaks a reply. */
     val speaking: String? = null,
+    /** When it began saying [speaking], and how far in it is when the phone's voice says (the end of the last word). */
+    val speakingSince: Long? = null,
+    val spokenTo: Int? = null,
+    /** What was said out loud so far, both ways, the newest last. */
+    val lines: List<LiveLine> = emptyList(),
+    /** How fast the phone speaks (1 = normal). */
+    val rate: Float = 1f,
 )
 
 /** The phone's own voice settings live chat follows: its language (over the Mac's `auto`) and the end-of-turn pause. */
@@ -92,6 +99,9 @@ class LiveChat(
     private var awaitingAnswer = false
     /** Notes said before the session existed, for its chat once it does. */
     private val unplaced = mutableListOf<String>()
+    /** What the phone's voice has to say, in order; the first is being said. */
+    private val saying = ArrayDeque<Pair<String, String>>()
+    private var lineKey = 0L
 
     private val machine: LiveChatMachine = LiveChatMachine(object : LiveEffects {
         override fun startListening() = device.startDictating()
@@ -101,10 +111,14 @@ class LiveChat(
             _level.value = 0f
         }
         override fun speak(text: String, utteranceId: String) {
-            _ui.update { it.copy(speaking = text) }
+            saying.addLast(utteranceId to text)
+            if (saying.size == 1) _ui.update { it.copy(speaking = text, speakingSince = System.currentTimeMillis(), spokenTo = null) }
             device.speak(text, utteranceId)
         }
-        override fun stopSpeaking() = device.stopSpeaking()
+        override fun stopSpeaking() {
+            device.stopSpeaking()
+            cutSaying()
+        }
         override fun startBargeInWatch(strict: Boolean) = device.startBargeInWatch(strict)
         override fun stopBargeInWatch() = device.stopBargeInWatch()
         override fun send(text: String) = sendNow(text)
@@ -170,6 +184,7 @@ class LiveChat(
         unplaced.clear()
         inFlight = 0
         awaitingAnswer = false
+        saying.clear()
         _ui.value = start.copy(phase = LivePhase.LISTENING)
         config = cachedConfig() ?: VoiceConfig()
         applyConfig()
@@ -193,6 +208,7 @@ class LiveChat(
         val locale = all.first()
         machine.language = LiveLanguage.of(locale.toLanguageTag())
         device.configure(config.rate, locale, config.voice)
+        _ui.update { it.copy(rate = config.rate) }
         (device as? AndroidKeylessDevice)?.let { d ->
             d.fallbackLocales = all.drop(1)
             d.silenceMs = p.pauseMs.coerceIn(TurnTimer.RANGE_MS)
@@ -209,8 +225,9 @@ class LiveChat(
         confirmTimer?.cancel()
         detach()
         unplaced.clear()
+        saying.clear()
         _ui.update { it.copy(active = false, phase = LivePhase.IDLE, partial = "", draft = "", working = false, ready = false,
-            lastWordsAt = null, turnEndsAt = null, speaking = null, sending = null) }
+            lastWordsAt = null, turnEndsAt = null, speaking = null, speakingSince = null, spokenTo = null, sending = null, lines = emptyList()) }
         _level.value = 0f
     }
 
@@ -308,6 +325,7 @@ class LiveChat(
     private fun sendNow(text: String) {
         inFlight++
         awaitingAnswer = true
+        _ui.update { it.copy(lines = LiveTranscript.add(it.lines, user = true, text, ++lineKey)) }
         val shown = chat?.let { it to it.queue(text, spoken = true) }
         if (shown == null) _ui.update { it.copy(sending = text) }
         scope.launch {
@@ -403,7 +421,41 @@ class LiveChat(
         _level.value = ((rmsDb + 2f) / 12f).coerceIn(0f, 1f)
     }
 
-    override fun utteranceDone(utteranceId: String) { machine.utteranceDone(utteranceId); sync() }
+    override fun utteranceDone(utteranceId: String) {
+        said(utteranceId)
+        machine.utteranceDone(utteranceId)
+        sync()
+    }
+
+    override fun spokenTo(utteranceId: String, end: Int) {
+        if (saying.firstOrNull()?.first != utteranceId) return
+        _ui.update { if (end == 0) it.copy(speakingSince = System.currentTimeMillis(), spokenTo = null) else it.copy(spokenTo = end) }
+    }
+
+    /** Everything up to [utteranceId] has been said: it joins the transcript, and the next starts. */
+    private fun said(utteranceId: String) {
+        val at = saying.indexOfFirst { it.first == utteranceId }
+        if (at < 0) return
+        val done = (0..at).map { saying.removeFirst().second }
+        val next = saying.firstOrNull()?.second
+        _ui.update { u ->
+            u.copy(lines = done.fold(u.lines) { l, t -> LiveTranscript.add(l, user = false, t, ++lineKey) },
+                speaking = next ?: u.speaking, speakingSince = if (next != null) System.currentTimeMillis() else u.speakingSince, spokenTo = null)
+        }
+    }
+
+    /** The phone stopped speaking before the end: what was heard of the sentence stays, the rest wasn't said. */
+    private fun cutSaying() {
+        val (_, text) = saying.firstOrNull() ?: return
+        saying.clear()
+        _ui.update { u ->
+            val heard = u.speakingSince?.let { since ->
+                SpokenReveal.byTime(text, System.currentTimeMillis() - since, SpokenReveal.phoneCharsPerSecond(u.rate), u.spokenTo)
+            }.orEmpty()
+            val kept = if (heard.isNotBlank() && heard.length < text.length) "$heard…" else heard
+            u.copy(lines = LiveTranscript.add(u.lines, user = false, kept, ++lineKey), speaking = null, speakingSince = null, spokenTo = null)
+        }
+    }
 
     override fun userStartedTalking() { machine.soundWhileSpeaking(); sync() }
 

@@ -292,8 +292,14 @@ fun LinkViewerScreen(nav: Nav, session: String, reply: Int, start: Int) {
     val items = remember(chat, version) { chat.log.items }
     val at = remember(items, reply) { items.indexOfLast { it.role == "assistant" && it.text.hashCode() == reply } }
     val text = items.getOrNull(at)?.text
+    val gone = remember(chat, version) { chat.gone }
+    LaunchedEffect(gone) { if (gone) SessionArchive.markGone(session) }
     if (text == null) {
-        if (chat.loaded) ListEmptyState("This reply isn't in the session any more.") else SkeletonRows(3)
+        when {
+            gone -> ListEmptyState("This session is gone: it was deleted on the Mac.")
+            chat.loaded -> ListEmptyState("This reply isn't in the session any more.")
+            else -> SkeletonRows(3)
+        }
         return
     }
     val links = remember(text) { ReplyLinks.of(text).links }
@@ -325,7 +331,7 @@ fun LinkViewerScreen(nav: Nav, session: String, reply: Int, start: Int) {
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
-                    app.notSent(e)
+                    if (!SessionArchive.goneIf(session, e)) app.notSent(e)
                 } finally {
                     sending = false
                 }

@@ -10,6 +10,7 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -40,7 +41,14 @@ data class HelloInfo(
     val features: Set<String> = emptySet(),
     /** The MindWheel version running on the Mac ("1.4.2"), when `hello` says; see [UpdateCheck.running]. */
     val appVersion: String? = null,
+    /** What its owner named this MindWheel ("Acme build server"); null from a Mac before names, which goes by [name]. */
+    val title: String? = null,
+    /** Whose MindWheel it is, as `owner.name` says. */
+    val ownerName: String? = null,
 ) {
+    /** What to call this MindWheel: its [title], else the computer's [name]. */
+    val shownName: String get() = title ?: name
+
     /** It can update itself from the phone (`app.update.*`). */
     val canUpdate: Boolean get() = "update" in features
 
@@ -49,6 +57,9 @@ data class HelloInfo(
 
     /** Sessions name the reply whose question waits on the user (`asking`), also one Claude went on after. */
     val followsAsking: Boolean get() = "asking" in features
+
+    /** Claude can be signed in again from the phone (`claude.signIn.*`), and sessions say `needsSignIn`. */
+    val signsInClaude: Boolean get() = "claudeSignIn" in features
 
     companion object {
         fun parse(o: JsonObject) = HelloInfo(
@@ -62,6 +73,8 @@ data class HelloInfo(
             launcherPort = o.obj("launcher").int("port")?.takeIf { it in 1..65535 },
             features = o.strings("features").toSet(),
             appVersion = (o.string("appVersion") ?: o.string("version"))?.takeIf { it.isNotBlank() },
+            title = o.string("title")?.trim()?.takeIf { it.isNotBlank() },
+            ownerName = o.obj("owner").string("name")?.trim()?.takeIf { it.isNotBlank() },
         )
     }
 }
@@ -117,6 +130,10 @@ class RemoteConnection(
     /** A fresh socket being opened beside the current one; see [freshSocket]. */
     @Volatile private var candidate: Link? = null
     private val liveness = Liveness()
+
+    private val _tries = MutableStateFlow(0)
+    /** Moves on each time a try to connect is over without getting in: the overlay's "Trying…" ends with it. */
+    val tries: StateFlow<Int> = _tries
 
     private val _relinked = MutableStateFlow(0)
     /** Moves on each time the connection moved to a fresh socket without dropping: lists may have missed events. */
@@ -561,6 +578,7 @@ class RemoteConnection(
                     ?: ConnectionProblem(ConnectionProblem.Kind.TIMEOUT)
             }
             closeLink()
+            _tries.update { it + 1 }
             val launcherPort = pairing.launcherPort
             val greets = problem.kind != ConnectionProblem.Kind.REFUSED && launcherPort != null && networkAvailable &&
                 !problem.needsUser && launcher.awake(pairing.orderedHosts, launcherPort)

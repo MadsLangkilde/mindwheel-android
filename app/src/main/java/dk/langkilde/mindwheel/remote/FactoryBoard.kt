@@ -62,6 +62,8 @@ data class FactoryBoard(
         val queued: Boolean = false,
         /** Waits in In review or Needs you with its session idle: the user may move it to Done (`factory.item.done`). */
         val canFinish: Boolean = false,
+        /** In Up next with a place free: the factory takes it within seconds. */
+        val starting: Boolean = false,
     ) {
         val isTask get() = kind == "task"
 
@@ -227,6 +229,7 @@ data class FactoryBoard(
                 landing = o.obj("landing")?.let(Landing::parse),
                 queued = o.bool("queued") == true,
                 canFinish = o.bool("canFinish") == true,
+                starting = o.bool("starting") == true,
             )
         }
 

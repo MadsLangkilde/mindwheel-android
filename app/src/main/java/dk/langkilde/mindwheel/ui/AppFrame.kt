@@ -87,6 +87,7 @@ import androidx.compose.ui.unit.sp
 import dk.langkilde.mindwheel.remote.ConnectionState
 import dk.langkilde.mindwheel.remote.jsonOf
 import dk.langkilde.mindwheel.remote.objects
+import kotlinx.coroutines.launch
 
 /**
  * What the frame knows that screens need: both modes' tabs and More lists, the Mac instance layouts are kept for,
@@ -106,6 +107,8 @@ data class PhoneContext(
     val editHome: (Mode) -> Unit,
     /** Opens "Which MindWheel?" as a sheet. */
     val chooseMac: () -> Unit = {},
+    /** Opens the sessions menu from the left. */
+    val openSessions: () -> Unit = {},
 ) {
     fun tabsOf(m: Mode): TabSet = tabs.getValue(m)
 }
@@ -114,6 +117,9 @@ val LocalPhone = staticCompositionLocalOf<PhoneContext?> { null }
 
 /** True while the offline overlay is up: what is being dragged drops where it is. */
 val LocalOffline = compositionLocalOf { false }
+
+/** True while something over the screens takes back (the offline overlay, the sessions menu): the screens don't. */
+val LocalBackBlocked = compositionLocalOf { false }
 
 /** Bumped when the user taps the tab they are on, at its root: the list on screen scrolls to the top. */
 val LocalScrollToTop = compositionLocalOf<MutableIntState> { mutableIntStateOf(0) }
@@ -146,7 +152,8 @@ fun MacFrame(navigator: Navigator, conn: ConnectionState, open: Screen?, onOpene
 
     // Kept between recompositions, so a mode switch hands the tab bars and the pages the same objects and they skip.
     val places = remember(structure, kb) { Mode.entries.associateWith { m -> PhoneNav.places(m, structure.sections(m), kb) } }
-    val tabs = remember(places, choice) { Mode.entries.associateWith { m -> PhoneNav.tabs(m, places.getValue(m), choice.of(m)) } }
+    val slots = PhoneNav.freeSlots(androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp.toFloat())
+    val tabs = remember(places, choice, slots) { Mode.entries.associateWith { m -> PhoneNav.tabs(m, places.getValue(m), choice.of(m), slots) } }
     val hasInstances = openInstance != null
     val more = remember(places, tabs, structure, inbox, facts, hasInstances) {
         Mode.entries.associateWith { m -> PhoneNav.more(m, places.getValue(m), tabs.getValue(m), structure.sections(m), inbox, facts, instances = hasInstances) }
@@ -155,6 +162,12 @@ fun MacFrame(navigator: Navigator, conn: ConnectionState, open: Screen?, onOpene
     var choosingMac by remember { mutableStateOf(false) }
     val top = navigator.state.top
     LaunchedEffect(top, mode) { if (top != Screen.Home(mode.id) || editingHome != mode) editingHome = null }
+
+    // A session the Mac no longer has leaves the back stacks, so coming back to a tab never lands on it.
+    LaunchedEffect(navigator) {
+        androidx.compose.runtime.snapshotFlow { SessionArchive.gone.keys.toSet() to navigator.state }
+            .collect { (gone, _) -> navigator.dropSessions(gone) }
+    }
 
     LaunchedEffect(open) {
         if (open != null) {
@@ -177,7 +190,11 @@ fun MacFrame(navigator: Navigator, conn: ConnectionState, open: Screen?, onOpene
         }
     }
     val chooseMac = remember { { choosingMac = true } }
-    val phone = PhoneContext(mode, tabs, more, places, structure, instance, editingHome, setEditing, openPlace, editHome, chooseMac)
+    val drawer = androidx.compose.material3.rememberDrawerState(androidx.compose.material3.DrawerValue.Closed)
+    val drawerScope = androidx.compose.runtime.rememberCoroutineScope()
+    val openSessions = remember(drawer) { { drawerScope.launch { drawer.open() }; Unit } }
+    val closeSessions = remember(drawer) { { drawerScope.launch { drawer.close() }; Unit } }
+    val phone = PhoneContext(mode, tabs, more, places, structure, instance, editingHome, setEditing, openPlace, editHome, chooseMac, openSessions)
     val scrollTop = remember { Mode.entries.associateWith { mutableIntStateOf(0) } }
     val dark = androidx.compose.foundation.isSystemInDarkTheme()
     val base = MaterialTheme.colorScheme
@@ -186,9 +203,18 @@ fun MacFrame(navigator: Navigator, conn: ConnectionState, open: Screen?, onOpene
     CompositionLocalProvider(LocalChromeMode provides mode) {
         UpdateProgressLayer {
         OfflineOverlayHost(onChooseMac = chooseMac) { offline ->
+        val drawerOpen = drawer.targetValue == androidx.compose.material3.DrawerValue.Open
+        androidx.activity.compose.BackHandler(enabled = drawerOpen && !offline) { closeSessions() }
+        androidx.compose.material3.ModalNavigationDrawer(
+            drawerState = drawer,
+            gesturesEnabled = drawerOpen,
+            drawerContent = {
+                SessionsDrawer(navigator, phone, structure, kb, settings.wallpaperColours, drawerOpen, onClose = closeSessions)
+            },
+        ) {
         BoxWithConstraints(Modifier.fillMaxSize().backdrop(accent)) {
             val width = WidthClass.of(maxWidth.value)
-            CompositionLocalProvider(LocalOffline provides offline) {
+            CompositionLocalProvider(LocalOffline provides offline, LocalBackBlocked provides (offline || drawerOpen)) {
                 val onTab: (Place) -> Unit = remember(navigator, scrollTop) {
                     { p ->
                         val st = navigator.state
@@ -204,6 +230,8 @@ fun MacFrame(navigator: Navigator, conn: ConnectionState, open: Screen?, onOpene
                 }
                 val otherBadge = remember(structure, inbox, facts) { { m: Mode -> PhoneNav.modeBadge(m, structure.sections(m), inbox, facts) } }
                 val pages = remember(phone, structure, kb, width) { PageContexts(phone, structure, kb, width, scrollTop) }
+                val sessionsBadge = remember(structure) { { m: Mode -> PhoneNav.sessionsBadge(m, structure.sections(m)) } }
+                val snackNav = remember(navigator) { Nav(navigator) }
                 if (width == WidthClass.COMPACT) {
                     // The screens fill the window; the top bar and the floating tab bar lie over them as glass that blurs
                     // what scrolls under it, and tell the screens how much they cover.
@@ -219,7 +247,7 @@ fun MacFrame(navigator: Navigator, conn: ConnectionState, open: Screen?, onOpene
                             )
                             TopGlass(chrome, Modifier.fillMaxWidth().reportHeight { chrome.top = it }) {
                                 Column(Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top))) {
-                                    TopChrome(navigator, otherBadge, pages)
+                                    TopChrome(navigator, otherBadge, sessionsBadge, pages)
                                 }
                             }
                             if (keyboard) {
@@ -233,10 +261,17 @@ fun MacFrame(navigator: Navigator, conn: ConnectionState, open: Screen?, onOpene
                                         .padding(start = 14.dp, end = 14.dp, top = 6.dp, bottom = 10.dp),
                                 ) {
                                     KeptPerMode(mode, settings.wallpaperColours) { m ->
-                                        GlassTabs(m, tabs.getValue(m), navigator.state.of(m).tab.root, badges, onTab, chrome)
+                                        GlassTabs(m, tabs.getValue(m), navigator.state.of(m).tab.root, badges, onTab, chrome,
+                                            onEdit = { navigator.go(Screen.Customise) })
                                     }
                                 }
                             }
+                            SnackbarHost(
+                                snackNav,
+                                Modifier.align(Alignment.BottomCenter).fillMaxWidth()
+                                    .let { if (keyboard) it.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom)) else it.padding(bottom = chrome.bottom) }
+                                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                            )
                         }
                     }
                 } else {
@@ -247,19 +282,29 @@ fun MacFrame(navigator: Navigator, conn: ConnectionState, open: Screen?, onOpene
                             }
                             VerticalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
                             Column(Modifier.weight(1f).fillMaxHeight()) {
-                                TopChrome(navigator, otherBadge, pages)
+                                TopChrome(navigator, otherBadge, sessionsBadge, pages)
                                 ModePages(navigator, twoPane = width == WidthClass.EXPANDED, pages, Modifier.weight(1f).fillMaxWidth())
                             }
                         }
                     }
+                    SnackbarHost(
+                        snackNav,
+                        Modifier.align(Alignment.BottomCenter).windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom)).padding(16.dp),
+                    )
                 }
             }
         }
         }
         }
+        }
         if (choosingMac) {
             val nav = remember(navigator) { Nav(navigator) }
-            ChromeTheme { MacChooserSheet(onDismiss = { choosingMac = false }, onPair = { nav.go(Screen.PairMac()) }) }
+            ChromeTheme {
+                MacChooserSheet(onDismiss = { choosingMac = false }, onPair = { nav.go(Screen.PairMac()) }, onGuest = { l ->
+                    if (app.guests.connections.value[l.id]?.state?.value.let { it == null || it == dk.langkilde.mindwheel.remote.GuestState.Idle }) app.guests.connect(l)
+                    nav.go(Screen.GuestMindWheel(l.id))
+                })
+            }
         }
     }
 }
@@ -273,24 +318,18 @@ private data class PageContexts(
     val scrollTop: Map<Mode, MutableIntState>,
 )
 
-/** The top bar, the refresh hairline and any notices, in the chrome's mode. */
+/** The top bar and the refresh hairline, in the chrome's mode. */
 @Composable
-private fun TopChrome(navigator: Navigator, otherBadge: (Mode) -> Int, pages: PageContexts) {
+private fun TopChrome(navigator: Navigator, otherBadge: (Mode) -> Int, sessionsBadge: (Mode) -> Int, pages: PageContexts) {
     ChromeTheme {
         Column {
-            val nav = remember(navigator) { Nav(navigator) }
             val ctx = NavContext(navigator.state.mode, pages.structure.sections(navigator.state.mode), pages.kb, pages.width)
             CompositionLocalProvider(LocalNavContext provides ctx, LocalPhone provides pages.phone) {
                 EndLiveWhenLeft(navigator)
-                TopBar(navigator, otherBadge)
+                TopBar(navigator, otherBadge, sessionsBadge)
                 val app = LocalApp.current
                 val active by app.loads.active.collectAsState()
                 RefreshHairline(rememberSteady(active > 0, holdMs = 400) { _, next -> !next })
-                Column(Modifier.padding(horizontal = 16.dp).heightAtMost(0.45f).verticalScroll(rememberScrollState())) {
-                    ConnectionNotices()
-                    LimitBanner()
-                    AppNotice(nav)
-                }
             }
         }
     }
@@ -353,7 +392,8 @@ private fun ModePage(navigator: Navigator, m: Mode, active: Boolean, twoPane: Bo
         }
     }
     androidx.compose.runtime.DisposableEffect(back) { onDispose { back.navigationEventDispatcher.dispose() } }
-    androidx.compose.runtime.SideEffect { back.navigationEventDispatcher.isEnabled = active }
+    val blocked = LocalBackBlocked.current
+    androidx.compose.runtime.SideEffect { back.navigationEventDispatcher.isEnabled = active && !blocked }
     val phone = remember(pages.phone, m) { pages.phone.copy(mode = m) }
     val ctx = NavContext(m, pages.structure.sections(m), pages.kb, pages.width)
     // Both stay placed where they are: unplacing a screen throws away what was laid out and drawn, and placing it again
@@ -386,11 +426,12 @@ private fun ModePage(navigator: Navigator, m: Mode, active: Boolean, twoPane: Bo
 }
 
 /**
- * On a tab's root: the Plan | Build switch, then the tab's actions (Home: Edit; Sessions: a new session) and Ask
- * MindWheel by voice. Deeper in: back, the screen's title, and a session's own menu.
+ * On a tab's root: the button that opens the sessions menu (with how many sessions wait for the user), the
+ * Plan | Build switch, then the tab's actions (Home: Edit; Sessions: a new session) and Ask MindWheel by voice.
+ * Deeper in: back in its place, the screen's title, and a session's own menu.
  */
 @Composable
-private fun TopBar(navigator: Navigator, otherBadge: (Mode) -> Int) {
+private fun TopBar(navigator: Navigator, otherBadge: (Mode) -> Int, sessionsBadge: (Mode) -> Int) {
     val state = navigator.state
     val phone = LocalPhone.current
     val ctx = LocalNavContext.current
@@ -402,7 +443,8 @@ private fun TopBar(navigator: Navigator, otherBadge: (Mode) -> Int) {
             verticalAlignment = Alignment.CenterVertically,
         ) {
             if (!up) {
-                ModeSwitch(mode, otherBadge(mode.other()), Modifier.padding(start = 8.dp)) { navigator.switchMode(it) }
+                SessionsMenuButton(sessionsBadge(mode)) { phone?.openSessions?.invoke() }
+                ModeSwitch(mode, otherBadge(mode.other()), Modifier.padding(start = 2.dp)) { navigator.switchMode(it) }
                 MacChip(Modifier.weight(1f).padding(start = 8.dp)) { phone?.chooseMac?.invoke() }
                 val home = current == Screen.Home(mode.id)
                 if (home && phone != null) {
@@ -428,13 +470,24 @@ private fun TopBar(navigator: Navigator, otherBadge: (Mode) -> Int) {
                     modifier = Modifier.weight(1f).padding(start = 4.dp, end = 4.dp).semantics { heading() },
                 )
                 if (ctx.width != WidthClass.COMPACT) ModeChip(mode, Modifier.padding(end = 4.dp))
-                (current as? Screen.SessionChat)?.let { SessionMenu(it) { s -> navigator.go(s) } }
+                (current as? Screen.SessionChat)?.takeIf { SessionArchive.gone[it.id] != true }?.let { SessionMenu(it) { s -> navigator.go(s) } }
             }
         }
     }
 }
 
 fun Mode.other(): Mode = if (this == Mode.PLAN) Mode.BUILD else Mode.PLAN
+
+/** The top bar's first button: the sessions menu, with how many sessions wait for the user. */
+@Composable
+private fun SessionsMenuButton(waiting: Int, onClick: () -> Unit) {
+    val text = if (waiting > 0) "Sessions, ${PhoneNav.badgeText(waiting)} waiting for you" else "Sessions"
+    IconButton(onClick = onClick, modifier = Modifier.semantics { contentDescription = text }) {
+        BadgedBox(badge = { if (waiting > 0) Badge { Text(PhoneNav.badgeText(waiting)) } }) {
+            Icon(MwIcons.Sidebar, contentDescription = null)
+        }
+    }
+}
 
 /**
  * Plan | Build as a glass capsule: an indicator in the mode's accent, with a soft glow, glides to the chosen side on a
@@ -552,11 +605,11 @@ private fun MacChip(modifier: Modifier = Modifier, onClick: () -> Unit) {
             fun chip(withName: Boolean): @Composable () -> Unit = {
                 Row(
                     Modifier.height(36.dp).clip(shape).glass(shape).clickable(onClick = onClick).padding(start = 6.dp, end = 10.dp)
-                        .semantics { contentDescription = "MindWheel: ${mac.macName}. Choose another" },
+                        .semantics { contentDescription = "MindWheel: ${mac.shownName}. Choose another" },
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     GlowDot(dot, size = 7.dp)
-                    if (withName) Text(mac.macName, style = MaterialTheme.typography.labelMedium, maxLines = 1, modifier = Modifier.padding(end = 2.dp))
+                    if (withName) Text(mac.shownName, style = MaterialTheme.typography.labelMedium, maxLines = 1, modifier = Modifier.padding(end = 2.dp))
                     else Icon(sectionIconOutlined("instances"), contentDescription = null, modifier = Modifier.size(16.dp))
                     Icon(MwIcons.ChevronDown, contentDescription = null, modifier = Modifier.size(16.dp))
                 }
@@ -628,15 +681,15 @@ private fun KeptPerMode(mode: Mode, wallpaper: Boolean, modifier: Modifier = Mod
     }
 }
 
-/** The mode's tabs as the floating glass capsule ([GlassTabBar]). */
+/** The mode's tabs as the floating glass capsule ([GlassTabBar]); a long press edits them. */
 @Composable
-private fun GlassTabs(mode: Mode, tabs: TabSet, root: Screen, badge: (Mode, Place) -> Int, onTab: (Place) -> Unit, chrome: Chrome) {
+private fun GlassTabs(mode: Mode, tabs: TabSet, root: Screen, badge: (Mode, Place) -> Int, onTab: (Place) -> Unit, chrome: Chrome, onEdit: () -> Unit) {
     val items = tabs.tabs.map { p ->
         val n = badge(mode, p)
         GlassTab(p.id, p.title, sectionIconOutlined(p.icon), sectionIcon(p.icon), n, tabDescription(p, n))
     }
     val selected = tabs.tabs.indexOfFirst { it.screen == root }.coerceAtLeast(0)
-    GlassTabBar(items, selected, { i -> onTab(tabs.tabs[i]) }, Modifier.fillMaxWidth(), chrome.haze)
+    GlassTabBar(items, selected, { i -> onTab(tabs.tabs[i]) }, Modifier.fillMaxWidth(), chrome.haze, onLongPress = onEdit)
 }
 
 /** The mode's tabs as a rail at the side of a wide window. */

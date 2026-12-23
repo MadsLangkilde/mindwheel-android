@@ -12,7 +12,7 @@ data class Place(
     val covers: Set<String> = setOf(id),
 )
 
-/** The tabs of one mode: Home, the user's three, and More. */
+/** The tabs of one mode: Home, the user's own, and More. */
 data class TabSet(val mode: Mode, val tabs: List<Place>) {
     val ids: List<String> get() = tabs.map { it.id }
 
@@ -21,14 +21,16 @@ data class TabSet(val mode: Mode, val tabs: List<Place>) {
 }
 
 /**
- * The user's picks for the three free tab slots of each mode, stored on the phone as `plan=a,b,c;build=d,e,f`. A mode
- * it doesn't name takes [PhoneNav.DEFAULT_TABS].
+ * The user's tabs between Home and More in each mode, as many as they like (none too), stored on the phone as
+ * `plan=a,b,c;build=d` (`build=` for none). A mode it doesn't name takes [PhoneNav.DEFAULT_TABS].
  */
 data class TabChoice(val picks: Map<Mode, List<String>> = emptyMap()) {
     fun of(mode: Mode): List<String> = picks[mode] ?: PhoneNav.DEFAULT_TABS.getValue(mode)
 
-    fun with(mode: Mode, ids: List<String>): TabChoice =
-        if (ids == PhoneNav.DEFAULT_TABS[mode]) TabChoice(picks - mode) else TabChoice(picks + (mode to ids.distinct().take(PhoneNav.SLOTS)))
+    fun with(mode: Mode, ids: List<String>): TabChoice {
+        val clean = ids.filter { it != PhoneNav.HOME && it != PhoneNav.MORE }.distinct().take(PhoneNav.MOST_FREE)
+        return if (clean == PhoneNav.DEFAULT_TABS[mode]) TabChoice(picks - mode) else TabChoice(picks + (mode to clean))
+    }
 
     fun reset(mode: Mode): TabChoice = TabChoice(picks - mode)
 
@@ -55,28 +57,43 @@ data class MoreModel(val modePlaces: List<MoreRow>, val shared: List<MoreRow>) {
     val badge: Int get() = modePlaces.sumOf { it.badge } + shared.sumOf { it.badge }
 }
 
-/** The sessions the Sessions tab shows at the top, and Home's Recent tile: what needs you, what works, the latest. */
+/** The sessions the sessions menu shows at the top, and Home's Recent tile: what needs you, what works, the latest. */
 data class SessionGlance(val needsYou: List<SessionInfo>, val working: List<SessionInfo>, val recent: List<SessionInfo>) {
     val isEmpty: Boolean get() = needsYou.isEmpty() && working.isEmpty() && recent.isEmpty()
 }
 
 /**
- * The phone's navigation, without UI: Plan and Build are two apps in one, each with its own bottom tabs (Home, three
+ * The phone's navigation, without UI: Plan and Build are two apps in one, each with its own bottom tabs (Home, those
  * the user picks, More), badges from `app.structure`, its own More list, and where a notification or link lands.
+ * Sessions are never a tab: they are in the menu the top bar opens from the left, in either mode.
  */
 object PhoneNav {
     const val HOME = "home"
     const val MORE = "more"
 
     /** The phone's own places, by their stable ids. */
-    val TAB_IDS = listOf("home", "sessions", "knowledge", "meetings", "factories", "work", "test", "voice", "more")
+    val TAB_IDS = listOf("home", "knowledge", "meetings", "factories", "work", "test", "voice", "more")
 
-    /** The free slots between Home and More. */
-    const val SLOTS = 3
+    /** The most tabs there may be between Home and More, on the widest window. */
+    const val MOST_FREE = 6
+
+    /** How narrow a tab on the phone's tab bar may get before its label no longer fits. */
+    private const val MIN_TAB_DP = 56f
+
+    /** The tab bar's inset from the window's edges on a phone. */
+    private const val BAR_INSET_DP = 28f
+
+    /**
+     * How many tabs fit between Home and More in a window [widthDp] wide: on a phone, as many as leave each tab room
+     * for its label; beside a wide window's rail, [MOST_FREE].
+     */
+    fun freeSlots(widthDp: Float): Int =
+        if (WidthClass.of(widthDp) != WidthClass.COMPACT) MOST_FREE
+        else (((widthDp - BAR_INSET_DP) / MIN_TAB_DP).toInt() - 2).coerceIn(0, MOST_FREE)
 
     val DEFAULT_TABS: Map<Mode, List<String>> = mapOf(
-        Mode.PLAN to listOf("sessions", "knowledge", "meetings"),
-        Mode.BUILD to listOf("sessions", "factories", "work"),
+        Mode.PLAN to listOf("backlog", "knowledge", "meetings"),
+        Mode.BUILD to listOf("factories", "work", "test"),
     )
 
     private val KNOWLEDGE_SECTIONS = setOf(
@@ -84,8 +101,8 @@ object PhoneNav {
         "discussions", "tags", "people",
     )
 
-    /** Sections that are shared places in More (or the phone has no use for as a mode's place). */
-    private val NOT_MODE_PLACES = setOf(HOME, MORE, "project", "projects", "assistant", "voice")
+    /** Sections that are shared places in More, the sessions menu's, or ones the phone has no use for as a mode's place. */
+    private val NOT_MODE_PLACES = setOf(HOME, MORE, "project", "projects", "assistant", "voice", "sessions", "archived")
 
     fun home(mode: Mode) = Place(HOME, "Home", "home", Screen.Home(mode.id))
     val more = Place(MORE, "More", "more", Screen.More)
@@ -93,7 +110,6 @@ object PhoneNav {
     /** One of the phone's own places in [mode]; null for an id that isn't one. */
     fun phonePlace(id: String, mode: Mode): Place? = when (id) {
         HOME -> home(mode)
-        "sessions" -> Place("sessions", "Sessions", "sessions", Screen.Sessions(mode.id), setOf("sessions", "archived"))
         "knowledge" -> Place("knowledge", "Knowledge", "knowledge", Screen.Knowledge, KNOWLEDGE_SECTIONS)
         "meetings" -> Place("meetings", "Meetings", "meetings", Screen.Meetings, setOf("meetings", "meetingNotes"))
         "factories" -> Place("factories", "Factories", "factories", Screen.Factories, setOf("factories"))
@@ -106,8 +122,8 @@ object PhoneNav {
 
     /** The phone's own places each mode offers, Home and More aside. Voice is in both. */
     fun phonePlaceIds(mode: Mode): List<String> = when (mode) {
-        Mode.PLAN -> listOf("sessions", "knowledge", "meetings", "voice")
-        Mode.BUILD -> listOf("sessions", "factories", "work", "test", "voice")
+        Mode.PLAN -> listOf("knowledge", "meetings", "voice")
+        Mode.BUILD -> listOf("factories", "work", "test", "voice")
     }
 
     /**
@@ -124,13 +140,16 @@ object PhoneNav {
     }
 
     /**
-     * The mode's tabs: Home, the user's three picks that are still places, and More. A pick that is gone (the Mac no
-     * longer has that section) leaves its slot to the defaults, then to the other places in order.
+     * The mode's tabs: Home, the user's picks in their order, and More; as many picks as there are, up to [slots]
+     * (what fits). A pick that is gone (the Mac no longer has that section, or hasn't said yet) leaves its slot to the
+     * defaults, then to the other places in order, so the bar keeps the length the user chose.
      */
-    fun tabs(mode: Mode, places: List<Place>, picks: List<String>): TabSet {
+    fun tabs(mode: Mode, places: List<Place>, picks: List<String>, slots: Int = MOST_FREE): TabSet {
         val byId = places.associateBy { it.id }
-        val chosen = (picks + DEFAULT_TABS.getValue(mode) + places.map { it.id })
-            .filter { it in byId }.distinct().take(SLOTS)
+        val wanted = picks.filter { it != HOME && it != MORE }.distinct()
+        val count = minOf(wanted.size, slots.coerceAtLeast(0))
+        val chosen = (wanted + DEFAULT_TABS.getValue(mode) + places.map { it.id })
+            .filter { it in byId }.distinct().take(count)
         return TabSet(mode, listOf(home(mode)) + chosen.map(byId::getValue) + more)
     }
 
@@ -145,6 +164,10 @@ object PhoneNav {
         "inbox" -> if (mode == Mode.PLAN) inbox ?: 0 else 0
         else -> 0
     }
+
+    /** What waits for the user in the mode's sessions: the count on the button that opens the sessions menu. */
+    fun sessionsBadge(mode: Mode, sections: List<NavSection>): Int =
+        sections.filter { it.id == "sessions" }.sumOf { badge(it, mode) }
 
     /** A place's badge: its sections' badges, and facts to approve on Knowledge (its first row). */
     fun placeBadge(p: Place, mode: Mode, sections: List<NavSection>, inbox: Int? = null, factsToApprove: Int = 0): Int =
@@ -248,7 +271,7 @@ object PhoneNav {
 
     /**
      * Where a notification or link lands: the mode first (the screen's own, else [current]), then the tab of that mode
-     * that holds it; when none does, More. Test falls back to Work, which shows Testing too.
+     * that holds it; when none does, More. Test falls back to Work, which shows Testing too; a session opens over Home.
      */
     fun destination(s: Screen, current: Mode, tabsOf: (Mode) -> TabSet): Pair<Mode, Screen> {
         val mode = modeOf(s) ?: current
@@ -256,6 +279,7 @@ object PhoneNav {
         val place = placeOf(s)
         val tab = tabs.tabs.firstOrNull { it.id == place }
             ?: (if (place == "test") tabs.tabs.firstOrNull { it.id == "work" } else null)
+            ?: (if (place == "sessions") tabs.tabs.first() else null)
             ?: tabs.tabs.firstOrNull { it.screen == s }
             ?: more
         return mode to tab.screen

@@ -541,6 +541,28 @@ class EngineSelectionTest {
     }
 
     @Test
+    fun aReplyShowsAsItIsSaidAndACutOffOneKeepsWhatWasHeard() = runTest(UnconfinedTestDispatcher()) {
+        var now = 10_000L
+        val remote = FakeRemote(VoiceConfig(engine = VoiceEngine.API), VoiceEngine.API)
+        val c = VoiceConversation(remote, FakeDevice(), FakeAudio(), this) { now }
+        c.begin(null, keylessOnly = false)
+        c.onEvent("voice.speech", jsonOf("conversation" to "conv1", "speaking" to true))
+        assertTrue(c.ui.value.userSpeaking)
+        c.onEvent("voice.speech", jsonOf("conversation" to "conv1", "speaking" to false))
+        c.onFrame(BinaryFrame(jsonOf("kind" to "voice", "conversation" to "conv1", "format" to "pcm24k", "seq" to 0), ByteArray(48_000)))
+        c.onEvent("voice.transcript", jsonOf("conversation" to "conv1", "role" to "assistant", "text" to "I found the bug in the login flow", "final" to false))
+        val reply = c.ui.value.bubbles.last()
+        assertEquals("", c.heard(reply))
+        now += 500
+        assertEquals("I found the bug in", c.heard(reply))
+        assertTrue(c.replyPlaying())
+        c.onEvent("voice.clear", jsonOf("conversation" to "conv1"))
+        assertEquals("I found the bug in…", c.ui.value.bubbles.last().text)
+        assertTrue(c.ui.value.bubbles.last().final)
+        assertFalse(c.replyPlaying())
+    }
+
+    @Test
     fun sessionVoiceShowsWhatItHearsAndHandsOverToOnPhoneVoiceWhenTheApiFails() = runTest(UnconfinedTestDispatcher()) {
         val (c, remote, hw) = conversation(VoiceConfig(engine = VoiceEngine.API, providerName = "Google Gemini Live"), VoiceEngine.API)
         var handedOver: String? = null

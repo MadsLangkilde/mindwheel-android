@@ -97,7 +97,7 @@ fun NearbyMindWheels(nav: Nav) {
                     nav.go(Screen.GuestMindWheel(l.id))
                 }
                 ListRow(
-                    mac?.macName ?: l.name,
+                    mac?.shownName ?: l.shownName,
                     subtitle = when (n.kind) {
                         NearbyMindWheel.Kind.ACTIVE_MAC -> "Your Mac · this phone uses it"
                         NearbyMindWheel.Kind.OWN_MAC -> "Your Mac · paired"
@@ -252,8 +252,8 @@ fun OtherMindWheelsScreen(nav: Nav, invite: String?) {
             val c = connections[l.id]
             val st = c?.state?.collectAsState()?.value
             ListRow(
-                l.name,
-                subtitle = listOf(l.owner.ifBlank { null }, if (st == null) (if (l in nearby && saved.none { it.id == l.id }) listOfNotNull("Nearby", joiningText(l.joining)).joinToString(", ") else "Not connected") else st.title)
+                l.shownName,
+                subtitle = listOf(l.owner.ifBlank { null }, l.name.takeIf { it != l.shownName }?.let { "on $it" }, if (st == null) (if (l in nearby && saved.none { it.id == l.id }) listOfNotNull("Nearby", joiningText(l.joining)).joinToString(", ") else "Not connected") else st.title)
                     .filterNotNull().joinToString(" · "),
                 onClick = {
                     if (c == null || st == GuestState.Idle) app.guests.connect(l)
@@ -297,7 +297,8 @@ fun GuestMindWheelScreen(nav: Nav, id: String) {
         Column(Modifier.fillMaxSize().padding(top = 8.dp)) {
             if (link == null) EmptyState("That MindWheel is gone.")
             else {
-                Text("${link.owner.ifBlank { "Someone" }}'s MindWheel on ${link.name}. Not yours.", style = MaterialTheme.typography.bodyLarge)
+                Text(link.title?.let { "$it: ${link.owner.ifBlank { "someone else" }}'s MindWheel on ${link.name}. Not yours." }
+                    ?: "${link.owner.ifBlank { "Someone" }}'s MindWheel on ${link.name}. Not yours.", style = MaterialTheme.typography.bodyLarge)
                 Button(onClick = { app.guests.connect(link) }, modifier = Modifier.padding(top = 12.dp)) { Text("Connect") }
             }
         }
@@ -310,10 +311,13 @@ fun GuestMindWheelScreen(nav: Nav, id: String) {
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp)) {
         item {
             Column(Modifier.padding(top = 8.dp)) {
-                Text(link.name, style = MaterialTheme.typography.headlineSmall)
+                Text(link.shownName, style = MaterialTheme.typography.headlineSmall)
+                if (link.shownName != link.name) {
+                    Text("On ${link.name}", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
                 val owner = welcome?.ownerName?.ifBlank { null } ?: link.owner.ifBlank { null }
                 Text(if (welcome?.youAreOwner == true) "${owner ?: "Its owner"} marked you as the owner: you may do everything"
-                    else "${owner?.let { "$it's" } ?: "Someone else's"} MindWheel · not yours",
+                    else listOfNotNull("${owner?.let { "$it's" } ?: "Someone else's"} MindWheel · not yours", welcome?.roleLine).joinToString(" · "),
                     style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp))
                 StatusChip(state.title, stateStatus(state), Modifier.padding(top = 8.dp))
                 welcome?.ownerWords?.takeIf { it.isNotBlank() }?.let {
@@ -332,7 +336,8 @@ fun GuestMindWheelScreen(nav: Nav, id: String) {
             item { SectionTitle("Shared with you") }
             if (factories.isEmpty()) item { EmptyState("Nothing shared with you yet.", icon = MwIcons.Lock) }
             items(factories, key = { it.id }) { f ->
-                ListRow(f.name, subtitle = "${factoryStatusTitle(f.status)} · you: ${f.role}",
+                ListRow(f.name, subtitle = listOfNotNull(factoryStatusTitle(f.status), "you: ${f.role}",
+                        f.requestsPending.takeIf { it > 0 }?.let { "$it waiting for approval" }).joinToString(" · "),
                     onClick = { nav.go(Screen.GuestFactory(id, f.id, f.name)) },
                     leading = { IconBadge(sectionIcon("factories"), size = 36.dp) },
                     trailing = { if (f.may(FactoryPermission.ANSWER)) AttentionBadge(f.questions.size) })
@@ -374,13 +379,16 @@ fun GuestFactoryScreen(nav: Nav, mindwheel: String, factoryId: String) {
     val key = jsonOf("factory" to f.id)
     Column(Modifier.fillMaxSize().scrollUnderBars().padding(bottom = 24.dp)) {
         val owner = welcome?.ownerName?.ifBlank { null } ?: link.owner.ifBlank { "someone else" }
-        Text("Runs on ${link.name} · $owner's · you're ${if (welcome?.youAreOwner == true) "the owner" else f.role}",
+        Text("Runs on ${link.name} · $owner's · " + (if (welcome?.youAreOwner == true) "you're the owner"
+            else listOfNotNull(welcome?.roleLine, "${f.role} here").joinToString(", ")),
             style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 8.dp))
         StatusChip(factoryStatusTitle(f.status), if (f.running) Status.RUNNING else Status.IDLE, Modifier.padding(top = 8.dp))
         if (f.may(FactoryPermission.CONTROL)) {
             FactoryControls(f.status, pending, { a -> run(a, key) }, Modifier.padding(top = 8.dp))
         }
         problem?.let { Text(it, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(top = 6.dp)) }
+        GuestAddTasks(c, f) { reload() }
+        GuestRequests(c, f, welcome?.role)
         if (f.questions.isNotEmpty()) {
             SectionTitle("Questions · ${f.questions.size}")
             f.questions.forEach { q ->
@@ -455,19 +463,41 @@ fun NetworkScreen(nav: Nav) {
                     }
                 }
             }
+            if (n.pendingRequests > 0) item {
+                SectionTitle("Task requests")
+                GroupCard {
+                    ListRow(if (n.pendingRequests == 1) "1 request waits for your approval" else "${n.pendingRequests} requests wait for your approval",
+                        onClick = { nav.go(Screen.Approvals()) }, divider = false)
+                }
+            }
             item { SectionTitle("People") }
             if (n.people.isEmpty()) item { EmptyState("Nobody has joined yet.", icon = MwIcons.People) }
+            if (n.hasRoles && n.people.isNotEmpty()) item {
+                Text("Each person's role here: an Admin approves others' tasks and adds directly; a Member adds for approval; a Viewer only looks. Tap the gear to change it.",
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(bottom = 4.dp))
+            }
             items(n.people, key = { it.id }) { p ->
                 var menu by remember { mutableStateOf(false) }
                 ListRow(
                     p.name.ifBlank { "Unnamed" },
                     subtitle = listOf(p.email, if (p.connected.isNotEmpty()) "connected from ${p.connected.joinToString()}" else p.devices.joinToString(),
-                        when (p.status) { "owner" -> "you"; "blocked" -> "blocked"; else -> "" }).filter { it.isNotBlank() }.joinToString(" · "),
+                        when (p.status) { "owner" -> "you"; "blocked" -> "blocked"; else -> if (n.hasRoles) p.role.title else "" })
+                        .filter { it.isNotBlank() }.joinToString(" · "),
                     leading = { IconBadge(MwIcons.Person, size = 36.dp) },
                     trailing = {
                         Box {
                             IconButton(onClick = { menu = true }) { Icon(MwIcons.Settings, contentDescription = "Change ${p.name}") }
                             GlassDropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                                if (n.hasRoles && p.status == "approved") {
+                                    dk.langkilde.mindwheel.remote.MemberRole.entries.forEach { r ->
+                                        DropdownMenuItem(
+                                            text = { Text(r.title) },
+                                            leadingIcon = if (p.role == r) ({ Icon(MwIcons.Check, contentDescription = "Current role") }) else null,
+                                            onClick = { menu = false; act("network.person", jsonOf("id" to p.id, "role" to r.id)) },
+                                        )
+                                    }
+                                    androidx.compose.material3.HorizontalDivider()
+                                }
                                 DropdownMenuItem(text = { Text("Allowed") }, onClick = { menu = false; act("network.person", jsonOf("id" to p.id, "status" to "approved")) })
                                 DropdownMenuItem(text = { Text("It's me (full access)") }, onClick = { menu = false; act("network.person", jsonOf("id" to p.id, "status" to "owner")) })
                                 DropdownMenuItem(text = { Text("Block") }, onClick = { menu = false; act("network.person", jsonOf("id" to p.id, "status" to "blocked")) })
@@ -557,6 +587,10 @@ fun FactorySharingScreen(nav: Nav, id: String) {
             if (query.contains('@')) OutlinedButton(onClick = { add(Audience("email", query.trim().lowercase())) }) { Text("Add ${query.trim()}") }
             OutlinedButton(onClick = { add(Audience.TRUSTED) }, enabled = s.rules.none { it.who == Audience.TRUSTED }) { Text("Everyone you trust") }
             OutlinedButton(onClick = { add(Audience.EVERYONE) }, enabled = s.rules.none { it.who == Audience.EVERYONE }) { Text("Everyone") }
+        }
+        s.adding?.let { adding ->
+            AddingTasksSection(adding, s.rules.mapNotNull { r -> r.who.value?.takeIf { r.who.kind == "person" } }.distinct(),
+                name = { id -> audienceTitle(Audience("person", id)) }) { sharing = s.copy(adding = it) }
         }
         problem?.let { Text(it, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(top = 6.dp)) }
         ChipFlow(Modifier.padding(top = 16.dp)) {

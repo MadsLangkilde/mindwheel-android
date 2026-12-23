@@ -2,7 +2,7 @@ package dk.langkilde.mindwheel.ui
 
 /** A card Home can show; the user picks which and in what order (Customise). */
 enum class DashboardCard(val id: String, val title: String, val about: String, val byDefault: Boolean) {
-    ASK("ask", "Ask MindWheel", "Type or talk; the conversation opens right on Home", true),
+    ASK("ask", "Ask MindWheel", "The questions you asked lately; tap it to ask another", true),
     NEEDS_YOU("needsYou", "Needs you", "Questions and sessions that wait for you; hidden while nothing waits", true),
     WORKING("working", "Working now", "Sessions working right now", true),
     RECENT("recent", "Recent sessions", "The five sessions you were in last", true),

@@ -1,5 +1,7 @@
 <resources>
-    <style name="Theme.MindWheel" parent="android:Theme.Material.Light.NoActionBar">
+    <style name="Base.Theme.MindWheel" parent="android:Theme.Material.Light.NoActionBar">
         <item name="android:windowBackground">@color/window_light</item>
     </style>
+
+    <style name="Theme.MindWheel" parent="Base.Theme.MindWheel" />
 </resources>

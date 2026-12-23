@@ -104,6 +104,7 @@ import dk.langkilde.mindwheel.remote.canStartMindWheel
 import dk.langkilde.mindwheel.remote.macName
 import dk.langkilde.mindwheel.remote.message
 import dk.langkilde.mindwheel.remote.RemoteException
+import dk.langkilde.mindwheel.remote.SessionGone
 import dk.langkilde.mindwheel.remote.bool
 import dk.langkilde.mindwheel.remote.jsonOf
 import dk.langkilde.mindwheel.remote.obj
@@ -134,6 +135,8 @@ fun MindWheelRoot(open: Screen? = null, onOpened: () -> Unit = {}) {
     val hello by app.connection.lastHello.collectAsState()
     val instance = hello?.instance?.id
     var shownInstance by rememberSaveable { mutableStateOf(instance) }
+    // Another instance opened on the Mac: the screens start over, so nothing of the one before stays on them.
+    var instanceSwitches by rememberSaveable { mutableStateOf(0) }
     if (shownMac != activeMac) {
         shownMac = activeMac
         shownInstance = null
@@ -143,6 +146,7 @@ fun MindWheelRoot(open: Screen? = null, onOpened: () -> Unit = {}) {
     if (instance != null && instance != shownInstance) {
         if (shownInstance != null) {
             val onInstances = navigator.state.top == Screen.Instances
+            instanceSwitches += 1
             navigator.restart()
             SessionArchive.overrides.clear()
             if (onInstances) navigator.go(Screen.Instances)
@@ -163,7 +167,7 @@ fun MindWheelRoot(open: Screen? = null, onOpened: () -> Unit = {}) {
         MacChooserScreen(onPicked = { chosen = true }, onPair = { chosen = true; navigator.go(Screen.PairMac()) })
         return
     }
-    key(activeMac) { MacFrame(navigator, conn, open, onOpened) }
+    key(activeMac, instanceSwitches) { MacFrame(navigator, conn, open, onOpened) }
     ConfirmationDialog()
 }
 
@@ -309,26 +313,12 @@ private fun MenuText(title: String, detail: String?) {
     }
 }
 
-private fun Nav.follow(route: Any?) {
+internal fun Nav.follow(route: Any?) {
     when (route) {
         is Screen -> go(route)
         "test" -> go(Screen.Test)
         is Function0<*> -> route.invoke()
     }
-}
-
-@Composable
-internal fun AppNotice(nav: Nav) {
-    val app = LocalApp.current
-    val notice by app.notice.collectAsState()
-    val n = notice ?: return
-    NoticeBar(
-        n.text, Modifier.padding(vertical = 4.dp),
-        actionLabel = n.action,
-        onAction = n.route?.let { r -> { app.dismissNotice(); nav.follow(r) } },
-        onDismiss = { app.dismissNotice() },
-        error = n.error,
-    )
 }
 
 /**
@@ -364,7 +354,7 @@ fun Screen.title(): String = when (this) {
     is Screen.Sessions -> SessionFilter.of(filter)?.title ?: "Sessions"
     Screen.Voice -> "Voice"
     Screen.More -> "More"
-    Screen.Customise -> "Customise"
+    Screen.Customise -> "Tab bar and Home"
     Screen.AlwaysAllowed -> "Always allowed"
     is Screen.NewSession -> when {
         factory != null -> "New session" + (factoryName?.let { " about $it" } ?: "")
@@ -397,6 +387,7 @@ fun Screen.title(): String = when (this) {
     is Screen.GuestFactory -> name
     Screen.Network -> "Network and sharing"
     is Screen.FactorySharing -> "Share $name"
+    is Screen.Approvals -> name?.let { "Requests for $it" } ?: "Task requests"
     is Screen.AllActions -> area?.let { dk.langkilde.mindwheel.remote.ActionInfo.areaTitle(it) } ?: "All actions"
     is Screen.RunAction -> dk.langkilde.mindwheel.remote.humanize(name.replace('.', ' '))
     Screen.Knowledge -> "Knowledge"
@@ -475,8 +466,19 @@ object SessionArchive {
         }
     }
 
-    /** Sessions the Mac said it could no longer bring back: they stay out of the lists. */
+    /**
+     * Sessions the Mac no longer has (deleted there, or not brought back): they stay out of the lists, nothing polls
+     * them, and their screens leave the back stacks ([NavState.withoutSessions]).
+     */
     val gone = mutableStateMapOf<String, Boolean>()
+
+    fun markGone(id: String) {
+        overrides.remove(id)
+        gone[id] = true
+    }
+
+    /** Marks [id] gone when [e] is the Mac saying it has no such session ([SessionGone]); true when it was. */
+    fun goneIf(id: String, e: Throwable): Boolean = SessionGone.of(e).also { if (it) markGone(id) }
 
     /**
      * Brings an archived session back: `session.restore`, or on a Mac without it `session.archive` (as for a linked
@@ -501,10 +503,7 @@ object SessionArchive {
             overrides.remove(s.id)
             throw e
         }
-        if (outcome is RestoreOutcome.Gone) {
-            overrides.remove(s.id)
-            gone[s.id] = true
-        }
+        if (outcome is RestoreOutcome.Gone) markGone(s.id)
         return outcome
     }
 
@@ -518,8 +517,9 @@ object SessionArchive {
         scope.launch {
             try {
                 set(app, id, archive)
+                if (archive && incognito) markGone(id)
             } catch (e: Exception) {
-                app.problem(e)
+                if (!goneIf(id, e)) app.problem(e)
             }
         }
     }
@@ -563,35 +563,8 @@ internal fun rememberStructure(): AppStructure {
 
 
 /**
- * How what the user asked of the connection went, in the layout: a restart that didn't happen or failed, a restart that
- * worked, a start that failed. Whether the Mac is there at all shows in the offline overlay, which moves nothing.
- */
-@Composable
-fun ConnectionNotices() {
-    val app = LocalApp.current
-    val restart by app.connection.restart.collectAsState()
-    val launch by app.connection.launch.collectAsState()
-    val conn by app.connection.state.collectAsState()
-    val dismissRestart = { app.connection.dismissRestart() }
-    when (val r = restart) {
-        is RestartState.Unsaved -> NoticeBar(
-            "MindWheel on ${r.macName} didn't restart: ${r.reason.trimEnd().removeSuffix(".")}. Restarting anyway loses those changes.",
-            Modifier.padding(vertical = 4.dp),
-            actionLabel = "Restart anyway", onAction = { app.connection.restartMac(force = true) }, onDismiss = dismissRestart,
-        )
-        is RestartState.Failed -> NoticeBar(r.message, Modifier.padding(vertical = 4.dp), error = true, onDismiss = dismissRestart)
-        is RestartState.Done -> NoticeBar("MindWheel restarted on ${r.macName}.", Modifier.padding(vertical = 4.dp), onDismiss = dismissRestart)
-        else -> Unit
-    }
-    val l = launch
-    if (l is LaunchState.Failed && conn !is ConnectionState.Connected) {
-        NoticeBar(l.result.message(l.macName), Modifier.padding(vertical = 4.dp), error = true, onDismiss = { app.connection.dismissLaunch() })
-    }
-}
-
-/**
  * "Restart MindWheel on <Mac>" ([short]: "Restart MindWheel"): through MindWheel while it answers, else the Mac's launcher;
- * how it goes shows in the offline overlay and [ConnectionNotices].
+ * how it goes shows in the offline overlay and [SnackbarHost].
  */
 @Composable
 fun RestartMindWheelButton(outlined: Boolean = true, short: Boolean = false) {
@@ -695,5 +668,6 @@ internal fun ScreenContent(nav: Nav, screen: Screen) {
         is Screen.GuestFactory -> GuestFactoryScreen(nav, s.mindwheel, s.factory)
         Screen.Network -> NetworkScreen(nav)
         is Screen.FactorySharing -> FactorySharingScreen(nav, s.id)
+        is Screen.Approvals -> ApprovalsScreen(nav, s.factory)
     }
 }
